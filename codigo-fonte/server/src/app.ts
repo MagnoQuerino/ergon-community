@@ -1,5 +1,6 @@
 import fastifyCookie from '@fastify/cookie';
 import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
+import { antesDaRota, historico as historicoDesfazer, marcar as marcarDesfazer, proximo as proximoDesfazer, registrar as registrarDesfazer, type Pendente } from './services/desfazer.ts';
 import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
 import { tipoDaGestao } from './services/cartao-modelo.ts';
 import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
@@ -98,7 +99,7 @@ import { cardDocuments, inboxForChat } from './services/routine-sources.ts';
 import { TRAINING_KEY, Trainings } from './services/trainings.ts';
 import { NICHES, PRESETS, USES, applyOnboarding, onboardingChoice, onboardingOptions, onboardingState, skipOnboarding } from './services/team-presets.ts';
 import { createOwnWorkspace, deleteWorkspace, listWorkspaces, renameWorkspace } from './services/workspaces.ts';
-import { IDIOMAS, readPrefs, writePrefs, type Idioma } from './services/prefs.ts';
+import { IDIOMAS, readPrefs, writePrefs, type Idioma, type Atalhos } from './services/prefs.ts';
 import { isSource } from './services/routine-catalog.ts';
 import { Teamwork, parseHelpRequests, parseProcessRequests, parseTrainRequests } from './services/teamwork.ts';
 import { CATEGORIES as AMBIENT_CATEGORIES, readAmbient, type Category as AmbientCategory } from './services/ambient.ts';
@@ -1054,6 +1055,17 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (!req.url.startsWith('/api/') || !bilhetes.soValidar(req.headers['x-ergon-gestao'])) return;
     return reply.status(204).send();
   });
+  // rc.50 (item 8): a pilha do Ctrl+Z (services/desfazer.ts): antes da rota, o valor de agora; se ela deu certo, entra
+  app.addHook('preHandler', async (req) => {
+    if (!req.auth || req.headers['x-ergon-desfazendo'] || req.method !== 'PATCH') return;
+    const p = antesDaRota(db, req.auth.workspaceId, req.method, req.routeOptions.url ?? '', req.url, (req.params ?? {}) as Record<string, string>, req.body);
+    if (p) (req as unknown as { desfazivel?: Pendente }).desfazivel = p;
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    const p = (req as unknown as { desfazivel?: Pendente }).desfazivel;
+    if (!p || !req.auth || reply.statusCode >= 300) return;
+    try { registrarDesfazer(db, req.auth.workspaceId, req.auth.userId, p); } catch { /* a pilha é conveniência: nunca derruba a ação */ }
+  });
 
   const auth = (req: FastifyRequest): AuthContext => {
     if (!req.auth) throw new HttpError(401, 'unauthenticated', 'faça login');
@@ -1245,10 +1257,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       tips: { type: 'boolean' }, tourDone: { type: 'boolean' }, resetTips: { type: 'boolean' }, updateNotice: { type: 'boolean' },
       cityCalm: { type: 'boolean' }, musicVolume: { type: 'number', minimum: 0, maximum: 1 }, musicShuffle: { type: 'boolean' }, cityBarCollapsed: { type: 'boolean' },
       lang: { type: 'string', enum: [...IDIOMAS] },
+      // rc.50 (item 8): os atalhos da pessoa (o conjunto, desligar todos e os trocados)
+      atalhos: { type: 'object', additionalProperties: false, properties: { conjunto: { enum: ['padrao', 'minimo', 'lista'] }, desligados: { type: 'boolean' },
+        meus: { type: 'object', maxProperties: 300, additionalProperties: { anyOf: [S.str(40, 1), { type: 'null' }] } } } },
       dismiss: { type: 'array', maxItems: 20, items: S.str(60, 1) } } } },
   }, async (req) => {
     const a = auth(req);
-    return writePrefs(db, a.workspaceId, a.userId, req.body as { tips?: boolean; tourDone?: boolean; resetTips?: boolean; updateNotice?: boolean; cityCalm?: boolean; musicVolume?: number; musicShuffle?: boolean; cityBarCollapsed?: boolean; lang?: Idioma; dismiss?: string[] });
+    return writePrefs(db, a.workspaceId, a.userId, req.body as { tips?: boolean; tourDone?: boolean; resetTips?: boolean; updateNotice?: boolean; cityCalm?: boolean; musicVolume?: number; musicShuffle?: boolean; cityBarCollapsed?: boolean; lang?: Idioma; dismiss?: string[]; atalhos?: Atalhos });
   });
 
   // Boas-vindas: como a pessoa vai usar e em que área trabalha definem a equipe de partida (tudo editável depois)
@@ -1822,6 +1837,28 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     // da Loja, de terceiros: "não verificada" (só neste computador)
     return Array.isArray(lista) && terceiros.size ? lista.map((x) => (terceiros.has(x.name) ? { ...x, terceiro: true } : x)) : lista;
   });
+
+  // rc.50 (item 8): desfazer e refazer (Ctrl+Z e Ctrl+Shift+Z fora de um campo; Alt+Z mostra a lista)
+  const passo = async (req: FastifyRequest, sentido: 'desfazer' | 'refazer') => {
+    const a = auth(req);
+    const x = proximoDesfazer(db, a.workspaceId, a.userId, sentido);
+    if (!x) return { nada: true };
+    const t = bilhetes.emitir(a);
+    try {
+      const r = await app.inject({ method: x.metodo as 'PATCH', url: x.rota, payload: JSON.stringify(x.corpo),
+        headers: { 'x-ergon-gestao': t, 'x-ergon-desfazendo': '1', 'content-type': 'application/json' } });
+      if (r.statusCode >= 300) {
+        let msg = ''; try { msg = (JSON.parse(r.body) as { message?: string }).message ?? ''; } catch { /* sem corpo */ }
+        throw new HttpError(409, 'nao_desfez', msg || 'Não deu para desfazer esta ação agora.');
+      }
+    } finally { bilhetes.fechar(t); }
+    marcarDesfazer(db, x.id, sentido === 'desfazer' ? 'desfeito' : 'feito');
+    bus.publish(a.workspaceId, x.tipo === 'tarefa' ? 'tasks.changed' : 'routines.changed', {});
+    return { tipo: x.tipo, nome: x.nome, campos: x.campos };
+  };
+  app.post('/api/desfazer', async (req) => passo(req, 'desfazer'));
+  app.post('/api/refazer', async (req) => passo(req, 'refazer'));
+  app.get('/api/desfazer', async (req) => { const a = auth(req); return historicoDesfazer(db, a.workspaceId, a.userId); });
 
   // Propostas da coordenação ----------------------------------------------------------------------------------
   /**

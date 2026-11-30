@@ -1,4 +1,5 @@
 import { MinhaContaPanel, WorkspaceConfigPanel } from './ContaPanel.tsx';
+import { AtalhosPanel } from './AtalhosPanel.tsx';
 import { nomeDaFerramenta, notaDaFerramenta } from '../i18n/sementes.ts';
 import { useEffect, useState } from 'react';
 import { api, errMsg } from '../lib/api.ts';
@@ -37,11 +38,11 @@ const WorldPanel = worldMod ? lazy(worldMod) : null;
 export function ConfiguracaoView({ state, me, onMeChanged, reload }: { state: AppState; me: Me; onMeChanged: () => void; reload: () => void }) {
   const t = useT();
   const admin = me.admin;
-  const [tab, setTab] = useState<'ia' | 'conta' | 'workspace' | 'documentos' | 'seguranca' | 'saude' | 'pessoas' | 'world' | 'atualizacoes'>(() => (location.hash.includes('?conta') ? 'conta' : location.hash.includes('?documentos') ? 'documentos' : location.hash.includes('atualizacoes') ? 'atualizacoes' : location.hash.includes('?workspace') ? 'workspace' : location.hash.includes('seguranca') ? 'seguranca' : location.hash.includes('world') && WorldPanel ? 'world'
+  const [tab, setTab] = useState<'ia' | 'conta' | 'workspace' | 'documentos' | 'seguranca' | 'saude' | 'pessoas' | 'world' | 'atualizacoes' | 'atalhos'>(() => (location.hash.includes('?atalhos') ? 'atalhos' : location.hash.includes('?conta') ? 'conta' : location.hash.includes('?documentos') ? 'documentos' : location.hash.includes('atualizacoes') ? 'atualizacoes' : location.hash.includes('?workspace') ? 'workspace' : location.hash.includes('seguranca') ? 'seguranca' : location.hash.includes('world') && WorldPanel ? 'world'
     : location.hash.includes('saude') && admin ? 'saude' : location.hash.includes('pessoas') && admin ? 'pessoas' : 'ia'));
   // o menu da conta abre Configurações › Minha conta (ou Workspace) mesmo com Configurações já aberta
   useEffect(() => {
-    const ver = () => { if (location.hash.includes('?conta')) setTab('conta'); else if (location.hash.includes('?workspace')) setTab('workspace'); else if (location.hash.includes('?atualizacoes')) setTab('atualizacoes'); else if (location.hash.includes('?world') && WorldPanel) setTab('world'); };
+    const ver = () => { if (location.hash.includes('?atalhos')) setTab('atalhos'); else if (location.hash.includes('?conta')) setTab('conta'); else if (location.hash.includes('?workspace')) setTab('workspace'); else if (location.hash.includes('?atualizacoes')) setTab('atualizacoes'); else if (location.hash.includes('?world') && WorldPanel) setTab('world'); };
     window.addEventListener('hashchange', ver);
     return () => window.removeEventListener('hashchange', ver);
   }, []);
@@ -55,6 +56,7 @@ export function ConfiguracaoView({ state, me, onMeChanged, reload }: { state: Ap
           <button role="tab" aria-selected={tab === 'conta'} className={`tab ${tab === 'conta' ? 'tab--on' : ''}`} onClick={() => setTab('conta')}>{t('configuracoes.abas.conta')}</button>
           <button role="tab" aria-selected={tab === 'workspace'} className={`tab ${tab === 'workspace' ? 'tab--on' : ''}`} onClick={() => setTab('workspace')}>{t('configuracoes.abas.workspace')}</button>
           <button role="tab" aria-selected={tab === 'documentos'} className={`tab ${tab === 'documentos' ? 'tab--on' : ''}`} onClick={() => setTab('documentos')}>{t('configuracoes.abas.documentos')}</button>
+          <button role="tab" aria-selected={tab === 'atalhos'} className={`tab ${tab === 'atalhos' ? 'tab--on' : ''}`} onClick={() => setTab('atalhos')}>{t('configuracoes.abas.atalhos')}</button>
           <button role="tab" aria-selected={tab === 'seguranca'} className={`tab ${tab === 'seguranca' ? 'tab--on' : ''}`} onClick={() => setTab('seguranca')}>{t('configuracoes.abas.seguranca')}</button>
           {admin && me.mode === 'local' && <button role="tab" aria-selected={tab === 'pessoas'} className={`tab ${tab === 'pessoas' ? 'tab--on' : ''}`} onClick={() => setTab('pessoas')}>{t('configuracoes.abas.pessoas')}</button>}
           {WorldPanel && <button role="tab" aria-selected={tab === 'world'} className={`tab ${tab === 'world' ? 'tab--on' : ''}`} onClick={() => setTab('world')}>{t('configuracoes.abas.contaErgon')}</button>}
@@ -64,7 +66,7 @@ export function ConfiguracaoView({ state, me, onMeChanged, reload }: { state: Ap
       </header>
       {/* os cartões em mosaico: colunas sem buracos (cada cartão com a largura de ler; os botões perto do que fazem) */}
       <Mosaico className={`cfg-corpo cfg-corpo--${tab}`}>
-  {tab === 'conta' ? <MinhaContaPanel me={me} onChanged={onMeChanged} /> : tab === 'workspace' ? <WorkspaceConfigPanel state={state} me={me} /> : tab === 'documentos' ? <IdentidadeDocumentos dono={me.role === 'owner'} /> : tab === 'ia' ? <IaPanel state={state} reload={reload} dono={me.role === 'owner'} /> :tab === 'world' && WorldPanel ? <Suspense fallback={null}><WorldPanel /></Suspense> : tab === 'saude' ? <SaudePanel /> : tab === 'atualizacoes' ? <AtualizacoesPanel admin={admin} /> : tab === 'pessoas' ? <PessoasPanel me={me} /> : <SegurancaGate><SegurancaPanel me={me} onChanged={onMeChanged} /></SegurancaGate>}
+  {tab === 'atalhos' ? <AtalhosPanel /> : tab === 'conta' ? <MinhaContaPanel me={me} onChanged={onMeChanged} /> : tab === 'workspace' ? <WorkspaceConfigPanel state={state} me={me} /> : tab === 'documentos' ? <IdentidadeDocumentos dono={me.role === 'owner'} /> : tab === 'ia' ? <IaPanel state={state} reload={reload} dono={me.role === 'owner'} /> :tab === 'world' && WorldPanel ? <Suspense fallback={null}><WorldPanel /></Suspense> : tab === 'saude' ? <SaudePanel /> : tab === 'atualizacoes' ? <AtualizacoesPanel admin={admin} /> : tab === 'pessoas' ? <PessoasPanel me={me} /> : <SegurancaGate><SegurancaPanel me={me} onChanged={onMeChanged} /></SegurancaGate>}
       </Mosaico>
       <VersionCard onOpen={() => setTab('atualizacoes')} />
       <MusicCreditsBlock />

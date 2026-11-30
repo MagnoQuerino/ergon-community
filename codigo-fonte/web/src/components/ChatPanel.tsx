@@ -8,6 +8,7 @@ import { AudioDaMensagem } from './AudioDaMensagem.tsx';
 import { ApiError, api, errMsg, requestId, uploadFile } from '../lib/api.ts';
 import { dragHasFiles, inlinePreview, isImage, kindOf, size } from '../lib/files.ts';
 import { useLiveEvent, useResource } from '../lib/live.ts';
+import { useAtalho } from '../lib/atalhos.ts';
 import { plainText, toWordHtml } from '../lib/markdown.ts';
 import { openCard } from '../lib/open.ts';
 import { stripControl, type Agent, type AiStatus, type Attachment, type Conversation, type Message, type Proposal } from '../lib/types.ts';
@@ -328,6 +329,10 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const pending = useRef<{ id: string; text: string } | null>(null);
   /** Enter envia; com o colega trabalhando, a mensagem entra na fila e vai quando ele terminar (editável até ir). */
   const fraseComando = useFraseDoComando();
+  // rc.50 (item 8): os atalhos da conversa (o campo, parar o agente, revisão da última resposta)
+  useAtalho('conversa.campo', () => input.current?.focus());
+  useAtalho('conversa.parar', () => { if (working) void stop(); });
+  useAtalho('trabalho.revisao', () => { if (lastAgentId) void revisarMensagem(lastAgentId); });
   // rc.50 (item 4): "Revisar" no balão: um colega revisa aquela resposta (com os arquivos dela); o parecer volta aqui
   const revisarMensagem = async (mid: string) => {
     if (!convId) return;

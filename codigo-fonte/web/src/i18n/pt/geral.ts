@@ -3,6 +3,12 @@
 import type { Area } from '../tipos.ts';
 
 const geral = {
+  'desfazer.feito': "Desfeito: {alvo}",
+  'desfazer.refeito': "Refeito: {alvo}",
+  'desfazer.nada': "Nada para desfazer aqui (e-mail e mensagem enviados não voltam).",
+  'desfazer.nadaRefazer': "Nada para refazer.",
+  'desfazer.refazer': "Refazer",
+  'desfazer.desfazer': "Desfazer",
   // ——— a barra de cima ———
   'barra.pularConteudo': 'Pular para o conteúdo',
   'barra.menu': 'Menu',

@@ -7,6 +7,12 @@ import type { TraducaoParcial } from '../tipos.ts';
 export const REVISAO_NATIVA_PENDENTE = true;
 
 const geral: TraducaoParcial<typeof pt> = {
+  'desfazer.feito': "वापस लिया: {alvo}",
+  'desfazer.refeito': "फिर से किया: {alvo}",
+  'desfazer.nada': "यहाँ वापस लेने को कुछ नहीं (भेजे गए ईमेल और संदेश वापस नहीं होते)।",
+  'desfazer.nadaRefazer': "फिर से करने को कुछ नहीं।",
+  'desfazer.refazer': "फिर से करें",
+  'desfazer.desfazer': "वापस लें",
   'barra.pularConteudo': 'सामग्री पर जाएँ',
   'barra.menu': 'मेनू',
   'barra.menuAvisos': { one: 'स्थिति में {n} चेतावनी', other: 'स्थिति में {n} चेतावनियाँ' },

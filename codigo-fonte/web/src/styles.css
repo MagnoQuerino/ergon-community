@@ -4131,3 +4131,24 @@ details.sinc__rec summary { display: inline-flex; align-items: center; gap: 6px;
 .cmd-bar__parecer { margin-top: 4px; }
 .cmd-bar__parecer-txt { white-space: pre-wrap; margin: 6px 0; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
 .conta__papel { display: grid; gap: 4px; margin: 8px 0; }
+
+/* rc.50 (item 8): atalhos (Configurações › Atalhos), a folha (?) e a linha do desfazer */
+.atalhos__topo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+.atalhos__topo .input { flex: 1 1 200px; }
+.atalhos__grupo h4 { margin: 12px 0 4px; }
+.atalhos__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.atalhos__item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line-suave); }
+.atalhos__acoes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.atalhos__item > p { grid-column: 1 / -1; margin: 0; }
+.atalhos__pe { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.atalhos__importado { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
+kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 3px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--panel); color: var(--ink); white-space: nowrap; }
+.folha-atalhos__fundo { position: fixed; inset: 0; background: var(--veu); display: grid; place-items: center; z-index: 90; padding: 16px; }
+.folha-atalhos { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 16px; width: min(720px, 100%); max-height: 85vh; overflow-y: auto; display: grid; gap: 10px; }
+.folha-atalhos__cab { display: flex; justify-content: space-between; align-items: center; }
+.folha-atalhos__corpo { columns: 2 260px; column-gap: 24px; }
+.folha-atalhos__corpo > div { break-inside: avoid; margin-bottom: 10px; }
+.folha-atalhos__corpo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.folha-atalhos__corpo li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.desfeito { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 95; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--panel); font-size: 14px; max-width: calc(100vw - 32px); }
+.desfeito .linkish { color: inherit; text-decoration: underline; }

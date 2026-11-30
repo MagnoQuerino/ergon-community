@@ -7,6 +7,12 @@ import type { TraducaoParcial } from '../tipos.ts';
 export const REVISAO_NATIVA_PENDENTE = true;
 
 const geral: TraducaoParcial<typeof pt> = {
+  'desfazer.feito': "已撤销：{alvo}",
+  'desfazer.refeito': "已重做：{alvo}",
+  'desfazer.nada': "这里没有可撤销的（已发送的邮件和消息无法撤回）。",
+  'desfazer.nadaRefazer': "没有可重做的。",
+  'desfazer.refazer': "重做",
+  'desfazer.desfazer': "撤销",
   'barra.pularConteudo': '跳到内容',
   'barra.menu': '菜单',
   'barra.menuAvisos': { other: '“状态”中有 {n} 条提醒' },
