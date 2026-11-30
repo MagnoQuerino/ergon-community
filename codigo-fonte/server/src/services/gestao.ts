@@ -18,6 +18,7 @@
  * Outras frentes acrescentam ações sem mexer aqui: uma rota com `config: { gestao: { id, rotulo, area, aprova } }` entra
  * no catálogo sozinha (onRoute). Ação cuja rota não existe nesta instalação não aparece.
  */
+import { lerNivel } from './nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../db/db.ts';
 import { emPt, junto, TEXTOS, type Texto, type Valor } from '../lib/textos.ts';
@@ -272,6 +273,10 @@ interface GestaoDeps {
 }
 
 const MAX_RESPOSTA = 24_000;
+/** rc.50 (item 3): as áreas que o nível livre libera, a pedido da pessoa (o resto pede o cartão em todo nível). */
+const AREAS_LIVRES: ReadonlySet<string> = new Set(['tarefas', 'rotinas', 'equipe', 'documentos', 'cidade', 'conversas', 'memoria', 'modelos', 'pacotes']);
+/** Campos que dão acesso ou mudam o que um agente alcança: com eles, sempre cartão. */
+const CAMPOS_DE_ACESSO: ReadonlySet<string> = new Set(['tools', 'hermesSkills', 'model', 'provider', 'permissoes', 'permissions']);
 const humano = (k: string) => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
 
 export class Gestao {
@@ -469,7 +474,11 @@ export class Gestao {
     const agente = this.d.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', run.agent_id)?.name ?? 'O coordenador';
     // estudar links abre os endereços sem clique: depois de ler conteúdo de fora (ou sem a pessoa ter pedido), vira cartão
     const comLinks = a.id === 'treinar.comecar' && Array.isArray(p.links) && p.links.length > 0;
-    const aprova = (typeof a.aprova === 'function' ? a.aprova(p) : a.aprova) || (comLinks && !(this.d.linksLivres?.(run) ?? false));
+    let aprova = (typeof a.aprova === 'function' ? a.aprova(p) : a.aprova) || (comLinks && !(this.d.linksLivres?.(run) ?? false));
+    // rc.50 (item 3), nível livre: pedido da própria pessoa, sem nada de fora lido, numa área do dia a dia, sai sem cartão.
+    // Dar ferramentas, trocar o modelo de um agente, segurança, contas, conectores, competências, canais e gastos seguem pedindo
+    if (aprova && !comLinks && lerNivel(this.d.db, run.workspace_id) === 'livre' && AREAS_LIVRES.has(a.area) && !a.afrouxa?.(p)
+      && !Object.keys(p).some((k) => CAMPOS_DE_ACESSO.has(k)) && (this.d.podeAfrouxar?.(run) ?? false)) aprova = false;
     if (!aprova) {
       if (a.id === 'tarefa.trabalhar' && typeof naHora.id === 'string') this.d.herdar?.(run, naHora.id);
       // comentar num card: a rota vale com a sessão da pessoa, e quem assina o comentário é o agente que pediu

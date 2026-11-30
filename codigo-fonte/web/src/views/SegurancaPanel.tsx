@@ -239,6 +239,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
         ) : <p className="hint warn">{tn('conta.seg.passkeysSoPor', { endereco: <a href={s.publicUrl}>{s.publicUrl}</a> })}</p>}
       </section>
 
+      <NivelAprovacoes souDono={me.role === 'owner'} />
       <ChavesDaEquipe />
       <Liberacoes />
 
@@ -337,6 +338,32 @@ function IdleLock({ minutes, owner, busy, onSave }: { minutes: number; owner: bo
         <p className="muted">{t('conta.trava.desligadaTexto')}</p>
       )}
       <p className="hint">{t('conta.trava.dica')}</p>
+    </section>
+  );
+}
+
+/** rc.50 (item 3): o nível de aprovações do workspace (livre, equilibrado, restrito). */
+function NivelAprovacoes({ souDono }: { souDono: boolean }) {
+  const t = useT();
+  const r = useResource<{ nivel: 'livre' | 'equilibrado' | 'restrito' }>('/api/aprovacoes/nivel', ['audit.created']);
+  const [err, setErr] = useState<string | null>(null);
+  const mudar = async (nivel: string) => { setErr(null); try { await api.put('/api/aprovacoes/nivel', { nivel }); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const atual = r.data?.nivel;
+  return (
+    <section className="card">
+      <h3>{t('conta.nivel.titulo')}</h3>
+      <p className="muted small">{t('conta.nivel.texto')}</p>
+      {atual === 'equilibrado' && souDono && <p className="hint small" role="note">{t('conta.nivel.oferta')}</p>}
+      <div className="nivel-aprov" role="radiogroup" aria-label={t('conta.nivel.titulo')}>
+        {(['livre', 'equilibrado', 'restrito'] as const).map((n) => (
+          <label key={n} className={`nivel-aprov__op${atual === n ? ' is-on' : ''}`}>
+            <input type="radio" name="nivel-aprov" checked={atual === n} disabled={!souDono || !atual} onChange={() => void mudar(n)} />
+            <span><b>{t(`conta.nivel.${n}`)}</b><span className="muted small">{t(`conta.nivel.${n}Texto`)}</span></span>
+          </label>
+        ))}
+      </div>
+      {!souDono && <p className="muted small">{t('conta.nivel.soDono')}</p>}
+      {err && <p className="error" role="alert">{err}</p>}
     </section>
   );
 }

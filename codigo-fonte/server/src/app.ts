@@ -1,4 +1,5 @@
 import fastifyCookie from '@fastify/cookie';
+import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
 import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
 import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyStatic from '@fastify/static';
@@ -580,7 +581,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // pedido por canal externo (canais/externo.ts): escrita numa conta sempre confirma; papel de leitura não escreve
   // o Teams e os bots oficiais (Telegram, Discord) pelo relé usam a mesma camada: cada conta ligada age como o membro dela
   teamsApp.usarCamadaComum(canais.externos);
-  conexoes.canalExterno = (conv, risco) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco) : null; };
+  conexoes.canalExterno = (conv, risco, nivel) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco, nivel) : null; };
   // Salas (rc.42, services/salas): conversa em grupo; quem vê é quem está nela, e o agente usa as conexões de quem pediu
   const salas = new Salas({ db, bus, executor, maxChars: cfg.maxInputChars, filesDir: cfg.filesDir, maxUploadBytes: cfg.maxUploadBytes });
   salas.nuvem = cfg.mode === 'cloud';
@@ -632,6 +633,19 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         parseProposals(output).flatMap((p): Proposal[] => (p.kind !== 'regra' ? [p] : sugere ? [sugestaoDoAgente(p)] : [])));
       // criar ou ajustar rotina conversando (a análise semanal grava as próprias sugestões)
       if (purpose !== 'routine-recommend' && !purpose?.startsWith('routine-setup:')) recordProposals(db, bus, r.workspace_id, { conversationId: r.conversation_id, runId: r.id }, routines.proposalsFrom(r.workspace_id, output, 'chat'));
+      // rc.50 (item 3), nível livre: o que a própria pessoa pediu (sem nada de fora lido) é aplicado agora, sem cartão:
+      // apagar ou criar card, ajustar rotina, mexer em setores e agentes. O cartão fica na conversa como "aplicada"
+      if (sugere && lerNivel(db, r.workspace_id) === 'livre') {
+        const dono = db.get<{ owner_user_id: string }>('SELECT owner_user_id FROM conversations WHERE id = ?', r.conversation_id)?.owner_user_id;
+        const livres = dono ? db.all<{ id: string; kind: string }>("SELECT id, kind FROM agent_proposals WHERE workspace_id = ? AND run_id = ? AND status = 'proposed' ORDER BY created_at, rowid", r.workspace_id, r.id)
+          .filter((p) => PROPOSTAS_LIVRES.has(p.kind)) : [];
+        void (async () => {
+          for (const p of livres) {
+            try { await decidirProposta(r.workspace_id, dono!, p.id, 'apply'); }
+            catch (err) { app.log.warn({ proposta: p.id, kind: p.kind, erro: err instanceof Error ? err.message.slice(0, 160) : 'erro' }, 'nível livre: a proposta ficou com a pessoa'); }
+          }
+        })();
+      }
       // competência pedida conversando: o agente estuda já (Treinar); ela só vale depois que você aprova a proposta dele
       const owner = db.get<{ owner_user_id: string }>('SELECT owner_user_id FROM conversations WHERE id = ?', r.conversation_id)?.owner_user_id;
       for (const t of owner ? parseTrainRequests(output) : []) {
@@ -1837,6 +1851,17 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       else if (g.origin && g.origin !== g.conversationId) note(g.origin, `Sistema — você autorizou: ${g.result}.`, null);
     }
     return { status: g.status, result: g.result };
+  });
+  // rc.50 (item 3): o nível de aprovações do workspace (livre, equilibrado, restrito), em Segurança
+  app.get('/api/aprovacoes/nivel', async (req) => ({ nivel: lerNivel(db, auth(req).workspaceId) }));
+  app.put('/api/aprovacoes/nivel', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['nivel'], properties: { nivel: { enum: [...NIVEIS] } } } },
+  }, async (req) => {
+    const a = owner(req); const nivel = (req.body as { nivel: Nivel }).nivel;
+    if (a.role !== 'owner') throw new HttpError(403, 'forbidden', 'Só quem é dono do workspace muda o nível de aprovações.');
+    gravarNivel(db, a.workspaceId, nivel);
+    audit(db, bus, { workspaceId: a.workspaceId, actorType: 'user', actorId: a.userId, action: 'aprovacoes.nivel', targetType: 'workspace', targetId: a.workspaceId, evidence: { nivel }, result: `nível de aprovações: ${nivel}` });
+    return { nivel };
   });
   // rc.50 (item 11): as liberações por tipo ("programas que só calculam"), para ver e revogar em Segurança
   app.get('/api/liberacoes', async (req) => aprovacoes.liberacoes(owner(req).workspaceId));

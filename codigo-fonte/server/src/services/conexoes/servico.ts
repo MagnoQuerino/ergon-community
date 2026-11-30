@@ -3,6 +3,7 @@
  * a conexão está ligada e autorizada, aplica a regra (regra.ts), registra, evita repetir e guarda o que espera confirmação.
  * Credenciais nunca saem daqui; o motor recebe só o resultado.
  */
+import { lerNivel, type Nivel } from '../nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../../db/db.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../../lib/util.ts';
@@ -127,7 +128,7 @@ export class Conexoes {
    * Pedido que veio de um canal externo (WhatsApp, Telegram, Discord, Teams: canais/externo.ts, decisaoDaAcao): leitura
    * segue a regra; escrita sempre confirma (acima de "Liberar tudo" e das regras); papel de leitura não escreve.
    */
-  canalExterno: ((conversationId: string | null, risco: Risco) => 'recusar' | 'confirmar' | null) | null = null;
+  canalExterno: ((conversationId: string | null, risco: Risco, nivel?: Nivel) => 'recusar' | 'confirmar' | null) | null = null;
   /** a trava das Salas (services/salas): numa execução de sala, as conexões daqui são de quem pediu, ou cedidas a ele */
   salaGuarda: ((run: RunRow, risco: Risco, conexao: string, acao: string) => { recusar: string } | { seguir: true } | null) | null = null;
   constructor(d: ConexoesDeps) {
@@ -753,9 +754,10 @@ export class Conexoes {
     // a regra que ela aprovou (regras.ts): o tipo, a conexão e o alcance; "só neste pedido" vale para todas as execuções
     // que podem ter chamado (as que dividem a sessão)
     const regra = liberar ? null : this.regras.cobre(ws, [run, ...(run.juntas ?? [])], kind, acao.id, risco, codigo);
-    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida });
+    const nivel = lerNivel(this.db, ws);
+    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida, nivel });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
-    const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco) ?? null;
+    const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;
     if (externo === 'recusar') return { ok: false, status: 'falhou', texto: 'Este pedido chegou por um canal externo de quem tem papel de leitura neste workspace: nada foi feito. Conte isso à pessoa; não tente outro caminho.', desligada: true, marca: { risco } };
     if (externo === 'confirmar') { decisao = 'confirmar'; obriga = obriga ?? 'o pedido chegou por um canal externo (celular): confirme aqui no Ergon'; }
     // o cartão mostra o que o agente pediu onde o preparar fixou o id do alvo (o detalhe diz o alvo lido); o clique usa o id

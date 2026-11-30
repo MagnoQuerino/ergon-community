@@ -25,13 +25,14 @@
  * Origem e leitura são marcadas pelo sistema. Nada que o modelo diga, ou que venha num e-mail, muda este resultado.
  */
 import type { Risco } from './tipos.ts';
+import type { Nivel } from '../nivel-aprovacoes.ts';
 
 export type Origem = 'pessoa' | 'fora';
 export type Decisao = 'direto' | 'confirmar' | 'recusar';
 /** Ajuste da pessoa, por tipo de ação ou por ação: seguir a regra acima, sempre pedir confirmação, ou desligado. */
 export type Ajuste = 'regra' | 'confirmar' | 'desligado';
 
-export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; liberarTudo: boolean; codigoLigado?: boolean; ajuste?: Ajuste; confirmarOrganizar?: boolean; regra?: boolean; sempreConfirma?: boolean; protegida?: boolean }): Decisao {
+export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; liberarTudo: boolean; codigoLigado?: boolean; ajuste?: Ajuste; confirmarOrganizar?: boolean; regra?: boolean; sempreConfirma?: boolean; protegida?: boolean; nivel?: Nivel }): Decisao {
   // a escolha da pessoa para esta conexão vale acima de tudo, inclusive de "Liberar tudo"
   if (x.ajuste === 'desligado') return 'recusar';
   if (x.ajuste === 'confirmar') return 'confirmar';
@@ -44,6 +45,11 @@ export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; l
   // ação, sim (a pessoa liberou de propósito)
   if (x.sempreConfirma && !x.regra) return 'confirmar';
   if (x.liberarTudo) return 'direto';
+  // rc.50 (item 3), nível restrito: tudo que escreve pede o cartão (a regra que ela aprovou continua valendo)
+  if (x.nivel === 'restrito') return x.risco === 'ler' || x.regra ? 'direto' : 'confirmar';
+  // nível livre: o que a própria pessoa pediu, sem nada de fora lido neste trabalho, vai direto — inclusive com Executar
+  // código ligado e inclusive apagar (o que não é sempre-protegido). O resto segue a regra de antes, abaixo
+  if (x.nivel === 'livre' && x.origem === 'pessoa' && !x.leuDeFora) return 'direto';
   // a regra que ela aprovou (o serviço já conferiu tipo, conexão e alcance)
   if (x.regra && x.risco !== 'ler') return 'direto';
   // ler vai direto mesmo com código ligado (16/11: Executar código vem ligado por padrão, com o aviso nos termos de uso; antes,

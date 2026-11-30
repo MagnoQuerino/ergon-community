@@ -665,6 +665,11 @@ ul.plain { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; gap:
 .rt-empty { text-align: center; padding: 26px; }
 .rt-versions { list-style: none; padding: 0; margin: 0; font-size: 13px; display: grid; gap: 4px; }
 /* rc.50: os ajustes da rotina em lista (cada um até 4.000 caracteres) */
+.nivel-aprov { display: grid; gap: 8px; }
+.nivel-aprov__op { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.nivel-aprov__op.is-on { border-color: var(--marca-borda-forte); background: var(--marca-suave-2); }
+.nivel-aprov__op > span { display: grid; gap: 2px; }
+.nivel-aprov__op input { margin-top: 3px; }
 .rt-ajustes { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 12px; margin: 0; display: grid; gap: 10px; }
 .rt-ajustes legend { padding: 0 4px; font-size: 13px; color: var(--muted); }
 .rt-ajuste { display: grid; gap: 4px; }

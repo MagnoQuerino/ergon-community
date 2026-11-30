@@ -15,6 +15,7 @@ import type { RunRow } from '../src/services/runs.ts';
 import { resumirEsquema } from '../src/services/gestao-esquema.ts';
 import { cardLeu, marcarRun } from '../src/services/conexoes/marca.ts';
 import { emPt, TEXTOS, type Texto } from '../src/lib/textos.ts';
+import { gravarNivel } from '../src/services/nivel-aprovacoes.ts';
 import { addPerson, harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
 const TOKEN = 'token-da-ponte-de-teste-0123456789';
@@ -53,6 +54,8 @@ describe('gestão pelo coordenador', () => {
     s = await setupOwner(h);
     coord = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 1", s.workspaceId)!.id;
     colega = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 0 ORDER BY created_at LIMIT 1", s.workspaceId)!.id;
+    // esta bateria testa o fluxo do cartão: o nível de antes (no livre, o pedido da pessoa sai sem cartão; testes abaixo)
+    gravarNivel(h.db, s.workspaceId, 'equilibrado');
   });
   afterEach(() => h.close());
 
@@ -314,3 +317,41 @@ describe('gestão pelo coordenador', () => {
     assert.equal(resumirEsquema(undefined, 'GET'), '');
   });
 });
+
+describe('rc.50 (item 3): nível livre na gestão', () => {
+  beforeEach(async () => {
+    motor = new Motor();
+    h = await harness({ executor: 'hermes', hermesApiKey: 'chave-de-teste-123', bridgeToken: TOKEN }, { hermes: motor });
+    s = await setupOwner(h);
+    coord = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 1", s.workspaceId)!.id;
+    colega = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 0 ORDER BY created_at LIMIT 1", s.workspaceId)!.id;
+  });
+  afterEach(() => h.close());
+
+  test('instalação nova nasce no livre; o pedido da pessoa numa área do dia a dia sai sem cartão', async () => {
+    assert.equal((await req(h, 'GET', '/api/aprovacoes/nivel', s)).json.nivel, 'livre');
+    const { sessao } = await conversar(coord, 'crie o setor Jurídico');
+    const r = await executar(sessao, 'setor.criar', { name: 'Jurídico' });
+    assert.equal(r.status, 'feita', r.texto);
+    assert.equal(cartoes().length, 0, 'nenhum cartão');
+    assert.ok(JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Jurídico'));
+  });
+
+  test('no livre, continua pedindo: dar ferramentas a um agente e o que veio depois de ler conteúdo de fora', async () => {
+    const { sessao, run } = await conversar(coord, 'dê o terminal ao colega');
+    const ferr = await executar(sessao, 'agente.editar', { id: colega, tools: ['terminal'] });
+    assert.notEqual(ferr.status, 'feita', 'dar ferramentas nunca sai direto');
+    // conteúdo de fora lido nesta execução: volta ao cartão
+    h.conexoes.marcar(h.db.get('SELECT * FROM runs WHERE id = ?', run) as never, { privado: true, motivo: 'teste/email' });
+    const depois = await executar(sessao, 'setor.criar', { name: 'Fiscal' });
+    assert.equal(depois.status, 'aguardando_confirmacao', depois.texto);
+  });
+
+  test('o dono muda o nível em Segurança; no restrito volta o cartão', async () => {
+    assert.equal((await req(h, 'PUT', '/api/aprovacoes/nivel', s, { nivel: 'restrito' })).json.nivel, 'restrito');
+    const { sessao } = await conversar(coord, 'crie o setor Contábil');
+    assert.equal((await executar(sessao, 'setor.criar', { name: 'Contábil' })).status, 'aguardando_confirmacao');
+    assert.equal((await req(h, 'PUT', '/api/aprovacoes/nivel', s, { nivel: 'qualquer' })).status, 400);
+  });
+});
+

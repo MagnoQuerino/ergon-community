@@ -304,9 +304,13 @@ export class CanaisExternos {
   }
 
   /** Ação numa conta pedida de uma conversa de canal externo: leitura segue a regra; escrita confirma; papel de leitura não escreve. */
-  decisaoDaAcao(papel: Papel, risco: string): 'recusar' | 'confirmar' | null {
+  decisaoDaAcao(papel: Papel, risco: string, nivel?: string): 'recusar' | 'confirmar' | null {
     if (risco === 'ler') return null;
-    return papel === 'viewer' ? 'recusar' : 'confirmar';
+    if (papel === 'viewer') return 'recusar';
+    // rc.50 (item 3): no nível livre, o dono no canal ligado ao número dele vale como no app (a captura de 22/11: "pede
+    // confirmação porque o pedido chegou por um canal externo (celular)"). Os outros membros seguem o papel: escrita confirma
+    if (nivel === 'livre' && papel === 'owner') return null;
+    return 'confirmar';
   }
 
   /** O "1"/botão do canal pode decidir este cartão? Senhas, configuração, apagar, mandar e o que é deste módulo: só no app. */

@@ -7,6 +7,7 @@ import { nextOccurrence, parseWhen, scheduleText } from '../src/services/routine
 import { routineProposalsFrom } from '../src/services/routine-proposals.ts';
 import { stripControl } from '../src/services/teamwork.ts';
 import { throttle } from '../src/security/factors.ts';
+import { gravarNivel } from '../src/services/nivel-aprovacoes.ts';
 import { allAgents, harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
 const SP = 'America/Sao_Paulo';
@@ -163,6 +164,8 @@ describe('rotinas com o modelo de IA', () => {
     motor = new Motor();
     h = await harness({ executor: 'hermes', hermesApiKey: 'chave-de-teste-123' }, { hermes: motor });
     s = await setupOwner(h, 'alexandre', 'senha-local-123');
+    // esta bateria testa os cartões de rotina: o nível de antes (no livre, o pedido da pessoa é aplicado na hora: nivel-aprovacoes.test.ts)
+    gravarNivel(h.db, s.workspaceId, 'equilibrado');
     coord = (await allAgents(h, s)).find((a: { char_key: string }) => a.char_key === 'aristoteles').id;
     conv = (await req(h, 'POST', '/api/conversations', s, { agentId: coord })).json.id;
     motor.reply = (p) => {
