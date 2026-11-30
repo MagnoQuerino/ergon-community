@@ -338,6 +338,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   executor.aoPedirAprovacao = (r, e) => aprovacoes.pedido(r, e);
   executor.aoResolverAprovacao = (r, e) => aprovacoes.respondido(r, e);
   executor.onFinish((r) => aprovacoes.execucaoTerminou(r));
+  // rc.50 (item 1): a decisão de um cartão que o turno não chegou a buscar vira uma continuação, uma só
+  executor.onFinish((r) => conexoes.execucaoTerminou(r));
   /** a pessoa por trás de uma execução: quem é dono da conversa; num card, quem é dono do workspace */
   const pessoaDe = (r: RunRow): string | null => (r.conversation_id ? db.get<{ u: string }>('SELECT owner_user_id AS u FROM conversations WHERE id = ?', r.conversation_id)?.u : null)
     ?? db.get<{ u: string }>("SELECT user_id AS u FROM memberships WHERE workspace_id = ? AND role = 'owner' ORDER BY created_at LIMIT 1", r.workspace_id)?.u ?? null;

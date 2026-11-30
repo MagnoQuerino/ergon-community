@@ -221,7 +221,7 @@ describe('aprovações nativas: o cartão do Ergon que segurou o turno', () => {
     assert.equal(escritas, 0);
   });
 
-  test('o motor parou de esperar no mesmo instante (resolved 0): a continuação de antes segue', async () => {
+  test('o motor parou de esperar no mesmo instante (resolved 0): a continuação sai quando o turno termina sem buscar', async () => {
     const c = await conversar('crie a tarefa no Asana');
     h.db.run('UPDATE runs SET idempotency_key = ? WHERE id = ?', `routine-${crypto.randomUUID()}`, c.run);
     await ponte('conexoes', { op: 'executar', session_id: c.sessao, conexao: 'asana', acao: 'tarefa.criar', parametros: { titulo: 'Revisar orçamento', quadro: 'Vendas' } });
@@ -230,7 +230,12 @@ describe('aprovações nativas: o cartão do Ergon que segurou o turno', () => {
     motor.resolve = 0;
     const antes = runsDa(c.conv);
     assert.equal((await decidir(k.id, 'apply')).json.status, 'applied');
-    assert.equal(runsDa(c.conv), antes + 1, 'o agente recebe o resultado como continuação, como antes');
+    // rc.50: o turno ainda anda (a ferramenta vai buscar o resultado quando o portão soltar): nada de continuação agora
+    assert.equal(runsDa(c.conv), antes, 'sem continuação enquanto o turno anda');
+    // o turno terminou sem buscar: aí sim, a continuação (uma só)
+    motor.runs.set(c.remoto, { status: 'completed', output: 'ok', error: null, sessionId: `sessao-${c.remoto}`, usage: null, model: null });
+    await tick();
+    assert.equal(runsDa(c.conv), antes + 1, 'o agente recebe o resultado como continuação quando o turno termina');
   });
 
   test('aprovação depois de ler as contas: a escolha da tela (prazo) vale e vai ao motor no mesmo turno; depois do prazo, a continuação de antes', async () => {

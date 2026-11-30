@@ -959,6 +959,10 @@ export class Conexoes {
       const volta = run.task_id ? 'quando ela decidir, o resultado entra no histórico deste card e o card volta para você continuar' : 'quando ela decidir, você recebe o resultado nesta conversa e continua';
       return { ok: true, status: 'aguardando_confirmacao', texto: `A pessoa ainda não decidiu: o cartão continua com ela. Diga isso em uma frase e não repita a ação: ${volta}.` };
     }
+    // rc.50: decidido; se uma continuação já levou o resultado ao agente, este turno não repete (uma resposta só)
+    if (!this.entregueAoTurno(run.workspace_id, cartao, run.id)) {
+      return { ok: true, status: 'feita', texto: 'O resultado desta decisão já foi entregue numa nova mensagem desta conversa. Não repita nem comente esta ação: termine agora com uma frase curta só se ainda houver outra coisa a dizer.' };
+    }
     if (row.status === 'recusada') return { ok: false, status: 'falhou', texto: 'A pessoa recusou no cartão. Não faça esta ação por outro caminho; siga sem ela e diga o que ficou de fora.' };
     if (row.status === 'feita') {
       // o acesso de código aprovado no cartão (codigo.preparar): a senha do clique nunca saiu do Ergon; uma nova vai ao git
@@ -1070,16 +1074,10 @@ export class Conexoes {
     };
     /** O que a pessoa decidiu volta a quem pediu: ao card (histórico, e ele volta a andar) ou à conversa (o agente continua). */
     const avisar = (feita: boolean, x: { card: string; conversa: string | null; historico: string }) => {
-      if (o.avisos) { o.avisos.push({ feita, taskId: row.task_id, agentId: row.agent_id, conversationId: row.conversation_id, chave: `conexao-${row.id}`, ...x }); return; }
-      try {
-        if (row.task_id) this.d.devolverAoCard?.({ workspaceId: ws, taskId: row.task_id, userId, texto: x.card, resumo: x.historico });
-        else if (x.conversa && row.agent_id && row.conversation_id) this.d.continuar?.({ workspaceId: ws, agentId: row.agent_id, conversationId: row.conversation_id, userId, chave: `conexao-${row.id}`, texto: x.conversa });
-      } catch (e) {
-        // limite do dia, texto longo demais: a decisão já valeu, só a continuação não começou
-        if (!row.conversation_id) return;
-        const quem = row.agent_id ? this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', row.agent_id)?.name ?? 'o agente' : 'o agente';
-        this.nota(ws, row.conversation_id, `Sistema — ${feita ? `a ação em ${nome} foi feita` : `a ação em ${nome} não foi feita`}, mas ${quem} não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`);
-      }
+      const aviso: Aviso = { feita, taskId: row.task_id, agentId: row.agent_id, conversationId: row.conversation_id, chave: `conexao-${row.id}`, ...x, runId: row.run_id ?? p.run_id, proposalId, nome };
+      if (o.avisos) { o.avisos.push(aviso); return; }
+      // rc.50: uma decisão, uma retomada (entregarAvisos decide entre o turno que ainda anda e a continuação)
+      this.entregarAvisos(ws, userId, [aviso]);
     };
     if (decisao === 'reject') {
       this.db.run("UPDATE conexao_acoes SET status = 'recusada', user_id = ?, decided_at = ? WHERE id = ?", userId, now(), row.id);
@@ -1236,14 +1234,60 @@ export class Conexoes {
     }
   }
 
-  /** O que voltaria a quem pediu, entregue agora (o motor parou de esperar o cartão): ao card ou à conversa. */
+  /**
+   * O que voltaria a quem pediu (o motor parou de esperar o cartão): ao card ou à conversa. rc.50 (item 1): uma decisão,
+   * uma retomada. Se o turno que pediu ainda anda, ele mesmo busca o resultado (a ferramenta chama resultadoDoCartao
+   * quando o portão solta): a entrega fica pendente e só vira continuação se o turno terminar sem buscar
+   * (execucaoTerminou). Antes, os dois respondiam, e a pessoa lia a mesma coisa duas vezes.
+   */
   private entregarAvisos(ws: string, userId: string, avisos: Aviso[]): void {
     for (const a of avisos) {
+      // cards têm o próprio caminho (a decisão entra no histórico e vai na próxima execução, depois que a atual termina)
+      if (a.proposalId && !a.taskId) {
+        const ja = this.db.get<{ estado: string }>('SELECT estado FROM decisao_entrega WHERE proposal_id = ?', a.proposalId);
+        if (ja) continue; // já entregue (pelo turno ou por uma continuação), ou já pendente
+        const viva = a.runId ? this.db.get<{ status: string }>('SELECT status FROM runs WHERE id = ?', a.runId) : undefined;
+        if (viva && (viva.status === 'running' || viva.status === 'waiting_user' || viva.status === 'queued')) {
+          this.db.run("INSERT INTO decisao_entrega (proposal_id, workspace_id, run_id, estado, aviso, user_id, created_at) VALUES (?, ?, ?, 'pendente', ?, ?, ?)",
+            a.proposalId, ws, a.runId ?? null, this.db.seal(ws, JSON.stringify(a)), userId, now());
+          continue;
+        }
+        this.db.run("INSERT OR IGNORE INTO decisao_entrega (proposal_id, workspace_id, run_id, estado, user_id, created_at) VALUES (?, ?, ?, 'continuacao', ?, ?)", a.proposalId, ws, a.runId ?? null, userId, now());
+      }
+      this.entregarAgora(ws, userId, a);
+    }
+  }
+
+  /** A execução terminou: a decisão que ela não chegou a buscar vira a continuação (uma só). */
+  execucaoTerminou(run: Pick<RunRow, 'id'>): void {
+    for (const l of this.db.all<{ proposal_id: string; workspace_id: string; aviso: string | null; user_id: string | null }>("SELECT proposal_id, workspace_id, aviso, user_id FROM decisao_entrega WHERE run_id = ? AND estado = 'pendente'", run.id)) {
+      const r = this.db.run("UPDATE decisao_entrega SET estado = 'continuacao', aviso = NULL WHERE proposal_id = ? AND estado = 'pendente'", l.proposal_id);
+      if (!r.changes || !l.aviso) continue;
+      try { this.entregarAgora(l.workspace_id, l.user_id ?? '', JSON.parse(l.aviso) as Aviso); } catch { /* aviso ilegível: a decisão já valeu e está no histórico */ }
+    }
+  }
+
+  /** O turno buscou o resultado de um cartão já decidido: é ele quem entrega. false = uma continuação já entregou. */
+  private entregueAoTurno(ws: string, proposalId: string, runId: string): boolean {
+    const l = this.db.get<{ estado: string }>('SELECT estado FROM decisao_entrega WHERE proposal_id = ?', proposalId);
+    if (!l) { this.db.run("INSERT OR IGNORE INTO decisao_entrega (proposal_id, workspace_id, run_id, estado, created_at) VALUES (?, ?, ?, 'turno', ?)", proposalId, ws, runId, now()); return true; }
+    if (l.estado === 'pendente') { this.db.run("UPDATE decisao_entrega SET estado = 'turno', aviso = NULL WHERE proposal_id = ? AND estado = 'pendente'", proposalId); return true; }
+    return l.estado === 'turno';
+  }
+
+  private entregarAgora(ws: string, userId: string, a: Aviso): void {
+    {
       try {
         if (a.taskId) this.d.devolverAoCard?.({ workspaceId: ws, taskId: a.taskId, userId, texto: a.card, resumo: a.historico });
         else if (a.conversa && a.agentId && a.conversationId) this.d.continuar?.({ workspaceId: ws, agentId: a.agentId, conversationId: a.conversationId, userId, chave: a.chave, texto: a.conversa });
       } catch (e) {
-        if (a.conversationId) this.nota(ws, a.conversationId, `Sistema — a decisão valeu, mas o agente não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`);
+        if (!a.conversationId) return;
+        // limite do dia, texto longo demais: a decisão já valeu, só a continuação não começou
+        const quem = a.agentId ? this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', a.agentId)?.name ?? 'o agente' : 'o agente';
+        const motivo = clip(e instanceof Error ? e.message : String(e), 160);
+        this.nota(ws, a.conversationId, a.nome
+          ? `Sistema — ${a.feita ? `a ação em ${a.nome} foi feita` : `a ação em ${a.nome} não foi feita`}, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`
+          : `Sistema — a decisão valeu, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`);
       }
     }
   }
@@ -1317,7 +1361,7 @@ interface Base { ws: string; kind: IntegrationKind; /** qual das contas ('' = a 
   /** a regra aprovada pela pessoa que deixou a ação ir sem cartão (regras.ts) */
   regra?: RegraConexao }
 /** O que a pessoa decidiu num cartão de confirmação e volta a quem pediu (decidirProposta, avisar). */
-interface Aviso { feita: boolean; taskId: string | null; agentId: string | null; conversationId: string | null; chave: string; card: string; conversa: string | null; historico: string }
+interface Aviso { feita: boolean; taskId: string | null; agentId: string | null; conversationId: string | null; chave: string; card: string; conversa: string | null; historico: string; runId?: string | null; proposalId?: string; nome?: string }
 const vazio = (v: unknown) => v === undefined || v === null || v === '';
 
 /**
