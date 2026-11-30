@@ -14,6 +14,8 @@ import type { Db } from './db/db.ts';
 import { PAGE_CSP } from './lib/protecao-pagina.ts';
 import { HttpError, fold, id as newId, notFound, now, redactUrl, safeEqual } from './lib/util.ts';
 import { comTextoDoResultado, reconhecer, tx, type Texto } from './lib/textos.ts';
+import { readDocument } from './services/doc-isolated.ts';
+import { sheetText } from './services/doc-text.ts';
 import { AUDIO_INLINE, INLINE_MIME, listArtifacts, openArtifact, saveArtifact } from './services/artifacts.ts';
 import { createBackup } from './services/backup.ts';
 import { diagnostics, healthPanel } from './services/health.ts';
@@ -30,7 +32,7 @@ import { S, idParams, strList } from './lib/schemas.ts';
 import { Cartoes, type PedidoCartao } from './services/cartoes.ts';
 import { Aprovacoes, KIND_APROVACAO, LIBERAR, type Liberar } from './services/aprovacoes.ts';
 import { RotinasNoMotor } from './services/rotinas-motor.ts';
-import { Comandos, parseComando, INTERVALO_MAX_S, INTERVALO_MIN_S, RODADAS_MAX, type Alvo, type TipoComando } from './services/comandos.ts';
+import { Comandos, parseComando, INTERVALO_MAX_S, INTERVALO_MIN_S, RODADAS_MAX, type Alvo, type TipoComando, CONTEXTOS, type OpcoesComando, type PapelPessoal } from './services/comandos.ts';
 import { registerIntegrationRoutes } from './routes/integracoes.ts';
 import {
   SESSION_COOKIE, checkCredentials, extendSession, logout, needsSetup, resolveSession, setupOwner, switchWorkspace, touchSession, userFactors, requireRecentAuth, type AuthContext,
@@ -365,6 +367,23 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     },
     devolver: (ws, userId, taskId, texto) => ({ runId: teamwork.respond(ws, userId, taskId, 'return', texto).runId }),
     control: (ws) => motors.control(ws), hermes: (ws) => motors.hermes(ws),
+    // rc.50 (item 7): a rodada vai ao agente da conversa sem virar balão da pessoa; a resposta dele volta normal
+    naConversa: (ws, userId, conversationId, input, chave, nota) => {
+      const conv = getConversation(db, ws, userId, conversationId);
+      if (db.get("SELECT 1 AS x FROM runs WHERE conversation_id = ? AND status IN ('queued', 'running', 'waiting_user') LIMIT 1", conversationId)) throw new HttpError(409, 'busy', 'Ainda há uma resposta em andamento nesta conversa.');
+      const run = executor.enqueue({ workspaceId: ws, agentId: conv.agent_id, conversationId, kind: 'chat', input, maxInput: cfg.maxDocumentChars,
+        instructions: instructionsFor(db, ws, conv.agent_id, [channelNoteFor(conversationId), routines.channelFor(conversationId), nota].filter(Boolean).join('\n\n'), { userId, foco: { conversationId } }),
+        idempotencyKey: chave });
+      bus.publish(ws, 'messages.changed', { conversationId });
+      return { runId: run.id };
+    },
+    // o texto de verdade de um arquivo, para o revisor (o leitor isolado de documentos, com teto)
+    textoDoArquivo: async (ws, artifactId) => {
+      const f = openArtifact(db, cfg.filesDir, ws, artifactId);
+      const d = await readDocument(f.filename, f.mime, f.data);
+      if (d.status !== 'ok') return null;
+      return { nome: f.filename, texto: [d.text, ...(d.sheets ?? []).slice(0, 6).map((x) => `[${x.name}]\n${sheetText(x, 200)}`)].filter(Boolean).join('\n\n') };
+    },
   });
   // imagens geradas pelos agentes chegam ao Ergon pela ponte de controle (ver RunExecutor.withMedia)
   executor.media = motors.perPerson || control?.media ? async (p, ws, perfil) => {
@@ -1502,6 +1521,14 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   });
   const fxChoiceSchema = { type: 'object', additionalProperties: false, required: ['mode'], properties: {
     mode: { enum: ['inherit', 'off', 'custom'] }, option: { type: 'string', pattern: '^pkg_[a-f0-9]{32}:[0-9]{1,2}$' } } };
+  // rc.50 (item 7): busca de agentes para escolher quem executa (nome, função ou setor); escala para equipes de mil agentes
+  app.get('/api/agentes/busca', { schema: { querystring: { type: 'object', additionalProperties: false, required: ['q'], properties: { q: S.str(80, 1) } } } }, async (req) => {
+    const a = auth(req); const q = `%${(req.query as { q: string }).q.trim().replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    return db.all<{ id: string; name: string; role: string | null; sector_name: string | null }>(
+      `SELECT g.id, g.name, g.role, s.name AS sector_name FROM agents g LEFT JOIN profiles s ON s.id = g.profile_id
+        WHERE g.workspace_id = ? AND g.status = 'active' AND (g.name LIKE ? ESCAPE '\\' OR COALESCE(g.role, '') LIKE ? ESCAPE '\\' OR COALESCE(s.name, '') LIKE ? ESCAPE '\\')
+        ORDER BY g.name LIMIT 20`, a.workspaceId, q, q, q);
+  });
   app.get('/api/agents/:id/fx', { schema: { params: idParams('agt') } }, async (req) => agentFxChoice(db, auth(req).workspaceId, (req.params as { id: string }).id));
   app.put('/api/agents/:id/fx', { schema: { params: idParams('agt'), body: fxChoiceSchema } }, async (req) => {
     const a = owner(req); const agentId = (req.params as { id: string }).id; const b = req.body as { mode: 'inherit' | 'off' | 'custom'; option?: string };
@@ -2018,8 +2045,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // interromper e revisão independente (comandos.ts). Os atalhos digitados na conversa (/meta, /goal…) caem na mesma função.
   const comandoSchema = { type: 'object', additionalProperties: false, required: ['tipo'], properties: {
     tipo: { enum: ['meta', 'repetir', 'checagem', 'comentar', 'revisao'] }, texto: S.str(4000), criterio: S.str(2000),
-    intervaloS: { type: 'integer', minimum: INTERVALO_MIN_S, maximum: INTERVALO_MAX_S }, max: { type: 'integer', minimum: 1, maximum: RODADAS_MAX }, parar: { type: 'boolean' } } };
-  type CorpoComando = { tipo: TipoComando; texto?: string; criterio?: string; intervaloS?: number; max?: number; parar?: boolean };
+    intervaloS: { type: 'integer', minimum: INTERVALO_MIN_S, maximum: INTERVALO_MAX_S }, max: { type: 'integer', minimum: 1, maximum: RODADAS_MAX }, parar: { type: 'boolean' },
+    // rc.50 (itens 4 e 7): quem executa, o contexto, o alvo, o conselho e quando avisar
+    executorId: { anyOf: [S.id('agt'), { type: 'null' }] }, contexto: { enum: [...CONTEXTOS, null] }, conselho: { type: 'boolean' }, avisar: { enum: ['sempre', 'novidade'] },
+    alvo: { type: 'object', additionalProperties: false, required: ['tipo'], properties: { tipo: { enum: ['ultima', 'mensagem', 'arquivo', 'entrega', 'conversa'] }, ref: { type: 'string', maxLength: 40, pattern: '^[a-z]{3}_[a-f0-9]{32}$' } } } } };
+  type CorpoComando = { tipo: TipoComando; texto?: string; criterio?: string; intervaloS?: number; max?: number; parar?: boolean } & OpcoesComando;
   const alvoDe = (q: { conversationId?: string; taskId?: string }): Alvo => {
     if (q.conversationId) return { conversationId: q.conversationId };
     if (q.taskId) return { taskId: q.taskId };
@@ -2045,6 +2075,20 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const a = auth(req);
     comandos.parar(a.workspaceId, a.userId, (req.params as { id: string }).id);
     return { ok: true };
+  });
+  // "Aplicar correções": o parecer da revisão volta ao autor, que corrige e entrega de novo
+  app.post('/api/comandos/:id/aplicar', { schema: { params: idParams('cmd') } }, async (req) => {
+    const a = auth(req);
+    return comandos.aplicarCorrecoes(a.workspaceId, a.userId, (req.params as { id: string }).id);
+  });
+  // "Meus papéis": quem revisa, checa e repete por esta pessoa (cada pessoa do workspace tem os seus)
+  app.get('/api/meus-papeis', async (req) => { const a = auth(req); return comandos.meusPapeis(a.workspaceId, a.userId); });
+  app.put('/api/meus-papeis', {
+    schema: { body: { type: 'object', additionalProperties: false, properties: { revisor: { anyOf: [S.id('agt'), { type: 'null' }] }, checador: { anyOf: [S.id('agt'), { type: 'null' }] }, repetidor: { anyOf: [S.id('agt'), { type: 'null' }] } } } },
+  }, async (req) => {
+    const a = auth(req); const b = req.body as Partial<Record<PapelPessoal, string | null>>;
+    for (const p of ['revisor', 'checador', 'repetidor'] as const) if (p in b) comandos.definirPapel(a.workspaceId, a.userId, p, b[p] ?? null);
+    return comandos.meusPapeis(a.workspaceId, a.userId);
   });
 
   // sugestão de rotina recusada volta para decisão, do jeito que estava (sem refazer a análise)

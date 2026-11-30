@@ -13,7 +13,7 @@ import { openCard } from '../lib/open.ts';
 import { stripControl, type Agent, type AiStatus, type Attachment, type Conversation, type Message, type Proposal } from '../lib/types.ts';
 import { ConfirmPopup } from './ConfirmPopup.tsx';
 import { HandoffCard, PermissionCard, QuestionCard, RequestCard, SecretCard, SystemNote } from './ChatCards.tsx';
-import { ComandosBar, DicaDeAtalhos, useFraseDoComando, type ResultadoComando } from './Comandos.tsx';
+import { ComandosBar, DicaDeAtalhos, MarcaDoComando, useFraseDoComando, type ResultadoComando } from './Comandos.tsx';
 import { Icon } from './Icon.tsx';
 import { NavegadorAoVivo } from './NavegadorAoVivo.tsx';
 import { OrientarCampo } from './AjustesEquipe.tsx';
@@ -328,6 +328,13 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const pending = useRef<{ id: string; text: string } | null>(null);
   /** Enter envia; com o colega trabalhando, a mensagem entra na fila e vai quando ele terminar (editável até ir). */
   const fraseComando = useFraseDoComando();
+  // rc.50 (item 4): "Revisar" no balão: um colega revisa aquela resposta (com os arquivos dela); o parecer volta aqui
+  const revisarMensagem = async (mid: string) => {
+    if (!convId) return;
+    setErr(null);
+    try { setHint(fraseComando(await api.post<ResultadoComando>(`/api/conversations/${convId}/comandos`, { tipo: 'revisao', alvo: { tipo: 'mensagem', ref: mid } }))); }
+    catch (e) { setErr(errMsg(e)); }
+  };
   async function send() {
     const txt = text.trim();
     const ready = files.filter((f) => f.art).map((f) => f.art!);
@@ -611,6 +618,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
               const k = systemKind(m.content);
               return (
                 <div key={m.id} className={`msg msg--system msg--${k.kind} ${anim}`}>
+                  {m.comando && convId && <MarcaDoComando marca={m.comando} conversationId={convId} />}
                   <div className="msg__body">{k.kind === 'note' ? <SystemNote text={k.text} /> : k.text}</div>
                   {k.kind === 'fail' && m.id === lastMsg?.id && !busy && <span className={FILEIRA}><button type="button" className={ACAO.principal} onClick={() => void retry()}><Icon name="repeat" size={14} /> {t('conversas.acao.tentarDeNovo')}</button></span>}
                   {k.kind === 'docs' && k.undo && <button type="button" className={ACAO.leve} onClick={() => void undoDocs(k.undo!)}><Icon name="undo" size={12} /> {t('conversas.acao.desfazer')}</button>}
@@ -634,6 +642,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
               <div data-mid={m.id} className={`msg msg--${m.role} ${m.queued ? 'msg--queued' : ''} ${cont ? 'msg--cont' : ''} ${anim} ${flash === m.id ? 'msg--flash' : ''} ${panel === 'busca' && hits.includes(m.id) ? (hits[hitAt] === m.id ? 'msg--hit msg--hit-on' : 'msg--hit') : ''} ${m.marked ? 'msg--marked' : ''} ${m.id === lastAgentId ? 'msg--ultima' : ''}`}>
                 {quoted && <button type="button" className="msg__quote" onClick={() => goTo(quoted.id)}><b>{quoted.role === 'user' ? t('conversas.conversa.voce') : agent.name}</b>{quoteOf(quoted)}</button>}
                 {m.role === 'agent' && m.mode === 'simulated' && <span className="badge badge--warn">{t('conversas.conversa.semIa')}</span>}
+                {m.comando && convId && <MarcaDoComando marca={m.comando} conversationId={convId} />}
                 {body && <div className="msg__body">{m.role === 'agent' ? <Markdown text={body} /> : body}</div>}
                 {!!m.attachments?.length && <div className="msg__files">{m.attachments.map((f) => (
                   <Fragment key={f.id}>
@@ -655,6 +664,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
                       <button type="button" className="linkish" onClick={() => void fork(m)} title={t('conversas.acao.novoAssuntoDica')}><Icon name="plus" size={12} /> {t('conversas.acao.novoAssunto')}</button>
                       {m.role === 'agent' && body.length > 1200 && <button type="button" className="linkish" onClick={() => saveDoc(m)} title={t('conversas.acao.documentoDica')}><Icon name="download" size={12} /> {t('conversas.acao.documento')}</button>}
                       {m.role === 'agent' && body && podeOuvir && <button type="button" className={`linkish ${tocando === m.id ? 'is-on' : ''}`} onClick={() => void ouvir(m)} title={t('conversas.recursos.ouvirDica')}><Icon name={tocando === m.id ? 'stop' : 'play'} size={12} /> {tocando === m.id ? t('conversas.recursos.parar') : t('conversas.recursos.ouvir')}</button>}
+                      {m.role === 'agent' && body && !m.comando && convId && <button type="button" className="linkish" onClick={() => void revisarMensagem(m.id)} title={t('conversas.comando.revisarDica')}><Icon name="shield" size={12} /> {t('conversas.comando.revisar')}</button>}
                       {m.role === 'agent' && body && rec.data && m.id === lastAgentId && !busy && <button type="button" className="linkish" onClick={() => setConselho(true)} title={t('conversas.recursos.conselhoDica')}><Icon name="users" size={12} /> {t('conversas.recursos.conselho')}</button>}
                     </span>
                   ) : null}

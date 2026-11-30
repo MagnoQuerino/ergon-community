@@ -62,6 +62,7 @@ const MENSAGENS: Message[] = [
   { id: 'm1', role: 'user', content: 'Preciso do relatório de vendas do mês e do resumo para a reunião.', mode: 'real', run_id: null, created_at: em(1), run_status: null },
   { id: 'm2', role: 'agent', content: 'Combinado. Abri dois cards e já volto com as entregas.', mode: 'real', run_id: 'r1', created_at: em(2), run_status: 'done', marked: 1 },
   { id: 'm3', role: 'system', content: NOTA, mode: 'local', run_id: null, created_at: em(3), run_status: null },
+  { id: 'm3r', role: 'agent', content: 'Veredito: Ajustar\nO total de novembro não bate com a planilha (diferença de R$ 1.200).', mode: 'local', run_id: null, created_at: em(3.5), run_status: null, comando: { cmd: 'cmd_1', tipo: 'revisao', quem: 'Sócrates', veredito: 'ajustar' } },
   { id: 'm4', role: 'agent', content: 'Aqui estão as entregas dos dois cards.', mode: 'real', run_id: 'r2', created_at: em(5), run_status: 'done',
     cards: [
       { id: 't-aprovacao', number: 92, title: 'Relatório de vendas', completed: 1, work_state: 'concluida', review_round: 1 },

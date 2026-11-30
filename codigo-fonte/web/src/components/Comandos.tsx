@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useT } from '../i18n/index.ts';
 import { api, errMsg } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
+import type { MarcaComando } from '../lib/types.ts';
 import { Icon } from './Icon.tsx';
 
 /*
@@ -14,6 +15,69 @@ export type TipoComando = 'meta' | 'repetir' | 'checagem' | 'comentar' | 'revisa
 interface Comando {
   id: string; kind: 'meta' | 'repetir' | 'checagem' | 'revisao'; texto: string; criterio: string | null; intervalo_s: number | null;
   max_rodadas: number; rodadas: number; status: 'ativo' | 'cumprido' | 'esgotado' | 'bloqueado' | 'parado'; nota: string | null; updated_at: string;
+  veredito?: 'aprovado' | 'ajustar' | 'refazer' | null; executor_id?: string | null; contexto?: number | null;
+}
+interface AgenteLista { id: string; name: string; role?: string | null; sector_name?: string | null }
+const CONTEXTOS = [0, 10, 25, 50, 100, -1] as const;
+const TOM_VEREDITO = { aprovado: 'cmd-ver--ok', ajustar: 'cmd-ver--aviso', refazer: 'cmd-ver--perigo' } as const;
+
+/**
+ * A marca de uma mensagem que veio de um comando (rc.50, itens 4 e 7): o comando, a rodada, quem executou e, na revisão,
+ * o veredito e "Aplicar correções" (o parecer volta ao autor). Falhou: "Pedir de novo".
+ */
+export function MarcaDoComando({ marca, conversationId }: { marca: MarcaComando; conversationId: string }) {
+  const t = useT();
+  const [estado, setEstado] = useState<'livre' | 'indo' | 'ok'>('livre');
+  const [err, setErr] = useState<string | null>(null);
+  const agir = async (f: () => Promise<unknown>) => { setEstado('indo'); setErr(null); try { await f(); setEstado('ok'); } catch (e) { setErr(errMsg(e)); setEstado('livre'); } };
+  return (
+    <div className="cmd-marca">
+      <Icon name={ICONE[marca.tipo]} size={12} />
+      <span>{t(`conversas.comando.nome.${marca.tipo}`)}{marca.rodada && marca.total && marca.tipo !== 'revisao' ? ` ${marca.rodada}/${marca.total}` : ''}{marca.quem ? ` · ${marca.quem}` : ''}</span>
+      {marca.veredito && <span className={`badge cmd-ver ${TOM_VEREDITO[marca.veredito]}`}>{t(`conversas.comando.veredito.${marca.veredito}`)}</span>}
+      {marca.tipo === 'revisao' && !marca.falhou && marca.veredito !== 'aprovado' && (
+        <button type="button" className="btn btn--sm btn--ghost" disabled={estado !== 'livre'} onClick={() => void agir(() => api.post(`/api/comandos/${marca.cmd}/aplicar`))}>
+          <Icon name="check" size={12} /> {estado === 'ok' ? t('conversas.comando.correcoesPedidas') : t('conversas.comando.aplicar')}
+        </button>
+      )}
+      {marca.falhou && (
+        <button type="button" className="btn btn--sm btn--ghost" disabled={estado !== 'livre'} onClick={() => void agir(() => api.post(`/api/conversations/${conversationId}/comandos`, { tipo: 'revisao' }))}>
+          <Icon name="repeat" size={12} /> {t('conversas.comando.deNovo')}
+        </button>
+      )}
+      {err && <span className="error small" role="alert">{err}</span>}
+    </div>
+  );
+}
+
+/** Quem executa: "Automático (o meu papel ou a função)" ou um agente, por busca (escala para equipes de mil agentes). */
+export function EscolherExecutor({ valor, nomeAtual, onMudar }: { valor: string | null; nomeAtual?: string | null; onMudar: (id: string | null) => void }) {
+  const t = useT();
+  const [busca, setBusca] = useState('');
+  const [escolhido, setAtual] = useState<AgenteLista | null>(null);
+  const atual = escolhido ?? (valor && nomeAtual ? { id: valor, name: nomeAtual } : null);
+  const q = busca.trim();
+  // a busca é no servidor (nome, função ou setor; até 20): nunca um menu com a equipe inteira
+  const achados = useResource<AgenteLista[]>(q ? `/api/agentes/busca?q=${encodeURIComponent(q)}` : null, []).data ?? [];
+  if (!valor && escolhido) setAtual(null);
+  return (
+    <div className="cmd-exec">
+      <span className="small">{t('conversas.comando.quem')}</span>
+      {atual ? (
+        <span className="cmd-exec__atual"><b>{atual.name}</b> <button type="button" className="linkish" onClick={() => { setAtual(null); onMudar(null); }}>{t('conversas.comando.automatico')}</button></span>
+      ) : (
+        <>
+          <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder={t('conversas.comando.buscarAgente')} aria-label={t('conversas.comando.buscarAgente')} />
+          {!q && <span className="muted small">{t('conversas.comando.automaticoTexto')}</span>}
+          {achados.length > 0 && (
+            <ul className="cmd-exec__lista" role="listbox" aria-label={t('conversas.comando.quem')}>
+              {achados.map((a) => <li key={a.id}><button type="button" className="linkish" role="option" aria-selected={false} onClick={() => { setAtual(a); onMudar(a.id); setBusca(''); }}>{a.name}{a.role ? <span className="muted small"> · {a.role}</span> : null}</button></li>)}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 export interface ResultadoComando { tipo: TipoComando; codigo: 'ligado' | 'parado' | 'nada_a_parar' | 'entregue' | 'sem_trabalho' | 'pedida' }
 
@@ -67,10 +131,16 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
   const [criterio, setCriterio] = useState('');
   const [intervalo, setIntervalo] = useState(1800);
   const [max, setMax] = useState('');
+  const [executorId, setExecutorId] = useState<string | null>(null);
+  const [contexto, setContexto] = useState<number | null>(null);
+  const [avisar, setAvisar] = useState<'novidade' | 'sempre'>('novidade');
+  const [conselho, setConselho] = useState(false);
+  const [alvoRev, setAlvoRev] = useState<'ultima' | 'conversa'>('ultima');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const ativos = (lista.data?.comandos ?? []).filter((c) => c.status === 'ativo');
+  const emCard = !!(postUrl ?? listaUrl ?? '').includes('task');
   const recentes = (lista.data?.comandos ?? []).filter((c) => c.status !== 'ativo').slice(0, 3);
 
   const enviar = async () => {
@@ -82,10 +152,16 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
       if (aberto === 'repetir' || aberto === 'checagem') corpo.intervaloS = intervalo;
       if (aberto === 'repetir' && criterio.trim()) corpo.criterio = criterio.trim();
       if (max.trim() && Number(max) > 0 && aberto !== 'comentar' && aberto !== 'revisao') corpo.max = Math.min(50, Math.round(Number(max)));
+      if (aberto === 'repetir' || aberto === 'checagem' || aberto === 'revisao') {
+        if (conselho && aberto === 'revisao') corpo.conselho = true; else if (executorId) corpo.executorId = executorId;
+        if (contexto !== null) corpo.contexto = contexto;
+      }
+      if (aberto === 'checagem') corpo.avisar = avisar;
+      if (aberto === 'revisao' && !emCard) corpo.alvo = { tipo: alvoRev };
       const r = await api.post<ResultadoComando>(url, corpo);
       const f = frase(r);
       setAviso(f); onFeito?.(f);
-      setAberto(null); setTexto(''); setCriterio(''); setMax('');
+      setAberto(null); setTexto(''); setCriterio(''); setMax(''); setExecutorId(null); setContexto(null); setConselho(false);
       lista.reload();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
@@ -104,7 +180,7 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
               <Icon name={ICONE[c.kind]} size={13} />
               <span><b>{t(`conversas.comando.nome.${c.kind}`)}</b> {c.texto !== '—' && c.texto}
                 <span className="muted small"> · {c.intervalo_s ? `${rotuloIntervalo(t, c.intervalo_s)} · ` : ''}{t('conversas.comando.rodadas', { feitas: c.rodadas, max: c.max_rodadas })}
-                  {c.nota && c.kind !== 'revisao' && c.nota !== 'sem_juiz' ? ` · ${c.nota}` : ''}</span></span>
+                  {c.nota === 'nada_a_relatar' ? ` · ${t('conversas.comando.nadaARelatar')}` : c.nota && c.kind !== 'revisao' && c.nota !== 'sem_juiz' ? ` · ${c.nota}` : ''}</span></span>
               <button type="button" className="btn btn--sm btn--ghost" onClick={() => void parar(c.id)}><Icon name="stop" size={12} /> {t('conversas.comando.parar')}</button>
             </li>
           ))}
@@ -115,7 +191,13 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
           {recentes.map((c) => (
             <li key={c.id} className="muted small">
               <Icon name={ICONE[c.kind]} size={12} /> {t(`conversas.comando.nome.${c.kind}`)}: {t(`conversas.comando.status.${c.status}`)}
-              {c.nota === 'sem_juiz' ? ` — ${t('conversas.comando.semJuiz')}` : c.nota && c.kind !== 'revisao' ? ` — ${c.nota}` : ''}
+              {c.nota === 'sem_juiz' ? ` — ${t('conversas.comando.semJuiz')}` : c.nota === 'nada_a_relatar' ? ` — ${t('conversas.comando.nadaARelatar')}` : c.nota && c.kind !== 'revisao' ? ` — ${c.nota}` : ''}
+              {c.kind === 'revisao' && c.veredito && <span className={`badge cmd-ver ${TOM_VEREDITO[c.veredito]}`}>{t(`conversas.comando.veredito.${c.veredito}`)}</span>}
+              {c.kind === 'revisao' && c.status === 'cumprido' && c.nota && (
+                <details className="cmd-bar__parecer"><summary>{t('conversas.comando.verParecer')}</summary><p className="cmd-bar__parecer-txt">{c.nota.split('\n').slice(1).join('\n')}</p>
+                  {c.veredito !== 'aprovado' && <button type="button" className="btn btn--sm btn--ghost" onClick={() => void api.post(`/api/comandos/${c.id}/aplicar`).then(() => setAviso(t('conversas.comando.correcoesPedidas'))).catch((e: unknown) => setErr(errMsg(e)))}>{t('conversas.comando.aplicar')}</button>}
+                </details>
+              )}
             </li>
           ))}
         </ul>
@@ -149,6 +231,39 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
             <label className="row small">{t('conversas.comando.maxRodadas')}
               <input type="number" min={1} max={50} value={max} onChange={(e) => setMax(e.target.value)} placeholder={t(`conversas.comando.maxPadrao.${aberto}`)} className="cmd-bar__num" />
             </label>
+          )}
+          {(aberto === 'repetir' || aberto === 'checagem' || aberto === 'revisao') && (
+            <fieldset className="cmd-bar__mais">
+              {aberto === 'revisao' && (
+                <>
+                  {!emCard && (
+                    <label className="row small">{t('conversas.comando.alvo')}
+                      <select value={alvoRev} onChange={(e) => setAlvoRev(e.target.value as 'ultima' | 'conversa')}>
+                        <option value="ultima">{t('conversas.comando.alvoUltima')}</option>
+                        <option value="conversa">{t('conversas.comando.alvoConversa')}</option>
+                      </select>
+                    </label>
+                  )}
+                  <label className="row small"><input type="checkbox" checked={conselho} onChange={(e) => setConselho(e.target.checked)} /> {t('conversas.comando.conselho')}</label>
+                </>
+              )}
+              {!(aberto === 'revisao' && conselho) && <EscolherExecutor valor={executorId} onMudar={setExecutorId} />}
+              <label className="row small">{t('conversas.comando.contexto')}
+                <select value={contexto === null ? '' : String(contexto)} onChange={(e) => setContexto(e.target.value === '' ? null : Number(e.target.value))}>
+                  <option value="">{t('conversas.comando.contextoPadrao')}</option>
+                  {CONTEXTOS.map((n) => <option key={n} value={n}>{n === 0 ? t('conversas.comando.soAlvo') : n < 0 ? t('conversas.comando.tudo') : t('conversas.comando.ultimas', { n })}</option>)}
+                </select>
+              </label>
+              {aberto === 'checagem' && (
+                <label className="row small">{t('conversas.comando.avisar')}
+                  <select value={avisar} onChange={(e) => setAvisar(e.target.value as 'novidade' | 'sempre')}>
+                    <option value="novidade">{t('conversas.comando.avisarNovidade')}</option>
+                    {/* i18n-ok: o valor é o código que o servidor recebe */}
+                    <option value="sempre">{t('conversas.comando.avisarSempre')}</option>
+                  </select>
+                </label>
+              )}
+            </fieldset>
           )}
           <div className="row">
             <button className="btn btn--sm btn--primary" aria-busy={busy}>{busy ? t('conversas.comando.enviando') : t(`conversas.comando.confirmar.${aberto}`)}</button>

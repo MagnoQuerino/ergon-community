@@ -330,6 +330,11 @@ const conta: Traducao<typeof pt> = {
 
   // ——— baixar meus dados ———
   'baixar.botao': 'Download my data',
+  'papeis.titulo': "My roles",
+  'papeis.texto': "Who reviews, checks and repeats for you when you do not choose on the spot. Each person has their own; on automatic, whoever has the function does it.",
+  'papeis.revisor': "My reviewer",
+  'papeis.checador': "My checker",
+  'papeis.repetidor': "Who repeats for me",
   'baixar.montando': 'Preparing the file…',
   'chaves.titulo': "Keys stored for the team",
   'liberacoes.titulo': 'Allowed without asking',

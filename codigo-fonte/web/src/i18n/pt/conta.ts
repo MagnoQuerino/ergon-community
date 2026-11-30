@@ -329,6 +329,11 @@ const conta = {
 
   // ——— baixar meus dados ———
   'baixar.botao': 'Baixar meus dados',
+  'papeis.titulo': "Meus papéis",
+  'papeis.texto': "Quem revisa, checa e repete por você quando você não escolhe na hora. Cada pessoa tem os seus; em automático, vale quem tem a função.",
+  'papeis.revisor': "Meu revisor",
+  'papeis.checador': "Meu checador",
+  'papeis.repetidor': "Quem repete por mim",
   'baixar.montando': 'Montando o arquivo…',
   'chaves.titulo': "Chaves guardadas para a equipe",
   'liberacoes.titulo': 'Liberado sem perguntar',

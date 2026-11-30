@@ -9,6 +9,7 @@ import { t as tr, tn, useT } from '../i18n/index.ts';
 import { api, errMsg } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { Icon } from '../components/Icon.tsx';
+import { EscolherExecutor } from '../components/Comandos.tsx';
 import { WsCard } from '../components/WsCard.tsx';
 import { filtrarWorkspaces, mostraBuscaWs } from '../lib/busca-ws.ts';
 import type { AppState, Me } from '../lib/types.ts';
@@ -73,7 +74,33 @@ export function MinhaContaPanel({ me, onChanged }: { me: Me; onChanged: () => vo
       {/* rc.47: a Lei DPDP (Índia): o consentimento e o representante, quando o dono liga o aviso */}
       {me.dpdp?.ligado && <PrivacidadeDpdp estado={me.dpdp} onChanged={onChanged} />}
       <PastaDeDownloads />
+      <MeusPapeis />
     </section>
+  );
+}
+
+/**
+ * rc.50 (item 7): "Meus papéis": quem revisa, checa e repete por esta pessoa. Cada pessoa do workspace tem os seus; sem
+ * escolha, vale a função (quem tem a Revisão revisa).
+ */
+function MeusPapeis() {
+  const t = useT();
+  type Papel = 'revisor' | 'checador' | 'repetidor';
+  const r = useResource<Record<Papel, { id: string; nome: string } | null>>('/api/meus-papeis', []);
+  const [err, setErr] = useState<string | null>(null);
+  const mudar = async (papel: Papel, id: string | null) => { setErr(null); try { await api.put('/api/meus-papeis', { [papel]: id }); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  return (
+    <div className="conta__dados">
+      <h4>{t('conta.papeis.titulo')}</h4>
+      <p className="muted small">{t('conta.papeis.texto')}</p>
+      {(['revisor', 'checador', 'repetidor'] as const).map((p) => (
+        <div key={p} className="conta__papel">
+          <b>{t(`conta.papeis.${p}`)}</b>
+          <EscolherExecutor valor={r.data?.[p]?.id ?? null} nomeAtual={r.data?.[p]?.nome ?? null} onMudar={(id) => void mudar(p, id)} />
+        </div>
+      ))}
+      {err && <p className="error" role="alert">{err}</p>}
+    </div>
   );
 }
 
