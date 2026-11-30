@@ -142,6 +142,7 @@ const ROTAS: Array<[RegExp, (m: RegExpMatchArray) => unknown]> = [
   [/^\/api\/ai\/status/, () => ({ executor: 'simulated', available: true, accounts: [], default: { provider: null, model: null, label: '', billing: 'gratis' } })],
   [/^\/api\/recursos/, () => ({ checkpoints: false, codigoInseguro: false, limpeza: false, buscaFerramentas: false, conectores: [], voz: { transcrever: null, falar: 'local' }, navegador: { chromium: false, pronto: false }, escrita: [] })],
   [/^\/api\/decisions/, () => DECISOES],
+  [/^\/api\/tasks\/[\w-]+\/card$/, () => ({ comments: [], subtasks: [], links: [], people: [], members: [], fields: [], values: {}, attachments: [] })],
   [/^\/api\/tasks\/([\w-]+)$/, (m) => CARDS[m[1]] ?? null],
   [/^\/api\/comandos/, () => ({ ativos: [], recentes: [] })],
 ];

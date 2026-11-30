@@ -11,6 +11,7 @@ import { useT } from '../i18n/index.ts';
 import { Loading } from '../brand/Brand.tsx';
 import { Icon } from './Icon.tsx';
 import { TextoLongo } from './TextoLongo.tsx';
+import { CartaoModelo } from './CartaoModelo.tsx';
 import { EscolhaLiberar, extraDeLiberar, TextoDaAprovacao, type Liberar } from './CartaoAprovacao.tsx';
 import { BotoesPrazo, BotoesRegra, alcanceSugerido } from './CartaoRegra.tsx';
 import { Selo } from './Selo.tsx';
@@ -174,16 +175,13 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
             // ação numa conta: o texto inteiro (recolhido quando longo) e de onde veio — o card (#N · quem pediu) ou a conversa.
             // Este cartão existe para ler antes de Confirmar um envio em nome da pessoa: ele NÃO abre inteiro (clicar no texto
             // que se está lendo, ou errar Confirmar/Recusar por pouco, tirava o painel da frente); abre só pelo "#N · quem"
-            <article key={p.id} className="dec-card">
-              <div className="dec-card__top">
-                <Selo icone={p.kind === 'regra' || p.kind === 'gestao' ? 'shield-check' : 'plug'}>{KIND[p.kind]}</Selo>
-                {p.task_id ? <button type="button" className={ACAO.leve} onClick={() => abrirCard(p.task_id!)} title={t('servidor.decisoes.abrirCard', { numero: p.task_number ?? '' })}>#{p.task_number}{p.agent_name ? t('servidor.decisoes.deQuem', { nome: p.agent_name }) : ''}</button>
-                  : conv(p) ? <button type="button" className={ACAO.leve} onClick={conv(p)} title={t('servidor.decisoes.abrirConversa')}>{p.agent_name ?? t('servidor.decisoes.aConversa')}</button>
-                  : p.agent_name && <span className="muted small">{p.agent_name}</span>}
-              </div>
-              {/* o resumo é escrito pelo servidor e ainda vem só em português (próximo passo: server/src/lib/textos.ts, no começo) */}
-              <div className="dec-card__txt">{p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : <TextoLongo texto={p.summary} />}</div>
-              <div className={`${FILEIRA} dec-card__acts`}>
+            // rc.50 (item 13): o cartão com modelo fixo; o card (#N · quem pediu) ou a conversa vão na linha de baixo do título
+            <CartaoModelo key={p.id} kind={p.kind} summary={p.summary} modelo={p.modelo} status="proposed"
+              meta={p.task_id ? <button type="button" className={ACAO.leve} onClick={() => abrirCard(p.task_id!)} title={t('servidor.decisoes.abrirCard', { numero: p.task_number ?? '' })}>#{p.task_number}{p.agent_name ? t('servidor.decisoes.deQuem', { nome: p.agent_name }) : ''}</button>
+                : conv(p) ? <button type="button" className={ACAO.leve} onClick={conv(p)} title={t('servidor.decisoes.abrirConversa')}>{p.agent_name ?? t('servidor.decisoes.aConversa')}</button>
+                : p.agent_name && <span>{p.agent_name}</span>}
+              detalhes={p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : <TextoLongo texto={p.summary} />}
+              acoes={<div className={`${FILEIRA} dec-card__acts`}>
                 {p.kind === 'regra' ? <BotoesRegra sugerido={alcanceSugerido(p.payload)} ocupado={ocupadoDe(p.id)} onEscolher={(alcance) => void proposal(p.id, 'apply', { alcance })} onRecusar={() => void proposal(p.id, 'reject')} />
                   : p.kind === 'depois_de_ler' ? <BotoesPrazo ocupado={ocupadoDe(p.id)} onEscolher={(prazo) => void proposal(p.id, 'apply', { prazo })} onRecusar={() => void proposal(p.id, 'reject')} />
                   : <>
@@ -191,8 +189,7 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
                     {p.kind === 'aprovacao' && p.liberavel && <EscolhaLiberar valor={liberarDe[p.id] ?? 'uma'} onChange={(v) => setLiberarDe((x) => ({ ...x, [p.id]: v }))} />}
                     <button className={ACAO.secundario} aria-busy={vai(p.id, 'reject')} onClick={() => void proposal(p.id, 'reject')}>{vai(p.id, 'reject') ? t('servidor.decisoes.recusando') : t('servidor.decisoes.recusar')}</button>
                   </>}
-              </div>
-            </article>
+              </div>} />
           ) : (
             <Item key={p.id} icone={p.kind === 'question' ? 'help' : p.kind === 'segredo' || p.kind === 'permission' ? 'key' : 'flag'} badge={p.agent_name ? t('servidor.decisoes.tipoDeQuem', { tipo: KIND[p.kind] ?? p.kind, nome: p.agent_name }) : KIND[p.kind] ?? p.kind} onOpen={conv(p)} openLabel={t('servidor.decisoes.abrirConversa')}
               actions={p.kind === 'question' || p.kind === 'segredo'

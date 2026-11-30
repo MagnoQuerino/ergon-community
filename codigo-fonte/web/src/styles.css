@@ -4064,3 +4064,35 @@ details.sinc__rec summary { display: inline-flex; align-items: center; gap: 6px;
 @media (max-width: 560px) { .subabas { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } }
 /* celular: as abas de Configurações numa faixa só, que corre de lado (no lugar de quatro linhas de abas) */
 @media (max-width: 600px) { .cfg-abas { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } .cfg-abas > .tab { flex: none; } }
+
+/* rc.50 (item 13): o cartão de aprovação com modelo fixo (components/CartaoModelo.tsx). A cor vem da família do tipo */
+.cmod--info { --cm-s: var(--info-suave); --cm-t: var(--info-texto); --cm-b: var(--info-borda); }
+.cmod--agua { --cm-s: var(--agua-suave); --cm-t: var(--agua-texto); --cm-b: var(--agua-borda); }
+.cmod--sucesso { --cm-s: var(--sucesso-suave); --cm-t: var(--sucesso-texto); --cm-b: var(--sucesso-borda); }
+.cmod--marca { --cm-s: var(--marca-suave); --cm-t: var(--marca-texto); --cm-b: var(--marca-borda); }
+.cmod--dourado { --cm-s: var(--dourado-suave); --cm-t: var(--dourado-texto); --cm-b: var(--dourado-borda); }
+.cmod--urgente { --cm-s: var(--urgente-suave); --cm-t: var(--urgente-texto); --cm-b: var(--urgente-borda); }
+.cmod--neutro { --cm-s: var(--neutro-suave); --cm-t: var(--neutro-texto); --cm-b: var(--neutro-borda); }
+.cmod--atencao { --cm-s: var(--atencao-suave); --cm-t: var(--atencao-texto); --cm-b: var(--atencao-borda); }
+.cmod--perigo { --cm-s: var(--perigo-suave); --cm-t: var(--perigo-texto); --cm-b: var(--perigo-borda); }
+
+.cmod { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--cm-t); border-radius: 14px; padding: 12px 14px; display: grid; gap: 10px; max-width: 640px; }
+.cmod__cab { display: flex; gap: 12px; align-items: flex-start; }
+.cmod__selo { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--cm-s); color: var(--cm-t); border: 1px solid var(--cm-b); }
+.cmod--decidido .cmod__selo { width: 32px; height: 32px; border-radius: 9px; }
+.cmod__txt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.cmod__tipo { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--cm-t); }
+.cmod__titulo { font-size: 16px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.cmod--decidido .cmod__titulo { font-size: 14.5px; font-weight: 600; }
+.cmod__meta { font-size: 12.5px; color: var(--muted); }
+.cmod__topicos { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; line-height: 1.4; }
+.cmod__topicos li::marker { color: var(--cm-t); }
+.cmod__selos { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmod__s { font-size: 12.5px; font-weight: 600; }
+.cmod__s--ok { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+.cmod__s--info { background: var(--info-suave); color: var(--info-texto); border-color: var(--info-borda); }
+.cmod__s--aviso { background: var(--atencao-suave); color: var(--atencao-texto); border-color: var(--atencao-borda); }
+.cmod__s--perigo { background: var(--perigo-suave); color: var(--perigo-texto); border-color: var(--perigo-borda); }
+.cmod__det summary { cursor: pointer; font-size: 13px; color: var(--teal); width: fit-content; }
+.cmod__det-corpo { margin-top: 8px; font-size: 13.5px; }
+.cmod__texto { white-space: pre-wrap; margin: 0; overflow-wrap: anywhere; }
