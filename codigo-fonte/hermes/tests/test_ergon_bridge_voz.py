@@ -182,7 +182,7 @@ for ext in (".onnx", ".onnx.json"):
     open(os.path.join(VOZES, "pt_BR-cadu-medium" + ext), "wb").close()
 ST["whisper_baixado"] = True
 e = bridge._voz_estado()
-check("voz e modelo já baixados: nada a preparar", e["preparar"] == {"transcrever": False, "falar": False}, str(e))
+check("voz e modelo já baixados: nada a preparar", e["preparar"] == {"transcrever": False, "falar": False, "kokoro": False}, str(e))
 PACOTES["piper"] = False
 check("sem o pacote do Piper na imagem: a voz online", bridge._voz_estado()["falar"] == "edge")
 PACOTES["edge"] = False
@@ -364,6 +364,41 @@ check("sem perfil: a voz escolhida, ritmo normal", bridge._perfil_piper("pt_BR-c
 check("edge-tts: voz do idioma com tom", bridge._perfil_edge(1, "pt")[0].startswith("pt-BR-"))
 r = subprocess.run([sys.executable, "-I", HELPER, "--voz", "pt_BR-cadu-medium", "--pasta", pasta, "--texto", entrada, "--saida", saida, "--python", FALSO, "--ritmo", "9"], capture_output=True, timeout=60)
 check("processo próprio: ritmo fora da faixa, recusado", r.returncode == 2)
+
+# rc.50 (item 5): a voz de cada agente pelo Kokoro, num processo próprio; se faltar ou falhar, a ordem de sempre
+check("voz Kokoro: a pedida pelo Ergon é conferida", bridge.voz_kokoro_limpa({"base": "pm_alex", "mistura": {"voz": "am_onyx", "peso": 0.3}, "velocidade": 0.92, "lingua": "pt-br"})
+      == {"base": "pm_alex", "lingua": "pt-br", "velocidade": 0.92, "mistura": {"voz": "am_onyx", "peso": 0.3}})
+check("voz Kokoro: nome estranho, idioma fora da lista ou peso inválido: nada", bridge.voz_kokoro_limpa({"base": "pm_alex;rm -rf"}) is None
+      and bridge.voz_kokoro_limpa({"base": "pm_alex", "lingua": "xx"}) is None and bridge.voz_kokoro_limpa({"base": "pm_alex", "mistura": {"voz": "am_onyx", "peso": True}}) is None)
+check("voz Kokoro: o peso da mistura tem teto (o sotaque de outra língua não aparece)", bridge.voz_kokoro_limpa({"base": "pf_dora", "mistura": {"voz": "af_bella", "peso": 0.9}})["mistura"]["peso"] == 0.45)
+CHAMADAS_KOKORO: list = []
+_orig_inst, _orig_falar = bridge._kokoro_instalado, bridge._falar_kokoro
+def _kok_falar(texto, saida, voz):
+    CHAMADAS_KOKORO.append((texto, voz["base"]))
+    if ST.get("falhar_kokoro"):
+        return False, "falhou de propósito"
+    with open(saida, "wb") as f:
+        f.write(b"RIFF....WAVEfmt kokoro")
+    return True, ""
+bridge._kokoro_instalado = lambda: True
+bridge._falar_kokoro = _kok_falar
+v = bridge.voz_kokoro_limpa({"base": "pm_santa", "velocidade": 1.0, "lingua": "pt-br"})
+r = bridge.voz_falar("Bom dia.", 3, v)
+check("com a voz do agente: fala pelo Kokoro primeiro", r.get("ok") is True and r.get("provedor") == "kokoro" and r.get("tipo") == "audio/wav" and CHAMADAS_KOKORO[-1] == ("Bom dia.", "pm_santa"), str({k: x for k, x in r.items() if k != "audio"}))
+antes = len(CHAMADAS_PIPER)
+ST["falhar_kokoro"] = True
+r = bridge.voz_falar("Bom dia.", 3, v)
+check("Kokoro falhou: segue pelo Piper (a ordem de sempre)", r.get("ok") is True and r.get("provedor") == "piper" and len(CHAMADAS_PIPER) == antes + 1, str({k: x for k, x in r.items() if k != "audio"}))
+ST["falhar_kokoro"] = False
+r = bridge.voz_falar("Bom dia.")
+check("sem voz do agente (o Ouvir da pessoa): não chama o Kokoro", r.get("provedor") == "piper" and len(CHAMADAS_KOKORO) == 2)
+check("nenhum áudio do Kokoro fica na pasta da voz", not [n for n in os.listdir(bridge._voz_pasta()) if n.startswith("k-")])
+check("o estado diz se há Kokoro e se o modelo ainda vai ser baixado", bridge._voz_estado().get("kokoro") is True and bridge._voz_estado()["preparar"].get("kokoro") is True)
+bridge._kokoro_instalado, bridge._falar_kokoro = _orig_inst, _orig_falar
+src_k = open(os.path.join(PLUGINS, "ergon_bridge", "kokoro_processo.py"), encoding="utf-8").read()
+check("nada do kokoro_onnx (nem do phonemizer, GPL) é importado no processo do plugin", "kokoro_onnx" not in sys.modules and "phonemizer" not in sys.modules
+      and not re.search(r"^\s*(from kokoro_onnx|import kokoro_onnx)", open(os.path.join(PLUGINS, "ergon_bridge", "__init__.py"), encoding="utf-8").read(), re.M))
+check("o modelo é conferido pelo SHA-256 fixado", src_k.count("sha256") >= 1 and "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb" in src_k)
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("TUDO OK" if ok else "HÁ FALHAS")

@@ -4,6 +4,7 @@
  * (rotas fechadas /ergon/v1/recursos, conselho, loja, conectores, checkpoints, voz, do plugin do Ergon);
  * aqui ficam a escolha da pessoa que é do Ergon (escrita por conector), as mensagens em português e o registro.
  */
+import { VOZES_DA_EQUIPE, chaveDaVoz, perfilValido, resolverVoz, vozNova, type PerfilVoz } from '../../../shared/vozes.ts';
 import type { Db } from '../db/db.ts';
 import { HttpError } from '../lib/util.ts';
 import { audit, type Bus } from './bus.ts';
@@ -233,14 +234,38 @@ export class Recursos {
     }
     return { ok: false, motivo: 'tempo' };
   }
-  /** `perfil`: a voz do agente que fala (perfilDeVoz); sem ele, a voz escolhida em Configurações */
-  async falar(ws: string, texto: string, perfil?: number | null) { return this.ponte(ws, 'POST', 'voz/falar', { texto, ...(typeof perfil === 'number' ? { perfil } : {}) }); }
+  /**
+   * `perfil`: a voz do agente que fala (perfilDeVoz), para o Piper e a voz online; `voz`: a voz Kokoro dele, já no idioma
+   * (rc.50, item 5; a ponte tenta essa primeiro). Sem os dois, a voz escolhida em Configurações.
+   */
+  async falar(ws: string, texto: string, perfil?: number | null, voz?: ReturnType<typeof resolverVoz> | null) {
+    return this.ponte(ws, 'POST', 'voz/falar', { texto, ...(typeof perfil === 'number' ? { perfil } : {}), ...(voz ? { voz } : {}) });
+  }
 }
 
 /** Revisão em conselho: o pedido que vai ao conselho de modelos (na conversa, como mensagem da pessoa). */
 export const PEDIDO_CONSELHO = 'Revisão em conselho: revise criticamente a sua última resposta nesta conversa. Aponte erros, lacunas e premissas não declaradas, diga o que mudaria e entregue a versão revisada.';
 /** Um áudio que dá para transcrever (o tipo do arquivo anexado). */
 export { ehAudio } from './transcricoes.ts';
+
+/**
+ * rc.50 (item 5): o perfil de voz do agente (shared/vozes.ts). Sem perfil gravado, escolhe agora e grava: o personagem da
+ * equipe de partida tem a voz pensada para ele; os outros ganham uma que nenhum colega usa.
+ */
+export function vozDoAgente(db: Db, ws: string, agentId: string | null | undefined): PerfilVoz | null {
+  if (!agentId) return null;
+  const a = db.get<{ voz: string | null; char_key: string | null; name: string }>('SELECT voz, char_key, name FROM agents WHERE id = ? AND workspace_id = ?', agentId, ws);
+  if (!a) return null;
+  try { const p = a.voz ? JSON.parse(a.voz) as unknown : null; if (perfilValido(p)) return p; } catch { /* perfil estragado: escolhe de novo */ }
+  const usadas = new Set(db.all<{ voz: string | null }>('SELECT voz FROM agents WHERE workspace_id = ? AND id <> ? AND voz IS NOT NULL', ws, agentId)
+    .flatMap((r) => { try { const p = JSON.parse(r.voz!) as unknown; return perfilValido(p) ? [chaveDaVoz(p)] : []; } catch { return []; } }));
+  const preset = a.char_key ? VOZES_DA_EQUIPE[a.char_key] : undefined;
+  let semente = 0;
+  for (const c of a.name.normalize('NFC')) semente = (semente * 31 + c.codePointAt(0)!) >>> 0;
+  const p = preset && !usadas.has(chaveDaVoz(preset)) ? preset : vozNova(semente % 997, usadas, preset?.genero);
+  db.run('UPDATE agents SET voz = ? WHERE id = ? AND workspace_id = ?', JSON.stringify(p), agentId, ws);
+  return p;
+}
 
 /**
  * A voz de cada agente (rc.49): um número fixo por agente — a posição dele na equipe, pela ordem de chegada —, que a ponte

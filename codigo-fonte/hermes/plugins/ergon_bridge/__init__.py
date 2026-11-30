@@ -4814,6 +4814,11 @@ def _voz_estado() -> dict[str, Any]:
         out["falar"] = prov
     except Exception:  # noqa: BLE001
         pass
+    # rc.50 (item 5): a voz de cada agente (Kokoro) e se o modelo ainda vai ser baixado no 1º uso
+    out["kokoro"] = _kokoro_instalado()
+    out["preparar"]["kokoro"] = out["kokoro"] and not all(os.path.isfile(os.path.join(_kokoro_pasta(), n)) for n in ("kokoro-v1.0.int8.onnx", "voices-v1.0.bin"))
+    if out["kokoro"] and not out["falar"]:
+        out["falar"] = "kokoro"
     return out
 
 
@@ -5256,6 +5261,67 @@ def _falar_piper(texto: str, saida: str, tts_cfg: dict[str, Any], perfil: int | 
             pass
 
 
+# rc.50 (item 5): a voz de cada agente pelo Kokoro-82M (Apache 2.0), num processo próprio (kokoro_processo.py: o
+# phonemizer e o espeak-ng que ele usa são GPL-3.0, como no Piper). O Ergon manda a voz já resolvida no idioma (base,
+# mistura, peso, ritmo, língua); sem o pacote, ou se falhar, segue a ordem de sempre (Piper, depois a voz online).
+_RE_VOZ_KOKORO = re.compile(r"[abhjpz][fm]_[a-z]{2,20}")
+_LINGUAS_KOKORO = ("pt-br", "en-us", "cmn", "hi")
+
+
+def _kokoro_instalado() -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec("kokoro_onnx") is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _kokoro_pasta() -> str:
+    return os.path.join(os.environ.get("HERMES_HOME", "/opt/data"), "cache", "kokoro")
+
+
+def voz_kokoro_limpa(raw: Any) -> dict[str, Any] | None:
+    """A voz pedida pelo Ergon, conferida: {base, mistura?: {voz, peso}, velocidade, lingua}. Malformada: None."""
+    if not isinstance(raw, dict):
+        return None
+    base = str(raw.get("base") or "")
+    lingua = str(raw.get("lingua") or "pt-br")
+    vel = raw.get("velocidade", 1.0)
+    mis = raw.get("mistura")
+    if not _RE_VOZ_KOKORO.fullmatch(base) or lingua not in _LINGUAS_KOKORO or not isinstance(vel, (int, float)) or isinstance(vel, bool):
+        return None
+    out: dict[str, Any] = {"base": base, "lingua": lingua, "velocidade": min(1.2, max(0.8, float(vel))), "mistura": None}
+    if isinstance(mis, dict):
+        voz, peso = str(mis.get("voz") or ""), mis.get("peso")
+        if not _RE_VOZ_KOKORO.fullmatch(voz) or not isinstance(peso, (int, float)) or isinstance(peso, bool):
+            return None
+        out["mistura"] = {"voz": voz, "peso": min(0.45, max(0.0, float(peso)))}
+    return out
+
+
+def _falar_kokoro(texto: str, saida: str, voz: dict[str, Any]) -> tuple[bool, str]:
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kokoro_processo.py")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", dir=os.path.dirname(saida), delete=False) as f:
+        f.write(texto)
+        entrada = f.name
+    try:
+        cmd = [sys.executable, helper, "--texto", entrada, "--saida", saida, "--base", voz["base"], "--lingua", voz["lingua"],
+               "--velocidade", f"{voz['velocidade']:.2f}", "--pasta", _kokoro_pasta()]
+        if voz.get("mistura"):
+            cmd += ["--mistura", voz["mistura"]["voz"], "--peso", f"{voz['mistura']['peso']:.2f}"]
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=620, check=False)
+        if r.returncode == 0 and os.path.isfile(saida) and os.path.getsize(saida) > 0:
+            return True, ""
+        return False, r.stderr.decode("utf-8", "replace").strip()[-200:]
+    except subprocess.TimeoutExpired:
+        return False, "o Kokoro passou do prazo"
+    finally:
+        try:
+            os.remove(entrada)
+        except OSError:
+            pass
+
+
 def _tipo_do_audio(dados: bytes, caminho: str) -> str:
     """Pelos bytes (o Piper sem ffmpeg entrega WAV mesmo com o nome .mp3), depois pela extensão."""
     if dados[:4] == b"RIFF" and dados[8:12] == b"WAVE":
@@ -5267,15 +5333,33 @@ def _tipo_do_audio(dados: bytes, caminho: str) -> str:
     return {".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav"}.get(os.path.splitext(caminho)[1].lower(), "audio/mpeg")
 
 
-def voz_falar(texto: str, perfil: int | None = None) -> dict[str, Any]:
+def voz_falar(texto: str, perfil: int | None = None, voz: dict[str, Any] | None = None) -> dict[str, Any]:
     """Um texto vira áudio. A voz do Ergon é o Piper, no próprio computador e sem internet (a voz é baixada no 1º uso),
     sempre num processo próprio; se ele falhar, a resposta sai pela voz online (edge-tts) e a resposta diz que foi a
     reserva. Outros provedores (edge, um com chave): pelo Hermes, como antes."""
     estado = _voz_estado()
-    if not estado["falar"]:
+    kokoro = voz is not None and _kokoro_instalado()
+    if not estado["falar"] and not kokoro:
         return {"ok": False, "motivo": "componente"}
     import base64
     pasta = os.path.realpath(_voz_pasta())
+    # rc.50 (item 5): a voz do agente pelo Kokoro primeiro; se faltar ou falhar, a ordem de sempre
+    if kokoro:
+        k_saida = os.path.join(pasta, f"k-{hashlib.sha256(f'{json.dumps(voz, sort_keys=True)}|{texto}'.encode('utf-8', 'replace')).hexdigest()[:24]}.wav")
+        try:
+            ok, det = _falar_kokoro(texto, k_saida, voz)
+            if ok and 0 < os.path.getsize(k_saida) <= _VOZ_MAX:
+                with open(k_saida, "rb") as f:
+                    dados = f.read()
+                return {"ok": True, "audio": base64.b64encode(dados).decode("ascii"), "tipo": "audio/wav", "provedor": "kokoro", "reserva": False}
+            logger.warning("ergon_bridge: a voz Kokoro falhou (%s); segue pela voz de sempre", det[:120])
+        finally:
+            try:
+                os.remove(k_saida)
+            except OSError:
+                pass
+        if not estado["falar"]:
+            return {"ok": False, "motivo": "falhou", "detalhe": "a voz Kokoro falhou e não há outra voz"}
     saida = os.path.join(pasta, f"f-{hashlib.sha256(f'{perfil}|{texto}'.encode('utf-8', 'replace')).hexdigest()[:24]}.mp3")
     feitos = [saida]
     reserva = False
@@ -5788,7 +5872,7 @@ class _ControlHandler(BaseHTTPRequestHandler):
                 raise ValueError("texto vazio ou longo demais")
             perfil = body.get("perfil")
             perfil = perfil if isinstance(perfil, int) and not isinstance(perfil, bool) and 0 <= perfil < 1000 else None
-            return self._json(200, voz_falar(texto, perfil))
+            return self._json(200, voz_falar(texto, perfil, voz_kokoro_limpa(body.get("voz"))))
         return self._json(404, {"error": "rota não liberada pela ponte do Ergon"})
 
     def _byok(self, method: str, path: str, body: dict[str, Any]) -> None:

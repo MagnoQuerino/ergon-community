@@ -40,6 +40,14 @@ Destaques:
     no MODEL_CARD de https://huggingface.co/rhasspy/piper-voices e no repositório OHF-Voice/voice-datasets (a licença da
     base "cadu" e a do modelo rdh), e que o próprio arquivo do modelo (.onnx) não tem termos além dos da base.
 
+- Kokoro (rc.50): a voz de cada agente. O modelo Kokoro-82M (hexgrad, https://huggingface.co/hexgrad/Kokoro-82M),
+  licença Apache-2.0, e as vozes dele (voices-v1.0.bin), baixados no primeiro uso da versão ONNX publicada pelo
+  kokoro-onnx (https://github.com/thewh1teagle/kokoro-onnx, releases/model-files-v1.0; SHA-256 fixado no plugin). O
+  pacote kokoro-onnx 0.6.1 é MIT. Para a pronúncia ele usa o phonemizer 3.6.0 (GPL-3.0) e o espeakng-loader 0.2.4, que
+  traz o espeak-ng (GPL-3.0-or-later): vão sem alterações, só na imagem do motor, e rodam sempre num processo próprio
+  (plugins/ergon_bridge/kokoro_processo.py); nenhum código do Ergon importa esses pacotes. As vozes do Kokoro são
+  sintéticas (sem clonar pessoas reais); as misturas são médias dos vetores de estilo dessas vozes.
+
 - sharp (Lovell Fuller), licença Apache-2.0, com libvips sob LGPL-3.0-or-later (binários pré-compilados,
   carregados dinamicamente). https://github.com/lovell/sharp e https://github.com/libvips/libvips
 
@@ -80,6 +88,11 @@ correspondente de cada versão está nos endereços abaixo:
 - espeak-ng (embutido no piper-tts 1.8.0, compilado em piper/espeakbridge.so, com os dados em piper/espeak-ng-data):
   https://github.com/espeak-ng/espeak-ng (a versão usada pelo piper1-gpl 1.8.0 está indicada no código dele). Licença
   GPL-3.0-or-later.
+
+- phonemizer 3.6.0: https://github.com/bootphon/phonemizer (versão 3.6.0) e https://pypi.org/project/phonemizer/3.6.0/#files.
+  Licença GPL-3.0 no pacote.
+- espeak-ng embutido no espeakng-loader 0.2.4: https://github.com/thewh1teagle/espeakng-loader (versão 0.2.4) e
+  https://github.com/espeak-ng/espeak-ng. Licença GPL-3.0-or-later.
 
 Os demais componentes GPL estão descritos acima (libsignal-node, GPL-3.0; podman-compose, GPL-2.0).
 

@@ -14,7 +14,8 @@ import { marcarDeTerceiros, NOME_COMPETENCIA, pacoteDoPedido } from '../services
 import type { AuthContext } from '../services/auth.ts';
 import type { Bus } from '../services/bus.ts';
 import { getConversation, sendMessage } from '../services/chat.ts';
-import { PEDIDO_CONSELHO, ehAudio, perfilDeVoz, type Recursos } from '../services/recursos.ts';
+import { PEDIDO_CONSELHO, ehAudio, perfilDeVoz, vozDoAgente, type Recursos } from '../services/recursos.ts';
+import { MISTURAS, perfilValido, resolverVoz, vozNova, chaveDaVoz, type PerfilVoz } from '../../../shared/vozes.ts';
 import type { RunExecutor } from '../services/runs.ts';
 import type { Transcricoes } from '../services/transcricoes.ts';
 
@@ -215,6 +216,53 @@ export function registerRecursosRoutes(app: FastifyInstance, d: RecursosRoutesDe
     }
     return { texto: r.texto ?? '', arquivo: f.filename, estado: r.estado };
   });
+  // rc.50 (item 5): a voz de cada agente no perfil dele: ver, trocar (ou sortear outra) e ouvir a prévia
+  app.get('/api/agents/:id/voz', { schema: { params: { type: 'object', required: ['id'], properties: { id: S.id('agt') } } } }, async (req) => {
+    const a = auth(req); const id = (req.params as { id: string }).id;
+    const p = vozDoAgente(db, a.workspaceId, id);
+    if (!p) throw notFound('agente');
+    return { perfil: p, misturas: MISTURAS[p.genero] };
+  });
+  app.put('/api/agents/:id/voz', {
+    schema: { params: { type: 'object', required: ['id'], properties: { id: S.id('agt') } }, body: { type: 'object', additionalProperties: false, properties: {
+      sortear: { type: 'boolean' },
+      perfil: { type: 'object', additionalProperties: false, required: ['genero', 'base', 'mistura', 'peso', 'velocidade'], properties: {
+        genero: { enum: ['f', 'm'] }, base: { type: 'integer', minimum: 0, maximum: 19 }, mistura: { anyOf: [S.str(30, 1), { type: 'null' }] },
+        peso: { type: 'number', minimum: 0, maximum: 0.45 }, velocidade: { type: 'number', minimum: 0.8, maximum: 1.2 } } } } } },
+  }, async (req) => {
+    const a = auth(req); const id = (req.params as { id: string }).id;
+    const atual = vozDoAgente(db, a.workspaceId, id);
+    if (!atual) throw notFound('agente');
+    const b = req.body as { sortear?: boolean; perfil?: PerfilVoz };
+    let novo: PerfilVoz;
+    if (b.perfil) {
+      if (!perfilValido(b.perfil)) throw new HttpError(400, 'voz', 'Essa voz não existe.');
+      novo = b.perfil;
+    } else if (b.sortear) {
+      // uma que nenhum colega usa (nem a de agora), do mesmo gênero
+      const usadas = new Set(db.all<{ voz: string | null }>('SELECT voz FROM agents WHERE workspace_id = ? AND voz IS NOT NULL', a.workspaceId)
+        .flatMap((r) => { try { const p = JSON.parse(r.voz!) as unknown; return perfilValido(p) ? [chaveDaVoz(p)] : []; } catch { return []; } }));
+      novo = vozNova(Math.floor(Math.random() * 997), usadas, atual.genero);
+    } else throw new HttpError(400, 'voz', 'Diga a voz ou peça para sortear.');
+    db.run('UPDATE agents SET voz = ? WHERE id = ? AND workspace_id = ?', JSON.stringify(novo), id, a.workspaceId);
+    return { perfil: novo, misturas: MISTURAS[novo.genero] };
+  });
+  app.post('/api/agents/:id/voz/previa', { schema: { params: { type: 'object', required: ['id'], properties: { id: S.id('agt') } } } }, async (req, reply) => {
+    const a = auth(req); const id = (req.params as { id: string }).id;
+    const ag = db.get<{ name: string }>('SELECT name FROM agents WHERE id = ? AND workspace_id = ?', id, a.workspaceId);
+    const p = vozDoAgente(db, a.workspaceId, id);
+    if (!ag || !p) throw notFound('agente');
+    const idioma = readLang(db, a.userId) ?? 'pt-BR';
+    const frase: Record<string, string> = { pt: `Olá, eu sou ${ag.name}. É assim que eu falo.`, en: `Hi, I am ${ag.name}. This is how I sound.`, zh: `你好，我是${ag.name}。这是我的声音。`, hi: `नमस्ते, मैं ${ag.name} हूँ। मेरी आवाज़ ऐसी है।` };
+    const r = await recursos.falar(a.workspaceId, frase[idioma.split('-')[0]] ?? frase.en, perfilDeVoz(db, a.workspaceId, id), resolverVoz(p, idioma));
+    if (r.ok !== true) {
+      if (r.motivo === 'componente') throw new HttpError(409, 'voz_componente', 'responder em áudio precisa de um componente adicional na equipe de IA (a voz) ou de uma conta de voz ligada');
+      throw new HttpError(502, 'voz_falhou', 'não consegui gerar o áudio agora');
+    }
+    const tipo = /^audio\/(mpeg|ogg|wav)$/.test(String(r.tipo)) ? String(r.tipo) : 'audio/mpeg';
+    reply.header('Content-Type', tipo).header('Cache-Control', 'private, no-store');
+    return reply.send(Buffer.from(String(r.audio ?? ''), 'base64'));
+  });
   app.post('/api/recursos/voz/falar', { schema: { body: { type: 'object', additionalProperties: false, required: ['mensagem'], properties: { mensagem: S.id('msg'), curto: { type: 'boolean' } } } } }, async (req, reply) => {
     const a = auth(req);
     const m = db.get<{ conversation_id: string; content: string; role: string; agente: string | null }>(`SELECT m.conversation_id, m.content, m.role, COALESCE(r.agent_id, c.agent_id) AS agente
@@ -226,7 +274,10 @@ export function registerRecursosRoutes(app: FastifyInstance, d: RecursosRoutesDe
     if ((req.body as { curto?: boolean }).curto) texto = trechoParaFalar(texto, readLang(db, a.userId) ?? 'pt-BR').texto;
     if (!texto) throw new HttpError(400, 'vazio', 'nada para ouvir nesta mensagem');
     // cada agente com a sua voz (a resposta da pessoa, se pedida, vai na voz de sempre)
-    const r = await recursos.falar(a.workspaceId, texto, m.role === 'agent' ? perfilDeVoz(db, a.workspaceId, m.agente) : null);
+    // a voz Kokoro do agente, no idioma da pessoa (rc.50, item 5); sem ela na ponte, o Piper e a voz online com o perfil
+    const idioma = readLang(db, a.userId) ?? 'pt-BR';
+    const pv = m.role === 'agent' ? vozDoAgente(db, a.workspaceId, m.agente) : null;
+    const r = await recursos.falar(a.workspaceId, texto, m.role === 'agent' ? perfilDeVoz(db, a.workspaceId, m.agente) : null, pv ? resolverVoz(pv, idioma) : null);
     if (r.ok !== true) {
       if (r.motivo === 'componente') throw new HttpError(409, 'voz_componente', 'responder em áudio precisa de um componente adicional na equipe de IA (a voz) ou de uma conta de voz ligada');
       throw new HttpError(502, 'voz_falhou', 'não consegui gerar o áudio agora');

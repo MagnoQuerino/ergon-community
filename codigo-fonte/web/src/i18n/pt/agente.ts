@@ -2,6 +2,15 @@
 import type { Area } from '../tipos.ts';
 
 const agente = {
+  'voz.titulo': "Voz",
+  'voz.dica': "Como este agente fala nas respostas em áudio.",
+  'voz.ouvir': "Ouvir",
+  'voz.preparando': "Preparando…",
+  'voz.sortear': "Sortear outra",
+  'voz.ritmo': "Ritmo",
+  'voz.calmo': "Mais calmo ({n})",
+  'voz.rapido': "Mais rápido ({n})",
+  'voz.normal': "Normal ({n})",
   // ——— o que várias partes da janela usam ———
   'treinar': 'Treinar',
 
