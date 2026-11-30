@@ -10,6 +10,7 @@ import { api, errMsg } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { Icon } from '../components/Icon.tsx';
 import { EscolherExecutor } from '../components/Comandos.tsx';
+import { guardarLerInteira, lerInteira } from '../lib/fala.ts';
 import { WsCard } from '../components/WsCard.tsx';
 import { filtrarWorkspaces, mostraBuscaWs } from '../lib/busca-ws.ts';
 import type { AppState, Me } from '../lib/types.ts';
@@ -75,7 +76,20 @@ export function MinhaContaPanel({ me, onChanged }: { me: Me; onChanged: () => vo
       {me.dpdp?.ligado && <PrivacidadeDpdp estado={me.dpdp} onChanged={onChanged} />}
       <PastaDeDownloads />
       <MeusPapeis />
+      <VozLeitura />
     </section>
+  );
+}
+
+/** rc.50 (item 2): no modo voz, ler a resposta longa inteira (o padrão lê o começo e diz que o resto está na tela). */
+function VozLeitura() {
+  const t = useT();
+  const [sim, setSim] = useState(lerInteira);
+  return (
+    <div className="conta__dados">
+      <h4>{t('conta.voz.titulo')}</h4>
+      <label className="row small"><input type="checkbox" checked={sim} onChange={(e) => { setSim(e.target.checked); guardarLerInteira(e.target.checked); }} /> {t('conta.voz.lerInteira')}</label>
+    </div>
   );
 }
 

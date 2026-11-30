@@ -330,6 +330,8 @@ const conta: Traducao<typeof pt> = {
 
   // ——— baixar meus dados ———
   'baixar.botao': 'Download my data',
+  'voz.titulo': "Voice conversation",
+  'voz.lerInteira': "Read long replies in full (by default it reads the start and says the rest is on the screen)",
   'papeis.titulo': "My roles",
   'papeis.texto': "Who reviews, checks and repeats for you when you do not choose on the spot. Each person has their own; on automatic, whoever has the function does it.",
   'papeis.revisor': "My reviewer",

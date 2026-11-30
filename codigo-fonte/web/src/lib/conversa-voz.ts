@@ -17,14 +17,23 @@ export interface VadCfg {
   minVozMs: number;
   /** teto do trecho: fecha e envia sozinho (o áudio da conversa aceita até 10 minutos) */
   maxMs: number;
+  /** quanto o ruído estimado sobe e desce a cada medida, sem fala (escuta: sobe devagar, desce rápido) */
+  subida?: number; descida?: number;
+  /** teto do ruído estimado */
+  ruidoMax?: number;
+  /** rc.50 (item 2): no começo do modo, só mede o fundo (o eco da própria fala), sem detectar nada */
+  calibraMs?: number;
 }
 /** escutando a pessoa: sensível, com 1,4 s de silêncio para fechar */
 export const VAD_ESCUTA: VadCfg = { limiarMin: 0.02, fatorRuido: 3, ataqueMs: 120, silencioFimMs: 1400, minVozMs: 350, maxMs: 9.5 * 60_000 };
 /**
- * com o agente falando: só uma fala firme e sustentada interrompe (limiar bem mais alto e ataque mais longo), para o
- * eco da própria resposta no alto-falante não contar como a pessoa falando por cima
+ * com o agente falando (rc.50, item 2): o fundo é o eco da própria resposta. Antes, o ruído aprendia o eco e o limiar
+ * ia a ruído × 6 (até 0,24): a voz normal de um notebook nunca passava, e "na prática não interrompe". Agora: os
+ * primeiros 600 ms só medem o eco (com o envelope de cima: sobe rápido, desce devagar), e o limiar é o eco × 2,2 (piso
+ * 0,035). Uma fala firme e sustentada (320 ms, a maior parte acima) interrompe; e a tela abaixa a voz do agente já no
+ * primeiro sinal de fala (abaixarParaOuvir), antes de confirmar.
  */
-export const VAD_INTERRUPCAO: VadCfg = { ...VAD_ESCUTA, limiarMin: 0.07, fatorRuido: 6, ataqueMs: 320 };
+export const VAD_INTERRUPCAO: VadCfg = { ...VAD_ESCUTA, limiarMin: 0.035, fatorRuido: 2.2, ataqueMs: 320, subida: 0.06, descida: 0.015, ruidoMax: 0.08, calibraMs: 600 };
 /** a queda (histerese): já falando, o nível pode cair a esta fração do limiar sem contar como silêncio */
 const QUEDA = 0.6;
 /** no ataque, um vale de até isto entre duas sílabas não recomeça a contagem */
@@ -51,6 +60,8 @@ export interface EstadoVad {
   vozMs: number;
   /** a medida anterior */
   ultimo: number | null;
+  /** a primeira medida neste modo (a calibração conta daqui); a tela zera ao trocar de modo */
+  desde?: number | null;
 }
 export type SinalVad =
   | { tipo: 'inicio'; em: number }
@@ -59,7 +70,11 @@ export type SinalVad =
 
 export const VAD_PARADO: EstadoVad = { fase: 'silencio', ruido: 0, acimaDesde: null, ultimaAcima: null, acimaMs: 0, inicio: null, ultimaVoz: null, vozMs: 0, ultimo: null }; // i18n-ok: código interno do estado
 /** recomeça a escuta guardando o ruído da sala já medido */
-export const vadDeNovo = (e: EstadoVad): EstadoVad => ({ ...VAD_PARADO, ruido: e.ruido });
+export const vadDeNovo = (e: EstadoVad): EstadoVad => ({ ...VAD_PARADO, ruido: e.ruido, desde: e.desde ?? null });
+/** troca de modo (escuta ↔ interrupção): o ruído medido fica, a calibração recomeça */
+export const vadNoModo = (e: EstadoVad): EstadoVad => ({ ...VAD_PARADO, ruido: e.ruido, desde: null });
+/** a voz do agente deve abaixar agora? (com o agente falando, algo passou do limiar e ainda está no ataque) */
+export const abaixarParaOuvir = (e: EstadoVad): boolean => e.fase === 'silencio' && e.acimaDesde !== null;
 /** o limiar de agora (o piso, ou o ruído da sala vezes o fator) */
 export const limiarDoVad = (e: EstadoVad, cfg: VadCfg): number => Math.max(cfg.limiarMin, e.ruido * cfg.fatorRuido);
 
@@ -68,19 +83,27 @@ export function vad(e: EstadoVad, nivel: number, agora: number, cfg: VadCfg): { 
   const n = Number.isFinite(nivel) ? Math.max(0, nivel) : 0;
   const limiar = limiarDoVad(e, cfg);
   const passo = e.ultimo === null ? 0 : Math.min(PASSO_MAX_MS, Math.max(0, agora - e.ultimo));
+  const desde = e.desde ?? agora;
+  const teto = cfg.ruidoMax ?? RUIDO_MAX;
+  // calibrando: só mede o fundo, rápido (o eco da fala que acabou de começar)
+  if (cfg.calibraMs && agora - desde < cfg.calibraMs && e.fase === 'silencio') {
+    const k = n > e.ruido ? 0.3 : 0.05;
+    return { e: { ...e, desde, acimaDesde: null, ultimaAcima: null, acimaMs: 0, ruido: Math.min(teto, e.ruido + (n - e.ruido) * k), ultimo: agora }, sinal: null };
+  }
+  e = { ...e, desde };
   if (e.fase === 'silencio') {
     if (n < limiar) {
       // um vale entre duas sílabas não zera o ataque (a fala oscila); silêncio mais longo que isso, sim
       if (e.acimaDesde !== null && e.ultimaAcima !== null && agora - e.ultimaAcima <= VALE_MS) return { e: { ...e, ultimo: agora }, sinal: null };
       // ninguém fala: o ruído da sala se ajusta devagar (para cima mais devagar ainda: uma fala fraca não vira "ruído")
-      const k = n > e.ruido ? 0.02 : 0.1;
-      return { e: { ...e, acimaDesde: null, ultimaAcima: null, acimaMs: 0, ruido: Math.min(RUIDO_MAX, e.ruido + (n - e.ruido) * k), ultimo: agora }, sinal: null };
+      const k = n > e.ruido ? cfg.subida ?? 0.02 : cfg.descida ?? 0.1;
+      return { e: { ...e, acimaDesde: null, ultimaAcima: null, acimaMs: 0, ruido: Math.min(teto, e.ruido + (n - e.ruido) * k), ultimo: agora }, sinal: null };
     }
-    const desde = e.acimaDesde ?? agora;
+    const comeco = e.acimaDesde ?? agora;
     const acimaMs = e.acimaDesde === null ? 0 : e.acimaMs + passo;
     // fala: acima do limiar há `ataqueMs`, e na maior parte desse tempo (dois estalos seguidos não bastam)
-    if (agora - desde < cfg.ataqueMs || acimaMs < cfg.ataqueMs * 0.6) return { e: { ...e, acimaDesde: desde, ultimaAcima: agora, acimaMs, ultimo: agora }, sinal: null };
-    return { e: { ...e, fase: 'fala', acimaDesde: null, ultimaAcima: null, acimaMs: 0, inicio: desde, ultimaVoz: agora, vozMs: Math.min(acimaMs, PASSO_MAX_MS * 2), ultimo: agora }, sinal: { tipo: 'inicio', em: desde } };
+    if (agora - comeco < cfg.ataqueMs || acimaMs < cfg.ataqueMs * 0.6) return { e: { ...e, acimaDesde: comeco, ultimaAcima: agora, acimaMs, ultimo: agora }, sinal: null };
+    return { e: { ...e, fase: 'fala', acimaDesde: null, ultimaAcima: null, acimaMs: 0, inicio: comeco, ultimaVoz: agora, vozMs: Math.min(acimaMs, PASSO_MAX_MS * 2), ultimo: agora }, sinal: { tipo: 'inicio', em: comeco } };
   }
   const inicio = e.inicio ?? agora;
   const comVoz = n >= limiar * QUEDA;

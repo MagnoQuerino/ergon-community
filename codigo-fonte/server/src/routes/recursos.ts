@@ -3,6 +3,8 @@
  * loja), Conexões › Mais aplicativos (conectores prontos), a Revisão em conselho e a voz nas conversas.
  * Mudar o que a equipe pode fazer é do dono do workspace; ver, ouvir e transcrever, de quem está na conversa.
  */
+import { trechoParaFalar } from '../../../shared/voz-curta.ts';
+import { readLang } from '../services/prefs.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Db } from '../db/db.ts';
 import { S, idParams } from '../lib/schemas.ts';
@@ -213,13 +215,15 @@ export function registerRecursosRoutes(app: FastifyInstance, d: RecursosRoutesDe
     }
     return { texto: r.texto ?? '', arquivo: f.filename, estado: r.estado };
   });
-  app.post('/api/recursos/voz/falar', { schema: { body: { type: 'object', additionalProperties: false, required: ['mensagem'], properties: { mensagem: S.id('msg') } } } }, async (req, reply) => {
+  app.post('/api/recursos/voz/falar', { schema: { body: { type: 'object', additionalProperties: false, required: ['mensagem'], properties: { mensagem: S.id('msg'), curto: { type: 'boolean' } } } } }, async (req, reply) => {
     const a = auth(req);
     const m = db.get<{ conversation_id: string; content: string; role: string; agente: string | null }>(`SELECT m.conversation_id, m.content, m.role, COALESCE(r.agent_id, c.agent_id) AS agente
       FROM messages m LEFT JOIN runs r ON r.id = m.run_id LEFT JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND m.workspace_id = ?`, (req.body as { mensagem: string }).mensagem, a.workspaceId);
     if (!m) throw notFound('mensagem');
     getConversation(db, a.workspaceId, a.userId, m.conversation_id); // só quem vê a conversa ouve
-    const texto = String(m.content ?? '').replace(/\[\[[^\]]*\]\]/g, '').trim().slice(0, 12000);
+    let texto = String(m.content ?? '').replace(/\[\[[^\]]*\]\]/g, '').trim().slice(0, 12000);
+    // rc.50 (item 2): no modo voz, a resposta longa é lida até umas três frases, e a voz diz que o resto está na tela
+    if ((req.body as { curto?: boolean }).curto) texto = trechoParaFalar(texto, readLang(db, a.userId) ?? 'pt-BR').texto;
     if (!texto) throw new HttpError(400, 'vazio', 'nada para ouvir nesta mensagem');
     // cada agente com a sua voz (a resposta da pessoa, se pedida, vai na voz de sempre)
     const r = await recursos.falar(a.workspaceId, texto, m.role === 'agent' ? perfilDeVoz(db, a.workspaceId, m.agente) : null);

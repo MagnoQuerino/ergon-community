@@ -329,6 +329,8 @@ const conta = {
 
   // ——— baixar meus dados ———
   'baixar.botao': 'Baixar meus dados',
+  'voz.titulo': "Conversa por voz",
+  'voz.lerInteira': "Ler as respostas longas inteiras (o padrão lê o começo e diz que o resto está na tela)",
   'papeis.titulo': "Meus papéis",
   'papeis.texto': "Quem revisa, checa e repete por você quando você não escolhe na hora. Cada pessoa tem os seus; em automático, vale quem tem a função.",
   'papeis.revisor': "Meu revisor",

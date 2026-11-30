@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  VAD_ESCUTA, VAD_INTERRUPCAO, VAD_PARADO, conversaVoz, limiarDoVad, microfoneLigado, modoDoVad, nivelNoMedidor, nivelRms, textoFalado, turnoDaMensagem, vad, vezDoAgente, voz0,
+  VAD_ESCUTA, VAD_INTERRUPCAO, VAD_PARADO, abaixarParaOuvir, conversaVoz, vadNoModo, limiarDoVad, microfoneLigado, modoDoVad, nivelNoMedidor, nivelRms, textoFalado, turnoDaMensagem, vad, vezDoAgente, voz0,
   type EstadoVad, type EstadoVoz, type EventoVoz, type MensagemDoTurno, type SinalVad, type VadCfg,
 } from './conversa-voz.ts';
 
@@ -278,4 +278,35 @@ test('turno na sala (rc.49): cada resposta já vale, com mais vindo; a fala sem 
   // depois de falar uma resposta, com outra a caminho, o modo volta a esperar
   const e = conversaVoz({ ...voz0(false), fase: 'ouvindo' }, { tipo: 'aguardar' });
   assert.equal(e.fase, 'pensando');
+});
+
+// rc.50 (item 2): "na prática não interrompe". O eco da resposta com envelope de fala (sílabas) e a voz da pessoa no nível
+// real de um notebook (≈0,1 de RMS, não 0,2), medidos a cada 20 ms como a tela faz.
+const eco = (ms: number, baixo = 0.015, alto = 0.045): Array<[number, number]> => Array.from({ length: Math.ceil(ms / 300) }, () => [[alto, 160], [baixo, 140]] as Array<[number, number]>).flat();
+const vozPorCima = (ms: number): Array<[number, number]> => Array.from({ length: Math.ceil(ms / 200) }, () => [[0.1, 140], [0.03, 60]] as Array<[number, number]>).flat();
+
+test('VAD com o agente falando: o eco com sílabas, por muito tempo, não interrompe', () => {
+  assert.deepEqual(trilha(eco(12_000), VAD_INTERRUPCAO, 20).sinais, []);
+  assert.deepEqual(trilha(eco(12_000, 0.02, 0.06), VAD_INTERRUPCAO, 20).sinais, [], 'eco mais alto (alto-falante perto do microfone)');
+});
+
+test('VAD com o agente falando: a voz da pessoa num notebook interrompe em menos de meio segundo (antes, nunca)', () => {
+  const r = trilha([...eco(2400), ...vozPorCima(1500)], VAD_INTERRUPCAO, 20);
+  const ini = r.sinais.find((x) => x.tipo === 'inicio');
+  assert.ok(ini, 'interrompe');
+  assert.ok(ini.t - 2400 <= 450, `parou em ${ini.t - 2400} ms`);
+  // o detector de antes (limiar = ruído × 6, piso 0,07): a mesma cena não interrompia — o defeito relatado
+  const antes: VadCfg = { ...VAD_ESCUTA, limiarMin: 0.07, fatorRuido: 6, ataqueMs: 320 };
+  const longo = trilha([...eco(20_000), ...vozPorCima(1500)], antes, 20);
+  assert.equal(longo.sinais.find((x) => x.tipo === 'inicio' && x.t > 20_000), undefined, 'o de antes não interrompia');
+});
+
+test('abaixar para ouvir: no primeiro sinal de fala a voz do agente abaixa; trocar de modo recomeça a calibração', () => {
+  let e = trilha(eco(2400), VAD_INTERRUPCAO, 20).e;
+  assert.equal(abaixarParaOuvir(e), false);
+  e = vad(e, 0.1, 2420, VAD_INTERRUPCAO).e;
+  assert.equal(abaixarParaOuvir(e), true, 'a voz abaixa já na primeira medida acima');
+  const novo = vadNoModo(e);
+  assert.equal(novo.desde, null);
+  assert.equal(novo.ruido, e.ruido, 'o ruído medido fica');
 });

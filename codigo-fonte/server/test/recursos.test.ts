@@ -182,6 +182,16 @@ describe('capacidades da equipe', () => {
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.match(String(r.res.headers['content-type']), /audio\/mpeg/);
     assert.equal(ponte.chamadas.find((c) => c.sub === 'voz/falar')!.body.texto, 'Bom dia', 'sem as marcações da equipe');
+    // rc.50 (item 2): no modo voz, a resposta longa é lida até umas três frases e a voz diz que o resto está na tela
+    const longa = 'msg_' + crypto.randomBytes(16).toString('hex');
+    h.db.run("INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'agent', ?, 'real', ?)", longa, s.workspaceId, conv,
+      Array.from({ length: 30 }, (_, i) => `Frase ${i + 1} do relatório, com detalhes.`).join(' '), new Date().toISOString());
+    assert.equal((await req(h, 'POST', '/api/recursos/voz/falar', s, { mensagem: longa, curto: true })).status, 200);
+    const curto = ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body.texto as string;
+    assert.match(curto, /^Frase 1 do relatório[\s\S]*O resto está na tela\.$/);
+    assert.ok(curto.length < 500);
+    await req(h, 'POST', '/api/recursos/voz/falar', s, { mensagem: longa });
+    assert.match(ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body.texto as string, /Frase 30/, 'sem "curto": inteira (o Ouvir da conversa)');
     const audio = saveArtifact(h.db, h.bus, h.cfg.filesDir, 10_000_000, s.workspaceId, s.userId, { filename: 'nota.ogg', mime: 'audio/ogg', data: Buffer.from('OggS-falso') });
     const t1 = await req(h, 'POST', '/api/recursos/voz/transcrever', s, { arquivo: audio.id });
     assert.equal(t1.status, 409);

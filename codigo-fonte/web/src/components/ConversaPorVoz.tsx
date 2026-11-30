@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n/index.ts';
 import { idiomaAtual } from '../i18n/index.ts';
 import { ApiError, api, errMsg, requestId, uploadFile } from '../lib/api.ts';
-import { falarMensagem, idiomaDaFala, temFalaDoSistema, type Fala } from '../lib/fala.ts';
+import { falarMensagem, idiomaDaFala, lerInteira, temFalaDoSistema, type Fala } from '../lib/fala.ts';
 import {
-  VAD_ESCUTA, VAD_INTERRUPCAO, VAD_PARADO, conversaVoz, microfoneLigado, modoDoVad, nivelNoMedidor, nivelRms, turnoDaMensagem, vad, vadDeNovo, voz0,
+  VAD_ESCUTA, VAD_INTERRUPCAO, VAD_PARADO, abaixarParaOuvir, conversaVoz, vadNoModo, microfoneLigado, modoDoVad, nivelNoMedidor, nivelRms, turnoDaMensagem, vad, vadDeNovo, voz0,
   type EstadoVad, type EstadoVoz, type EventoVoz, type MensagemDoTurno, type Turno,
 } from '../lib/conversa-voz.ts';
 import { GRAVACAO_BITS, formatoDeGravacao, motivoDoErro, nomeDaGravacao } from '../lib/gravador.ts';
@@ -92,6 +92,7 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
   /** muda a cada fala do agente começada ou interrompida: o que chega de uma fala antiga é ignorado */
   const ficha = useRef(0);
   const turno = useRef<string | null>(null);
+  const modoAntes = useRef<ReturnType<typeof modoDoVad>>(null);
   const envio = useRef<AbortController | null>(null);
 
   // ——— o nível da voz: direto no DOM, na variável que o anel do microfone lê (20 medidas por segundo não redesenham a tela) ———
@@ -133,7 +134,7 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
     try {
       for (const m of respostas) {
         const autor = (m as Message & { autor?: { nome: string | null } }).autor?.nome ?? agente.name;
-        const f = await falarMensagem({ id: m.id, content: m.content, autor }, { podeEquipe: vozDaEquipe && !estado.current.semVoz, idioma: idiomaDaFala(idiomaAtual()), audio: a });
+        const f = await falarMensagem({ id: m.id, content: m.content, autor }, { podeEquipe: vozDaEquipe && !estado.current.semVoz, idioma: idiomaDaFala(idiomaAtual()), audio: a, curto: !lerInteira() });
         if (ficha.current !== minha) { f?.parar(); return; }
         if (!f) { despachar({ tipo: 'voz_indisponivel' }); return; }
         fala.current = f;
@@ -216,12 +217,16 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
     if (nivel < 1e-6 || fluxo.current?.getAudioTracks().some((x) => x.muted)) { zeroDesde.current ??= agoraMs; if (agoraMs - zeroDesde.current > 1200) setSemSom(true); }
     else if (zeroDesde.current !== null) { zeroDesde.current = null; setSemSom(false); }
     const modo = modoDoVad(estado.current);
+    // rc.50 (item 2): trocou de modo (o agente começou ou parou de falar): a calibração do eco recomeça
+    if (modo !== modoAntes.current) { detector.current = vadNoModo(detector.current); modoAntes.current = modo; }
     // a vez é do agente (ou o modo está pausado): nada é escutado nem gravado
     if (!modo) { if (gravando.current) soltarGravador(); detector.current = vadDeNovo(detector.current); return; }
     const agora = performance.now();
     if (!gravando.current && !iniciarGravador(agora)) { soltarMicrofone(); despachar({ tipo: 'erro', motivo: 'sem_suporte' }); return; } // i18n-ok: código interno do estado
     const r = vad(detector.current, nivel, agora, modo === 'escuta' ? VAD_ESCUTA : VAD_INTERRUPCAO);
     detector.current = r.e;
+    // abaixar para ouvir: no primeiro sinal de fala, a voz do agente abaixa (ou pausa); some o sinal, volta
+    if (modo === 'interrupcao') fala.current?.abaixar?.(abaixarParaOuvir(r.e));
     if (r.sinal?.tipo === 'inicio') {
       if (modo === 'interrupcao') pararFala(); // falou por cima: o agente cala e este já é o próximo trecho
       despachar({ tipo: 'fala_inicio' });
@@ -330,6 +335,19 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
   // ——— os botões ———
   const encerrar = () => { despachar({ tipo: 'fechar' }); envio.current?.abort(); soltarMicrofone(); pararFala(); onFechar(); };
   const interromper = () => { pararFala(); despachar({ tipo: 'interromper' }); };
+  // rc.50 (item 2): com o agente falando, Esc (em qualquer lugar) e espaço (fora de um campo de texto) interrompem, sempre
+  const interromperRef = useRef(interromper); interromperRef.current = interromper;
+  const falandoAgora = e.fase === 'falando' || e.fase === 'preparando';
+  useEffect(() => {
+    if (!falandoAgora) return;
+    const on = (ev: KeyboardEvent) => {
+      const el = ev.target as HTMLElement | null;
+      const campo = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      if (ev.key === 'Escape' || (ev.key === ' ' && !campo)) { ev.preventDefault(); interromperRef.current(); }
+    };
+    addEventListener('keydown', on, true);
+    return () => removeEventListener('keydown', on, true);
+  }, [falandoAgora]);
 
 
   const nome = agente.name;
