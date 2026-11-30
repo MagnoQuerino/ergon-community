@@ -664,6 +664,12 @@ ul.plain { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; gap:
 .rt-item__last { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; font-size: 13px; }
 .rt-empty { text-align: center; padding: 26px; }
 .rt-versions { list-style: none; padding: 0; margin: 0; font-size: 13px; display: grid; gap: 4px; }
+/* rc.50: os ajustes da rotina em lista (cada um até 4.000 caracteres) */
+.rt-ajustes { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 12px; margin: 0; display: grid; gap: 10px; }
+.rt-ajustes legend { padding: 0 4px; font-size: 13px; color: var(--muted); }
+.rt-ajuste { display: grid; gap: 4px; }
+.rt-ajuste textarea { width: 100%; resize: vertical; }
+.rt-ajuste__pe { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .rt-versions li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .rt-runs { display: grid; gap: 6px; margin-top: 8px; }
 .rt-run { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }

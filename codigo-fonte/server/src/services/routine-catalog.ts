@@ -81,8 +81,10 @@ export interface RoutineConfig {
   sources: SourceId[];
   condition: Condition;
   instruction: string;
-  /** ajustes do workspace, pedidos pelo usuário ("ignore comunicações pessoais…") */
+  /** ajustes do workspace, pedidos pelo usuário ("ignore comunicações pessoais…"): o texto que vai ao modelo, montado de `ajustes` */
   extra: string;
+  /** rc.50: os ajustes em lista, um item por pedido (rotina-ajustes.ts); sem a lista (rotina de antes), vale `extra` */
+  ajustes?: import('./rotina-ajustes.ts').AjusteRotina[];
   deliver: Deliver[];
   /** janela padrão quando ainda não houve execução (horas) */
   windowHours: number;

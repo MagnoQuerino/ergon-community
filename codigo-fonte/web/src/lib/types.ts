@@ -376,7 +376,7 @@ export interface Routine {
   trigger: RoutineTrigger; schedule: string; nextRunAt: string | null; lastRunAt: string | null; running: boolean;
   /** na nuvem (Ergon World): este computador não roda a rotina até ela voltar */ remote?: boolean;
   last: { id: string; status: RoutineRunStatus; summary: string | null; finished_at: string | null; created_at: string; error: string | null } | null;
-  config: { sources: string[]; sourceLabels: string[]; condition: 'sempre' | 'novidades' | 'sinal'; instruction: string; extra: string; deliver: string[]; staleDays: number; params: ParamValues;
+  config: { sources: string[]; sourceLabels: string[]; condition: 'sempre' | 'novidades' | 'sinal'; instruction: string; extra: string; ajustes?: Array<{ id: string; texto: string; em: string }>; deliver: string[]; staleDays: number; params: ParamValues;
     /** as contas que a rotina lê, quando há mais de uma do mesmo aplicativo (vazio = todas) */ contas?: string[] };
   /** o que pede ao executar, o que acompanha e o que falta configurar */
   input: InputSpec | null; paramSpecs: ParamSpec[]; missing: string[]; outputs: string[]; proposes: 'tarefas' | 'lancamentos' | null;

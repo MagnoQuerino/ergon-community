@@ -8,6 +8,7 @@
  * tem identidade única por horário: um reinício não repete nada, e o que ficou pela metade é retomado.
  * Sem conta de IA, a rotina entrega o resumo montado pelo próprio Ergon, dizendo que é sem modelo.
  */
+import { AJUSTE_MAX, AjusteGrande, ajustesDe, mudarAjustes, textoDosAjustes, type AjusteRotina, type MudancaAjustes } from './rotina-ajustes.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/db.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../lib/util.ts';
@@ -698,7 +699,7 @@ export class Routines {
       // na nuvem (Ergon World): este computador não executa a rotina até ela voltar
       remote: !!remoteHolder(this.db, r.workspace_id, routineCard(r.id)),
       hasSetup: !!this.db.get('SELECT 1 AS x FROM routine_setups WHERE routine_id = ?', r.id),
-      config: { sources: config.sources, sourceLabels: config.sources?.map((s) => SOURCES[s]) ?? [], condition: config.condition, instruction: config.instruction, extra: config.extra, deliver: config.deliver, staleDays: config.staleDays, params: config.params ?? {}, contas: config.contas ?? [] },
+      config: { sources: config.sources, sourceLabels: config.sources?.map((s) => SOURCES[s]) ?? [], condition: config.condition, instruction: config.instruction, extra: config.extra, ajustes: ajustesDe(config), deliver: config.deliver, staleDays: config.staleDays, params: config.params ?? {}, contas: config.contas ?? [] },
       input: tpl?.input ?? null, paramSpecs: tpl?.params ?? [], missing: missingParams(tpl, config.params), outputs: tpl?.outputs ?? [], proposes: tpl?.proposes ?? null,
       createdAt: r.created_at, updatedAt: r.updated_at,
     };
@@ -773,10 +774,11 @@ export class Routines {
     if (opts.adapt) {
       const config: RoutineConfig = { ...t.defaults.config, extra: '', staleDays: opts.staleDays ?? t.defaults.config.staleDays, params: cleanParams(t, opts.params) };
       const r = this.insert(workspaceId, userId, { template: t.key, name: t.name, category: t.category, config, trigger, status: 'setup', note: 'ativada da biblioteca (em preparo)' });
-      this.startSetup(r, opts.extra?.trim() ? clip(opts.extra.trim(), 600) : null);
+      this.startSetup(r, opts.extra?.trim() ? clip(opts.extra.trim(), AJUSTE_MAX) : null);
       return this.get(workspaceId, r.id);
     }
-    const config: RoutineConfig = { ...t.defaults.config, extra: clip(opts.extra ?? '', 600), staleDays: opts.staleDays ?? t.defaults.config.staleDays, params: cleanParams(t, opts.params) };
+    const ajustes = this.mudar([], { substituir: opts.extra?.trim() ? [opts.extra] : [] });
+    const config: RoutineConfig = { ...t.defaults.config, extra: textoDosAjustes(ajustes), ajustes, staleDays: opts.staleDays ?? t.defaults.config.staleDays, params: cleanParams(t, opts.params) };
     return this.view(this.insert(workspaceId, userId, { template: t.key, name: t.name, category: t.category, config, trigger, status: 'active', note: 'ativada da biblioteca' }));
   }
 
@@ -785,10 +787,19 @@ export class Routines {
     const t = spec.template ? templateByKey(spec.template) : undefined;
     const base = t?.defaults?.config;
     const config: RoutineConfig = {
-      agent: spec.agent, support: base?.support ?? [], sources: spec.sources, condition: spec.condition, instruction: spec.instruction, extra: spec.extra,
+      agent: spec.agent, support: base?.support ?? [], sources: spec.sources, condition: spec.condition, instruction: spec.instruction,
+      ...((a) => ({ extra: textoDosAjustes(a), ajustes: a }))(this.mudar([], { substituir: spec.extra?.trim() ? [spec.extra] : [] })),
       deliver: spec.deliver, windowHours: base?.windowHours ?? 24 * 7, staleDays: base?.staleDays ?? 3, maxPerDay: base?.maxPerDay ?? 4,
     };
     return this.view(this.insert(workspaceId, userId, { template: t?.key ?? null, name: spec.name, category: t?.category ?? 'gestao', config, trigger: spec.trigger, status: 'active', note }));
+  }
+
+  /** A lista nova de ajustes; ajuste grande demais é recusado com o motivo (nunca cortado em silêncio). */
+  private mudar(atual: AjusteRotina[], m: MudancaAjustes): AjusteRotina[] {
+    try { return mudarAjustes(atual, m); } catch (e) {
+      if (e instanceof AjusteGrande) throw new HttpError(400, 'ajuste_grande', `Não foi aceito: ${e.message}.`);
+      throw e;
+    }
   }
 
   /** Muda a configuração (vira versão nova) ou só pausa/retoma. */
@@ -797,7 +808,7 @@ export class Routines {
     const tz = this.tz(workspaceId, patch.tz);
     const config = parseJson<RoutineConfig>(r.config, {} as RoutineConfig);
     let trigger = parseJson<Trigger>(r.trigger, { kind: 'manual' });
-    const changed = patch.name !== undefined || patch.trigger !== undefined || patch.extra !== undefined || patch.sources !== undefined || patch.condition !== undefined || patch.staleDays !== undefined || patch.params !== undefined || patch.contas !== undefined;
+    const changed = patch.name !== undefined || patch.trigger !== undefined || patch.extra !== undefined || patch.ajustes !== undefined || patch.sources !== undefined || patch.condition !== undefined || patch.staleDays !== undefined || patch.params !== undefined || patch.contas !== undefined;
     // as contas escolhidas: só as deste workspace (de outra pessoa nunca entram); vazio = todas
     if (patch.contas !== undefined) {
       const daqui = new Map(this.db.all<{ id: string; kind: string }>('SELECT id, kind FROM integrations WHERE workspace_id = ?', workspaceId).map((x) => [x.id, x.kind]));
@@ -807,7 +818,13 @@ export class Routines {
     }
     if (patch.params !== undefined) config.params = cleanParams(r.template_key ? templateByKey(r.template_key) : undefined, patch.params);
     if (patch.trigger !== undefined) trigger = cleanTrigger(patch.trigger, tz);
-    if (patch.extra !== undefined) config.extra = clip(patch.extra, 600);
+    // rc.50: os ajustes em lista (rotina-ajustes.ts). `extra` sozinho (a tela de antes, a sincronia) troca a lista por ele
+    if (patch.extra !== undefined || patch.ajustes !== undefined) {
+      let lista = patch.extra !== undefined ? this.mudar([], { substituir: patch.extra.trim() ? [patch.extra] : [] }) : ajustesDe(config);
+      if (patch.ajustes) lista = this.mudar(lista, patch.ajustes);
+      config.ajustes = lista;
+      config.extra = textoDosAjustes(lista);
+    }
     if (patch.sources?.length) config.sources = patch.sources;
     if (patch.condition) config.condition = patch.condition;
     if (patch.staleDays !== undefined) config.staleDays = Math.max(1, Math.min(60, Math.round(patch.staleDays)));
@@ -894,7 +911,7 @@ export class Routines {
     const v = this.db.get<{ name: string; config: string; trigger: string }>('SELECT name, config, trigger FROM routine_versions WHERE routine_id = ? AND workspace_id = ? AND version = ?', routineId, workspaceId, version);
     if (!v) throw notFound('versão');
     const c = parseJson<RoutineConfig>(v.config, {} as RoutineConfig);
-    return this.update(workspaceId, userId, routineId, { name: v.name, trigger: parseJson<Trigger>(v.trigger, { kind: 'manual' }), extra: c.extra ?? '', sources: c.sources, condition: c.condition, staleDays: c.staleDays, params: c.params ?? {} }, `restaurada da versão ${version}`);
+    return this.update(workspaceId, userId, routineId, { name: v.name, trigger: parseJson<Trigger>(v.trigger, { kind: 'manual' }), ajustes: { substituir: ajustesDe(c).map((x) => x.texto) }, sources: c.sources, condition: c.condition, staleDays: c.staleDays, params: c.params ?? {} }, `restaurada da versão ${version}`);
   }
 
   duplicate(workspaceId: string, userId: string, routineId: string) {

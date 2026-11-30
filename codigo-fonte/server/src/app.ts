@@ -1,4 +1,5 @@
 import fastifyCookie from '@fastify/cookie';
+import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
 import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -190,6 +191,8 @@ export interface ErgonApp {
 }
 
 // volta do login com a conta (Microsoft, Google): o navegador chega sem o cookie (SameSite=Strict); o "state" de uso único autentica
+/** id de um ajuste de rotina: aj_ + hex (id()) ou o item que veio do texto de antes (aj_inicial) */
+const AJUSTE_ID = { type: 'string', pattern: '^aj_[a-z0-9]{1,40}$' };
 const PUBLIC_API = new Set(['/api/health', '/api/distribution', '/api/auth/state', '/api/auth/setup', '/api/auth/login', '/api/auth/register', '/api/integrations/microsoft/callback', '/api/integrations/google/callback',
   '/api/auth/login/totp', '/api/auth/passkey/options', '/api/auth/passkey', '/api/auth/recover', '/api/auth/recover/world', '/api/agent/hello', '/api/agent/auto-unlock/claim', '/api/agent/open']);
 // com a tela trancada por inatividade, só isto responde (o resto devolve 423 até destrancar)
@@ -1942,7 +1945,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.get('/api/routines', async (req) => routines.list(auth(req).workspaceId));
   app.post('/api/routines', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['template'], properties: {
-      template: { type: 'string', pattern: '^[a-z0-9-]{3,40}$' }, trigger: triggerSchema, extra: S.str(600), tz: S.str(64, 1), staleDays: { type: 'integer', minimum: 1, maximum: 60 }, adapt: { type: 'boolean' },
+      template: { type: 'string', pattern: '^[a-z0-9-]{3,40}$' }, trigger: triggerSchema, extra: S.str(AJUSTE_MAX), tz: S.str(64, 1), staleDays: { type: 'integer', minimum: 1, maximum: 60 }, adapt: { type: 'boolean' },
       params: paramsSchema } } },
   }, async (req, reply) => {
     const a = owner(req);
@@ -1958,13 +1961,19 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.get('/api/routines/:id/setup', { schema: { params: idParams('rtn') } }, async (req) => routines.setupState(auth(req).workspaceId, (req.params as { id: string }).id));
   app.patch('/api/routines/:id', {
     schema: { params: idParams('rtn'), body: { type: 'object', additionalProperties: false, properties: {
-      name: S.str(60, 1), trigger: triggerSchema, extra: S.str(600), status: { enum: ['active', 'paused'] }, staleDays: { type: 'integer', minimum: 1, maximum: 60 },
+      name: S.str(60, 1), trigger: triggerSchema, extra: S.str(AJUSTE_MAX), status: { enum: ['active', 'paused'] }, staleDays: { type: 'integer', minimum: 1, maximum: 60 },
+      // rc.50: os ajustes em lista (rotina-ajustes.ts): até 4.000 caracteres por ajuste, sem teto para a soma
+      ajustes: { type: 'object', additionalProperties: false, minProperties: 1, properties: {
+        acrescentar: { type: 'array', maxItems: 20, items: S.str(AJUSTE_MAX, 1) },
+        editar: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, required: ['id', 'texto'], properties: { id: AJUSTE_ID, texto: S.str(AJUSTE_MAX) } } },
+        remover: { type: 'array', maxItems: 200, items: AJUSTE_ID },
+        substituir: { type: 'array', maxItems: AJUSTES_MAX, items: S.str(AJUSTE_MAX) } } },
       sources: { type: 'array', maxItems: 12, items: S.str(40, 1) }, tz: S.str(64, 1), params: paramsSchema,
       // as contas que a rotina lê, quando há mais de uma do mesmo aplicativo (vazio = todas)
       contas: { type: 'array', maxItems: 40, items: { type: 'string', pattern: '^int_[0-9a-f]{32}$' } } } } },
   }, async (req) => {
     const a = owner(req);
-    const b = req.body as { name?: string; trigger?: never; extra?: string; status?: 'active' | 'paused'; staleDays?: number; sources?: string[]; tz?: string; params?: unknown; contas?: string[] };
+    const b = req.body as { name?: string; trigger?: never; extra?: string; ajustes?: MudancaAjustes; status?: 'active' | 'paused'; staleDays?: number; sources?: string[]; tz?: string; params?: unknown; contas?: string[] };
     const onlyStatus = Object.keys(b).every((k) => k === 'status' || k === 'tz');
     return routines.update(a.workspaceId, a.userId, (req.params as { id: string }).id, { ...b, sources: b.sources?.filter(isSource) },
       onlyStatus ? (b.status === 'paused' ? 'pausada' : 'retomada') : 'editada em Rotinas');

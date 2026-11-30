@@ -16,6 +16,9 @@ import { fmtData, fmtLista, fmtNumero, t, tn, useIdioma, useT, type Chave } from
 import { semNuvem, type NuvemNoCartao } from '../lib/nuvem-cartao.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
 
+/** rc.50: o tamanho de um ajuste de rotina (server/src/services/rotina-ajustes.ts, AJUSTE_MAX) */
+const AJUSTE_MAX = 4000;
+
 /** "Rodar na nuvem" (módulo do Ergon World, se estiver nesta instalação): o botão e o selo de cada rotina */
 const nuvemMod = Object.values(import.meta.glob<{ useNuvemNoCartao: (ref: string | null) => NuvemNoCartao }>('./world/CardNuvem.tsx', { eager: true }))[0];
 const useNuvemNoCartao = nuvemMod?.useNuvemNoCartao ?? semNuvem;
@@ -282,7 +285,7 @@ function TemplateDrawer({ tpl, coordName, onClose, onGo, onInstalled }: { tpl: R
         </>
       )}
       <label className="field">{t('rotinas.ativar.contar')}
-        <textarea rows={2} maxLength={600} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder={t('rotinas.ativar.contarEx')} />
+        <textarea rows={2} maxLength={AJUSTE_MAX} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder={t('rotinas.ativar.contarEx')} />
       </label>
       {err && <p className="error" role="alert">{err}</p>}
       {lacking.length > 0 && <p className="hint warn">{t('rotinas.ativar.preencha', { campos: lacking.map((p) => p.label).join(', ') })}</p>}
@@ -519,7 +522,9 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
   const t = useT();
   const [name, setName] = useState(r.name);
   const [trigger, setTrigger] = useState<RoutineTrigger>(r.trigger);
-  const [extra, setExtra] = useState(r.config.extra ?? '');
+  // rc.50: os ajustes em lista (cada um até 4.000 caracteres; a soma sem teto). Rotina de antes: o texto vira um item
+  const inicial = (r.config.ajustes ?? (r.config.extra ? [{ texto: r.config.extra }] : [])).map((a) => a.texto);
+  const [ajustes, setAjustes] = useState<string[]>(inicial);
   const [stale, setStale] = useState(r.config.staleDays ?? 3);
   const [params, setParams] = useState<ParamValues>(r.config.params ?? {});
   // as contas que a rotina lê, quando há mais de uma do mesmo aplicativo (vazio = todas)
@@ -531,7 +536,7 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
   const versions = useResource<Array<{ version: number; name: string; schedule: string; note: string | null; created_at: string }>>(`/api/routines/${r.id}/versions`, ['routines.changed']);
   const usesStale = r.config.sources.includes('tarefas.paradas');
   const ref = useRef<HTMLElement>(null);
-  const dirty = name !== r.name || JSON.stringify(trigger) !== JSON.stringify(r.trigger) || extra !== (r.config.extra ?? '') || stale !== (r.config.staleDays ?? 3) || JSON.stringify(params) !== JSON.stringify(r.config.params ?? {}) || JSON.stringify(contas) !== JSON.stringify(r.config.contas ?? []);
+  const dirty = name !== r.name || JSON.stringify(trigger) !== JSON.stringify(r.trigger) || JSON.stringify(ajustes.map((a) => a.trim()).filter(Boolean)) !== JSON.stringify(inicial) || stale !== (r.config.staleDays ?? 3) || JSON.stringify(params) !== JSON.stringify(r.config.params ?? {}) || JSON.stringify(contas) !== JSON.stringify(r.config.contas ?? []);
   useEffect(() => { onDirty?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => { if (keepTyped(dirty, t('rotinas.editar.descartar'))) onClose(); };
   useSurface(ref, { onClose: close, outside: true });
@@ -539,7 +544,7 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
     if (trigger.kind === 'schedule' && !trigger.days.length) { setMsg({ ok: false, text: t('rotinas.editar.umDia') }); return; }
     setBusy(true); setMsg(null);
     try {
-      await api.patch(`/api/routines/${r.id}`, { name: name.trim() || r.name, trigger: { ...trigger, ...(trigger.kind === 'schedule' ? { tz: TZ } : {}) }, extra: extra.trim(), ...(usesStale ? { staleDays: stale } : {}), ...(r.paramSpecs.length ? { params } : {}), ...(grupos.length || (r.config.contas ?? []).length ? { contas } : {}), tz: TZ });
+      await api.patch(`/api/routines/${r.id}`, { name: name.trim() || r.name, trigger: { ...trigger, ...(trigger.kind === 'schedule' ? { tz: TZ } : {}) }, ...(JSON.stringify(ajustes.map((a) => a.trim()).filter(Boolean)) !== JSON.stringify(inicial) ? { ajustes: { substituir: ajustes.map((a) => a.trim()).filter(Boolean) } } : {}), ...(usesStale ? { staleDays: stale } : {}), ...(r.paramSpecs.length ? { params } : {}), ...(grupos.length || (r.config.contas ?? []).length ? { contas } : {}), tz: TZ });
       setMsg({ ok: true, text: t('rotinas.editar.salvo') }); reload(); versions.reload();
     } catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(false); }
   };
@@ -556,9 +561,24 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
       <label className="field">{t('rotinas.editar.nome')}<input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>
       <h4 className="rt-sub">{t('rotinas.editar.quandoRoda')}</h4>
       <TriggerEditor value={trigger} onChange={setTrigger} />
-      <label className="field">{t('rotinas.editar.ajuste')}
-        <textarea rows={3} maxLength={600} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder={t('rotinas.editar.ajusteEx')} />
-      </label>
+      <fieldset className="rt-ajustes">
+        <legend>{t('rotinas.editar.ajustes')}</legend>
+        {ajustes.map((a, i) => (
+          <div key={i} className="rt-ajuste">
+            <textarea rows={Math.min(8, Math.max(2, Math.ceil(a.length / 70)))} maxLength={AJUSTE_MAX} value={a} aria-label={`${t('rotinas.editar.ajustes')} ${i + 1}`}
+              onChange={(e) => setAjustes(ajustes.map((x, j) => (j === i ? e.target.value : x)))} placeholder={t('rotinas.editar.ajusteEx')} />
+            <div className="rt-ajuste__pe">
+              <span className="muted small">{t('rotinas.editar.ajusteTamanho', { n: fmtNumero(a.length), max: fmtNumero(AJUSTE_MAX) })}</span>
+              <button type="button" className="btn btn--sm btn--ghost" onClick={() => setAjustes(ajustes.filter((_, j) => j !== i))}>{t('rotinas.editar.ajusteTirar')}</button>
+            </div>
+          </div>
+        ))}
+        <div className="row row--wrap">
+          <button type="button" className="btn btn--sm" onClick={() => setAjustes([...ajustes, ''])}><Icon name="plus" size={14} /> {t('rotinas.editar.ajusteNovo')}</button>
+          {/* o custo à vista, nunca proibição: cerca de 4 caracteres por token */}
+          {ajustes.some((a) => a.trim()) && <span className="muted small">{t('rotinas.editar.ajustesCusto', { n: fmtNumero(Math.ceil(ajustes.join('\n').length / 4)) })}</span>}
+        </div>
+      </fieldset>
       {usesStale && <label className="field">{t('rotinas.editar.parada')}<input type="number" min={1} max={60} value={stale} onChange={(e) => setStale(Number(e.target.value) || 3)} /></label>}
       {r.paramSpecs.length > 0 && <><h4 className="rt-sub">{t('rotinas.ativar.oQueAcompanhar')}</h4><ParamsEditor specs={r.paramSpecs} value={params} onChange={setParams} /></>}
       {/* duas contas do mesmo aplicativo (dois e-mails, dois números): a rotina lê uma, várias ou todas */}
