@@ -250,8 +250,8 @@ describe('gestão ligada aos serviços das frentes', () => {
     const sessao = await conversar();
     const agora = new Date().toISOString();
     const draft = JSON.stringify({ 'SKILL.md': '---\nname: x\n---\nCONTEUDO-APRENDIDO' });
-    h.db.run("INSERT INTO trainings (id, workspace_id, agent_id, skill_name, status, title, request, sources, draft, created_by, created_at) VALUES ('trn_0123456789abcdef', ?, ?, 'ergon-x', 'em_revisao', 'Relatório de vendas', 'aprenda', '{}', ?, ?, ?)", s.workspaceId, coord, draft, s.userId, agora);
-    const r = await executar(sessao, 'treinar.decidir', { id: 'trn_0123456789abcdef', decision: 'aprovar' });
+    h.db.run("INSERT INTO trainings (id, workspace_id, agent_id, skill_name, status, title, request, sources, draft, created_by, created_at) VALUES ('trn_0123456789abcdef0123456789abcdef', ?, ?, 'ergon-x', 'em_revisao', 'Relatório de vendas', 'aprenda', '{}', ?, ?, ?)", s.workspaceId, coord, draft, s.userId, agora);
+    const r = await executar(sessao, 'treinar.decidir', { id: 'trn_0123456789abcdef0123456789abcdef', decision: 'aprovar' });
     assert.equal(r.status, 'aguardando_confirmacao', JSON.stringify(r));
     const c = ultimoCartao();
     assert.match(c.summary, /treinamento Relatório de vendas/);
@@ -259,8 +259,8 @@ describe('gestão ligada aos serviços das frentes', () => {
     const md = saveArtifact(h.db, h.bus, h.cfg.filesDir, 10_000_000, s.workspaceId, s.userId, { filename: 'contrato-final.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1') }).id;
     await executar(sessao, 'documentos.lixeira', { artifactId: md });
     assert.match(ultimoCartao().summary, /arquivo contrato-final\.pdf/);
-    h.db.run("UPDATE trainings SET status = 'aprovado' WHERE id = 'trn_0123456789abcdef'");
-    const ja = await executar(sessao, 'treinar.decidir', { id: 'trn_0123456789abcdef', decision: 'aprovar' });
+    h.db.run("UPDATE trainings SET status = 'aprovado' WHERE id = 'trn_0123456789abcdef0123456789abcdef'");
+    const ja = await executar(sessao, 'treinar.decidir', { id: 'trn_0123456789abcdef0123456789abcdef', decision: 'aprovar' });
     assert.equal(ja.ok, false);
   });
 

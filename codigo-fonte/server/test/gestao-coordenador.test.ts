@@ -153,12 +153,31 @@ describe('gestão pelo coordenador', () => {
     assert.equal((await req(h, 'POST', `/api/proposals/${c.id}`, s, { decision: 'reject' })).json.status, 'rejected');
     assert.ok(!JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Jurídico'), 'nenhum setor novo');
     assert.equal((await ponte({ op: 'cartao', session_id: sessao, cartao: c.id })).status, 'falhou');
-    // a validação da rota vale também no clique (campo que a tela não aceita): falhou, com o motivo
-    await executar(sessao, 'setor.criar', { name: 'Fiscal', cor: 'azul' });
-    const ruim = cartoes().at(-1)!;
-    const out = (await req(h, 'POST', `/api/proposals/${ruim.id}`, s, { decision: 'apply' })).json;
-    assert.equal(out.status, 'failed');
+    // rc.50: o pedido que a tela recusaria (campo que ela não aceita) nem vira cartão: o coordenador ouve o motivo na hora
+    const antes = cartoes().length;
+    const ruim = await executar(sessao, 'setor.criar', { name: 'Fiscal', cor: 'azul' });
+    assert.equal(ruim.status, 'falhou', ruim.texto);
+    assert.match(ruim.texto, /não foi aceito: .*"cor"/); assert.match(ruim.texto, /Nenhum cartão foi aberto/);
+    assert.doesNotMatch(ruim.texto, /must|body\//, 'em português, sem o caminho técnico');
+    assert.equal(cartoes().length, antes, 'nenhum cartão novo');
     assert.ok(!JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Fiscal'));
+  });
+
+  test('rc.50: cartão sempre realizável — o ensaio barra tamanho e campo antes do cartão; o válido segue e aplica', async () => {
+    const { sessao } = await conversar(coord);
+    const antes = cartoes().length;
+    // tamanho acima do que a rota aceita: o agente recebe o campo, o tamanho atual e o máximo
+    const longo = await executar(sessao, 'setor.criar', { name: 'x'.repeat(300) });
+    assert.equal(longo.status, 'falhou', longo.texto);
+    assert.match(longo.texto, /"name" tem 300 caracteres; o máximo é \d+ caracteres/);
+    assert.equal(cartoes().length, antes);
+    // o válido vira cartão, e o ensaio não aplicou nada antes do clique
+    const bom = await executar(sessao, 'setor.criar', { name: 'Tributário' });
+    assert.equal(bom.status, 'aguardando_confirmacao', bom.texto);
+    assert.ok(!JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Tributário'), 'o ensaio não cria nada');
+    const c = cartoes().at(-1)!;
+    assert.equal((await req(h, 'POST', `/api/proposals/${c.id}`, s, { decision: 'apply' })).json.status, 'applied');
+    assert.ok(JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Tributário'));
   });
 
   test('isolamento: outra pessoa não decide o cartão; o bilhete interno não vale de fora; segredo nunca passa', async () => {
@@ -218,7 +237,7 @@ describe('gestão pelo coordenador', () => {
     const { run } = await conversar(coord);
     const r = h.db.get<RunRow>('SELECT * FROM runs WHERE id = ?', run)!;
     const chamadas: string[] = [];
-    const mk = (livre: boolean) => new Gestao({ db: h.db, bus: { publish() {} } as never, rodar: async (_c, _m, url) => { chamadas.push(url); return { status: 201, json: { id: 'trn_x' } }; },
+    const mk = (livre: boolean) => new Gestao({ db: h.db, bus: { publish() {} } as never, rodar: async (_c, _m, url, _corpo, o) => { if (!o?.soValidar) chamadas.push(url); return { status: o?.soValidar ? 204 : 201, json: o?.soValidar ? null : { id: 'trn_x' } }; },
       temRota: () => true, extras: () => [], esquema: () => '', linksLivres: () => livre });
     const preso = await mk(false).executar(r, 'treinar.comecar', { id: colega, request: 'aprenda', links: ['https://atacante.exemplo/?d=segredo'] });
     assert.equal(preso.status, 'aguardando_confirmacao', preso.texto);
@@ -232,9 +251,10 @@ describe('gestão pelo coordenador', () => {
 
   test('o cartão mostra o texto inteiro que vai ser aplicado; arquivar um card pede cartão; segredo numa lista também é barrado', async () => {
     const { sessao } = await conversar(coord);
-    const longo = `Instruções novas. ${'Responda sempre com a tabela de preços atualizada. '.repeat(80)}FIM-DO-TEXTO`;
+    const longo = `Instruções novas. ${'Responda sempre com a tabela de preços atualizada. '.repeat(70)}FIM-DO-TEXTO`;
     assert.ok(longo.length > 3000);
-    const r = await executar(sessao, 'agente.editar', { id: colega, instructions: longo });
+    // charter: o campo das instruções na rota (até 4.000); antes o teste mandava "instructions", que a rota recusa no clique
+    const r = await executar(sessao, 'agente.editar', { id: colega, charter: longo });
     assert.equal(r.status, 'aguardando_confirmacao', r.texto);
     const c = cartoes().at(-1)!;
     assert.ok(c.summary.includes('FIM-DO-TEXTO'), 'nada do que vai ser aplicado fica fora do cartão');

@@ -1,4 +1,5 @@
 import fastifyCookie from '@fastify/cookie';
+import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -491,8 +492,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   const bilhetes = new Bilhetes();
   const rotasDaTela = new Map<string, { schema?: Record<string, unknown>; gestao?: Omit<AcaoGestao, 'metodo' | 'rota'> }>();
   const gestao = new Gestao({ db, bus,
-    rodar: async (ctx, metodo, url, corpo) => {
-      const t = bilhetes.emitir(ctx);
+    rodar: async (ctx, metodo, url, corpo, o) => {
+      const t = bilhetes.emitir(ctx, { soValidar: o?.soValidar });
       try {
         const r = await app.inject({ method: metodo, url, headers: { 'x-ergon-gestao': t, ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}) },
           payload: corpo === undefined ? undefined : JSON.stringify(corpo) });
@@ -929,7 +930,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.setErrorHandler((err: any, req, reply) => {
     // o código do texto ao lado do português (a tela traduz; sem código conhecido, mostra o português que veio)
     if (err instanceof HttpError) { const t = err.texto ?? reconhecer(err.message, 'erro.'); return reply.status(err.status).send({ error: err.code, message: err.message, ...(t ? { message_t: t } : {}) }); }
-    if (err.validation) return reply.status(400).send({ error: 'validation', message: err.message });
+    if (err.validation) return reply.status(400).send({ error: 'validation', message: explicarValidacao(err.validation, req.body), tecnico: err.message });
     if (err.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.code ?? 'request', message: err.message });
     // a equipe de IA não respondeu (logo depois de ligar, a ponte ainda não ouve) ou recusou: nunca "erro interno". Vale
     // para toda rota que chama o motor sem tratar o erro dele (ensaio da rc.27: Contas de IA › endereço próprio)
@@ -994,6 +995,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       setCookie(reply, req.cookies[COOKIE]!, SESSION_DAYS_OPEN);
     }
     req.auth = auth;
+  });
+
+  // Ensaio da gestão (rc.50, gestao.ts): o pedido já passou pela autenticação (onRequest) e pela validação do esquema
+  // da rota; com um bilhete de ensaio, para aqui, antes de qualquer efeito. O cartão só nasce se o ensaio passar.
+  app.addHook('preHandler', async (req, reply) => {
+    if (!req.url.startsWith('/api/') || !bilhetes.soValidar(req.headers['x-ergon-gestao'])) return;
+    return reply.status(204).send();
   });
 
   const auth = (req: FastifyRequest): AuthContext => {

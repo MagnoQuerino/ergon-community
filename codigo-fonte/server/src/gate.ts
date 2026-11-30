@@ -5,6 +5,7 @@
  * escolheu como reserva) ou a chave do cofre do sistema (o lançador do computador, se a pessoa ligou "destrancar
  * sozinho"). Aberto, ele entrega o banco ao servidor completo.
  */
+import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -34,9 +35,9 @@ export async function buildGate(cfg: Config, vault: Vault, openDb: () => Db, opt
   const done = new Promise<Db>((resolve) => { opened = resolve; });
   let db: Db | null = null;
 
-  app.setErrorHandler((err: any, _req, reply) => {
+  app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
-    if (err.validation) return reply.status(400).send({ error: 'validation', message: err.message });
+    if (err.validation) return reply.status(400).send({ error: 'validation', message: explicarValidacao(err.validation, req.body), tecnico: err.message });
     return reply.status(500).send({ error: 'internal', message: 'erro interno' });
   });
   app.addHook('onSend', async (_req, reply, payload) => {
