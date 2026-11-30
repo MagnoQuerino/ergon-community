@@ -5114,9 +5114,43 @@ def _voz_pasta() -> str:
     return d
 
 
-def voz_transcrever(audio: bytes, nome: str) -> dict[str, Any]:
+_WHISPER: dict[str, Any] = {}
+_WHISPER_LOCK = threading.Lock()
+
+
+def _whisper_no_idioma(caminho: str, idioma: str) -> dict[str, Any] | None:
+    """rc.50: o Whisper local no idioma de quem gravou, em modo transcrever (nunca traduzir). O Hermes transcreve no
+    idioma da configuração do motor (stt.local.language), que é um por motor: com ele em "en", o áudio em português saía
+    já em inglês (relato de 23/11). Só quando o provedor é o local e o modelo já está baixado; qualquer falha devolve
+    None e a transcrição segue pelo caminho do Hermes, como antes."""
+    if idioma not in _IDIOMAS_MOTOR:
+        return None
+    try:
+        from tools.transcription_tools import _get_provider, _load_stt_config  # módulos do Hermes
+        stt = _load_stt_config()
+        if _get_provider(stt) != "local":
+            return None
+        local = stt.get("local") if isinstance(stt.get("local"), dict) else {}
+        modelo = str(local.get("model") or "base")
+        if modelo not in MODELOS_FALA or _whisper_baixado(modelo) is not True:
+            return None
+        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+        with _WHISPER_LOCK:
+            m = _WHISPER.get(modelo)
+            if m is None:
+                _WHISPER.clear()  # um modelo na memória por vez
+                m = _WHISPER[modelo] = WhisperModel(modelo, device="cpu", compute_type="int8")
+            partes, info = m.transcribe(caminho, language=idioma, task="transcribe", vad_filter=True)
+            texto = " ".join(p.text.strip() for p in partes).strip()
+        return {"ok": True, "texto": texto[:200000], "provedor": "local", "idioma": idioma, "detectado": str(getattr(info, "language", "") or "")[:8]}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def voz_transcrever(audio: bytes, nome: str, idioma: str | None = None) -> dict[str, Any]:
     """Um áudio vira texto pelo Hermes (o Whisper local, se a imagem traz; ou o provedor com chave). O arquivo fica só o
-    tempo da transcrição, dentro do cofre."""
+    tempo da transcrição, dentro do cofre. `idioma` (rc.50): o de quem gravou; com o Whisper local, vale acima do da
+    configuração do motor."""
     ext = os.path.splitext(nome or "")[1].lower()
     if ext not in _AUDIO_EXT:
         return {"ok": False, "motivo": "formato"}
@@ -5129,6 +5163,9 @@ def voz_transcrever(audio: bytes, nome: str) -> dict[str, Any]:
     try:
         with open(caminho, "wb") as f:
             f.write(audio)
+        direto = _whisper_no_idioma(caminho, idioma) if idioma else None
+        if direto is not None:
+            return direto
         from tools.transcription_tools import transcribe_audio  # módulo do Hermes
         r = transcribe_audio(caminho)
     except Exception as exc:  # noqa: BLE001
@@ -5298,7 +5335,7 @@ _VOZ_TAREFAS_MAX = 8
 _VOZ_TAREFA_GUARDA_S = 3600
 
 
-def voz_transcrever_tarefa(audio: bytes, nome: str) -> dict[str, Any]:
+def voz_transcrever_tarefa(audio: bytes, nome: str, idioma: str | None = None) -> dict[str, Any]:
     """Começa a transcrição numa linha de execução própria e devolve a tarefa. O que já dá para recusar na hora (formato,
     tamanho, sem transcritor) volta direto, sem tarefa."""
     ext = os.path.splitext(nome or "")[1].lower()
@@ -5317,7 +5354,7 @@ def voz_transcrever_tarefa(audio: bytes, nome: str) -> dict[str, Any]:
 
     def trabalhar() -> None:
         try:
-            r = voz_transcrever(audio, nome)
+            r = voz_transcrever(audio, nome, idioma)
         except Exception as exc:  # noqa: BLE001
             r = {"ok": False, "motivo": "falhou", "detalhe": type(exc).__name__}
         with _VOZ_TAREFAS_LOCK:
@@ -5736,9 +5773,10 @@ class _ControlHandler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 raise ValueError("áudio inválido") from None
             nome = str(body.get("nome") or "")[:200]
+            idioma = str(body.get("idioma") or "")[:8] or None  # rc.50: o de quem gravou
             if body.get("segundo_plano") is True:
-                return self._json(200, voz_transcrever_tarefa(audio, nome))
-            return self._json(200, voz_transcrever(audio, nome))
+                return self._json(200, voz_transcrever_tarefa(audio, nome, idioma))
+            return self._json(200, voz_transcrever(audio, nome, idioma))
         if sub == "voz/transcrever" and method == "GET":
             tarefa = str(q.get("tarefa") or "")
             if not re.fullmatch(r"[a-f0-9]{32}", tarefa):

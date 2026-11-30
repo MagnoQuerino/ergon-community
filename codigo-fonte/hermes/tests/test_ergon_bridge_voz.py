@@ -240,6 +240,58 @@ for _ in range(100):
     time.sleep(0.02)
 check("falha do transcritor: motivo falhou", fim.get("ok") is False and fim.get("motivo") == "falhou", str(fim))
 
+# 4b. rc.50: no idioma de quem gravou (o motor configurado em inglês não traduz o áudio em português)
+PEDIDOS_WHISPER = []
+WHISPER = {"falhar": False}
+
+
+class _Parte:
+    def __init__(self, t):
+        self.text = t
+
+
+class _Info:
+    language = "pt"
+
+
+class FakeWhisper:
+    def __init__(self, modelo, device=None, compute_type=None):
+        PEDIDOS_WHISPER.append(("modelo", modelo, device, compute_type))
+
+    def transcribe(self, caminho, language=None, task=None, vad_filter=None):
+        if WHISPER["falhar"]:
+            raise RuntimeError("quebrou")
+        PEDIDOS_WHISPER.append(("transcrever", language, task))
+        return iter([_Parte(" bom dia, "), _Parte("tudo bem? ")]), _Info()
+
+
+sys.modules["faster_whisper"].WhisperModel = FakeWhisper
+ST["whisper_baixado"] = True
+ST["transcricao"] = {"success": True, "transcript": "good morning, how are you?", "provider": "local"}
+CFG["stt"] = {"provider": "local", "local": {"model": "base", "language": "en"}}
+r = bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt")
+check("com o idioma de quem gravou: o Whisper local nesse idioma, em modo transcrever",
+      r == {"ok": True, "texto": "bom dia, tudo bem?", "provedor": "local", "idioma": "pt", "detectado": "pt"} and ("transcrever", "pt", "transcribe") in PEDIDOS_WHISPER, str(r) + str(PEDIDOS_WHISPER))
+check("o modelo fica carregado (uma vez só)", sum(1 for p in PEDIDOS_WHISPER if p[0] == "modelo") == 1 and bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt").get("ok") is True
+      and sum(1 for p in PEDIDOS_WHISPER if p[0] == "modelo") == 1, str(PEDIDOS_WHISPER))
+check("sem idioma no pedido: o caminho do Hermes, como antes", bridge.voz_transcrever(b"OggS-falso", "a.ogg").get("texto") == "good morning, how are you?")
+check("idioma fora da lista: o caminho do Hermes", bridge.voz_transcrever(b"OggS-falso", "a.ogg", "xx").get("texto") == "good morning, how are you?")
+WHISPER["falhar"] = True
+check("falha no Whisper direto: segue pelo Hermes, sem erro", bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt").get("texto") == "good morning, how are you?")
+WHISPER["falhar"] = False
+ST["whisper_baixado"] = False
+check("modelo ainda não baixado: o Hermes baixa e transcreve (o direto não baixa nada)", bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt").get("texto") == "good morning, how are you?")
+ST["whisper_baixado"] = True
+t = bridge.voz_transcrever_tarefa(b"OggS-falso", "a.ogg", "pt")
+for _ in range(100):
+    fim = bridge.voz_transcrever_resultado(t["tarefa"])
+    if not fim.get("andando"):
+        break
+    time.sleep(0.02)
+check("a tarefa em segundo plano leva o idioma", fim.get("texto") == "bom dia, tudo bem?" and fim.get("idioma") == "pt", str(fim))
+check("nenhum áudio fica na pasta da voz (idioma)", not [n for n in os.listdir(bridge._voz_pasta()) if n.startswith("t-")])
+CFG["stt"] = {}
+
 
 # 5. a rota da ponte
 class Resp:

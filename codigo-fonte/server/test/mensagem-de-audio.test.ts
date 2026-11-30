@@ -124,6 +124,20 @@ describe('duração do áudio lida dos bytes', () => {
 });
 
 describe('mensagem de áudio', () => {
+  test('rc.50: a transcrição vai no idioma de quem gravou (não no idioma único do motor)', async () => {
+    const conv = await conversa();
+    h.db.run("UPDATE users SET lang = 'pt-BR' WHERE id = ?", s.userId);
+    const up = await subir(conv, ler('nota-3s-ao-vivo.webm'));
+    assert.equal(await assentar(up.json.id), 'pronta');
+    assert.equal(ponte.chamadas.filter((c) => c.sub === 'voz/transcrever').at(-1)!.body.idioma, 'pt');
+    h.db.run("UPDATE users SET lang = 'zh-CN' WHERE id = ?", s.userId);
+    const zh = await subir(conv, ler('nota-3s-ao-vivo.webm'));
+    await assentar(zh.json.id);
+    assert.equal(ponte.chamadas.filter((c) => c.sub === 'voz/transcrever').at(-1)!.body.idioma, 'zh');
+    h.db.run('UPDATE users SET lang = NULL WHERE id = ?', s.userId);
+    ponte.chamadas.length = 0;
+  });
+
   test('o áudio vira transcrição gravada e o texto vai ao agente junto do pedido', async () => {
     const conv = await conversa();
     const up = await subir(conv, ler('nota-3s-ao-vivo.webm'));

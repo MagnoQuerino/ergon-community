@@ -219,8 +219,9 @@ export class Recursos {
    * uso, passam do prazo de uma chamada): a ponte devolve a tarefa e o resultado sai na consulta seguinte. A ponte de antes
    * responde direto, com o resultado.
    */
-  async transcrever(ws: string, audio: Buffer, nome: string, o: { intervaloMs?: number; prazoMs?: number } = {}) {
-    let r = await this.ponte(ws, 'POST', 'voz/transcrever', { audio: audio.toString('base64'), nome, segundo_plano: true });
+  async transcrever(ws: string, audio: Buffer, nome: string, o: { intervaloMs?: number; prazoMs?: number; idioma?: string } = {}) {
+    // rc.50: o idioma de quem gravou (pt, en, zh, hi): o Whisper local transcreve nele, em vez do idioma único do motor
+    let r = await this.ponte(ws, 'POST', 'voz/transcrever', { audio: audio.toString('base64'), nome, segundo_plano: true, ...(o.idioma ? { idioma: o.idioma } : {}) });
     const tarefa = typeof r?.tarefa === 'string' && /^[a-f0-9]{16,64}$/.test(r.tarefa) ? r.tarefa : null;
     if (!tarefa) return r;
     const ate = Date.now() + (o.prazoMs ?? 20 * 60_000);

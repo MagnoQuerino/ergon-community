@@ -3080,7 +3080,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   const recursos = new Recursos({ db, bus, control: (ws) => motors.control(ws), scope: (ws) => motorScope(ws), modelos: (ws) => aiOf(ws).opcoesDeReserva(),
     aoMudarCompetencias: (ws) => aiOf(ws).esquecerCompetencias() });
   // mensagem de áudio (rc.33): a transcrição em segundo plano, gravada ligada ao arquivo; o pedido da conversa espera por ela
-  const transcricoes = new Transcricoes({ db, bus, filesDir: cfg.filesDir, transcrever: (ws, audio, nome) => recursos.transcrever(ws, audio, nome),
+  const transcricoes = new Transcricoes({ db, bus, filesDir: cfg.filesDir, transcrever: (ws, audio, nome, idioma) => recursos.transcrever(ws, audio, nome, { idioma }),
     vaiPreparar: async (ws) => { const e = await recursos.estado(ws); return e.voz.preparar.transcrever; } });
   const audiosDaExecucao = (r: { workspace_id: string; id: string }) => attachmentsOfRun(db, r.workspace_id, r.id).filter((f) => ehAudio(f.mime, f.filename)).map((f) => f.id);
   executor.anexosPendentes = (r) => { const ids = audiosDaExecucao(r); return ids.length > 0 && transcricoes.pendentes(r.workspace_id, ids); };
