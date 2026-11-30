@@ -18,7 +18,7 @@ import { Icon } from './Icon.tsx';
 import { NavegadorAoVivo } from './NavegadorAoVivo.tsx';
 import { OrientarCampo } from './AjustesEquipe.tsx';
 import { TextoLongo } from './TextoLongo.tsx';
-import { TextoDaAprovacao } from './CartaoAprovacao.tsx';
+import { EscolhaLiberar, extraDeLiberar, TextoDaAprovacao, type Liberar } from './CartaoAprovacao.tsx';
 import { BotoesPrazo, BotoesRegra, alcanceSugerido } from './CartaoRegra.tsx';
 import { ACAO, FILEIRA } from '../lib/cartoes-acoes.ts';
 import { Selo } from './Selo.tsx';
@@ -157,7 +157,9 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const [deciding, setDeciding] = useState<Record<string, 'apply' | 'reject'>>({});
   // extra: o alcance do cartão de regra ou o prazo do cartão de aprovação (o botão escolhido)
   const decidindo = useRef(new Set<string>());
-  const decide = async (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string } = {}) => {
+  // rc.50: "e liberar" no cartão de um programa que só calcula (por cartão; o padrão é só desta vez)
+  const [liberarDe, setLiberarDe] = useState<Record<string, Liberar>>({});
+  const decide = async (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string; liberar?: string } = {}) => {
     if (decidindo.current.has(id)) return;
     decidindo.current.add(id);
     setErr(null); setDeciding((x) => ({ ...x, [id]: decision }));
@@ -691,8 +693,9 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
                 : p.status === 'proposed' ? (
                   // o cartão diz que está indo no próprio botão (aria-busy) e não aceita o segundo clique; apagar de vez é vermelho
                   <span className={FILEIRA}>
-                    <button className={p.kind === 'purge' ? ACAO.perigoso : ACAO.principal} aria-busy={deciding[p.id] === 'apply'} onClick={() => void decide(p.id, 'apply')}>{deciding[p.id] === 'apply' ? (p.kind === 'conexao' ? t('conversas.proposta.enviando') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovando') : p.kind === 'purge' ? t('conversas.proposta.apagando') : t('conversas.proposta.aplicando'))
+                    <button className={p.kind === 'purge' ? ACAO.perigoso : ACAO.principal} aria-busy={deciding[p.id] === 'apply'} onClick={() => void decide(p.id, 'apply', p.kind === 'aprovacao' && p.liberavel ? extraDeLiberar(liberarDe[p.id]) : {})}>{deciding[p.id] === 'apply' ? (p.kind === 'conexao' ? t('conversas.proposta.enviando') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovando') : p.kind === 'purge' ? t('conversas.proposta.apagando') : t('conversas.proposta.aplicando'))
                       : p.kind === 'conexao' ? t('conversas.proposta.confirmar') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovar') : p.kind === 'routine' ? t('conversas.proposta.ativarRotina') : p.kind === 'batch' ? t('conversas.proposta.abrirTodos') : p.kind === 'purge' ? t('conversas.proposta.apagarDeVez') : t('conversas.proposta.aplicar')}</button>
+                    {p.kind === 'aprovacao' && p.liberavel && <EscolhaLiberar valor={liberarDe[p.id] ?? 'uma'} onChange={(v) => setLiberarDe((x) => ({ ...x, [p.id]: v }))} />}
                     <button className={ACAO.secundario} aria-busy={deciding[p.id] === 'reject'} onClick={() => void decide(p.id, 'reject')}>{deciding[p.id] === 'reject' ? t('conversas.proposta.recusando') : t('conversas.proposta.recusar')}</button>
                   </span>
                 ) : <span className={`badge card-selo ${p.status === 'applied' ? 'badge--ok' : p.status === 'failed' ? 'badge--err' : ''}`}><Icon name={p.status === 'applied' ? 'check' : p.status === 'failed' ? 'alert' : 'x'} size={13} />{p.status === 'applied' ? (p.kind === 'permission' ? t('conversas.proposta.autorizada') : p.kind === 'conexao' ? t('conversas.proposta.feita') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovada') : t('conversas.proposta.aplicada')) : p.status === 'failed' ? t('conversas.proposta.falhou') : t('conversas.proposta.recusada')}</span>}

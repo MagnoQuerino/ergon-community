@@ -267,3 +267,63 @@ describe('aprovações nativas: o cartão do Ergon que segurou o turno', () => {
     assert.deepEqual(motor.respostas.map((x) => x.choice), ['deny']);
   });
 });
+
+describe('rc.50 (item 11): aprovar o tipo, não cada conta; o pedido aparece onde a pessoa está', () => {
+  const conta = (n: number) => `python3 -c "import math\nprint(len('texto final ${n}') + math.floor(${n}.5))"`;
+
+  test('aprovar e liberar "nesta conversa": as contas seguintes saem sem cartão; outra conversa ainda pede', async () => {
+    const c = await conversar('confira o tamanho dos textos');
+    await pedir(c.remoto, { requestId: 'c-1', command: conta(1), description: 'script execution via -e/-c flag' });
+    const [k] = cartoes();
+    const vista = (await req(h, 'GET', `/api/proposals?conversationId=${c.conv}`, s)).json.find((p: { id: string }) => p.id === k.id);
+    assert.equal(vista.liberavel, true, 'o cartão oferece liberar o tipo');
+    assert.equal((await decidir(k.id, 'apply', { liberar: 'conversa' })).json.status, 'applied');
+    for (let i = 2; i <= 11; i++) await pedir(c.remoto, { requestId: `c-${i}`, command: conta(i), description: 'script execution via -e/-c flag' });
+    assert.equal(cartoes().length, 1, 'dez contas seguidas, nenhum cartão novo');
+    assert.equal(motor.respostas.filter((r) => r.choice === 'once').length, 11, 'todas aprovadas no mesmo turno');
+    // o que não só calcula continua pedindo, mesmo liberado
+    await pedir(c.remoto, { requestId: 'c-arq', command: `python3 -c "open('saida.txt','w').write('x')"`, description: 'script execution via -e/-c flag' });
+    await pedir(c.remoto, { requestId: 'c-os', command: `python3 -c "import os\nprint(os.listdir('.'))"`, description: 'script execution via -e/-c flag' });
+    await pedir(c.remoto, { requestId: 'c-fuga', command: `python3 -c "print(__builtins__)"`, description: 'script execution via -e/-c flag' });
+    assert.equal(cartoes().length, 4, 'arquivo, sistema e introspecção pedem o cartão');
+    // outra conversa: a liberação era desta
+    const outra = await conversar('mais contas');
+    await pedir(outra.remoto, { requestId: 'o-1', command: conta(99), description: 'script execution via -e/-c flag' });
+    assert.equal(cartoes().length, 5);
+  });
+
+  test('"sempre para a equipe" vale em qualquer conversa; revogar em Segurança volta a pedir', async () => {
+    const c = await conversar('conta');
+    await pedir(c.remoto, { requestId: 'e-1', command: conta(1), description: 'script execution via -e/-c flag' });
+    await decidir(cartoes()[0].id, 'apply', { liberar: 'equipe' });
+    const outra = await conversar('outra conta');
+    await pedir(outra.remoto, { requestId: 'e-2', command: conta(2), description: 'script execution via -e/-c flag' });
+    assert.equal(cartoes().length, 1, 'liberado para a equipe');
+    const libs = (await req(h, 'GET', '/api/liberacoes', s)).json;
+    assert.equal(libs.length, 1); assert.equal(libs[0].escopo, 'equipe');
+    assert.equal((await req(h, 'DELETE', `/api/liberacoes/${libs[0].id}`, s)).status, 200);
+    await pedir(outra.remoto, { requestId: 'e-3', command: conta(3), description: 'script execution via -e/-c flag' });
+    assert.equal(cartoes().length, 2, 'revogada: pede de novo');
+  });
+
+  test('liberar só vale para o que só calcula: num comando de apagar, o pedido é ignorado', async () => {
+    const c = await conversar('apague');
+    await pedir(c.remoto, { requestId: 'x-1', command: 'rm -rf /tmp/a', description: 'delete in root path' });
+    await decidir(cartoes()[0].id, 'apply', { liberar: 'equipe' });
+    assert.equal((await req(h, 'GET', '/api/liberacoes', s)).json.length, 0);
+  });
+
+  test('o pedido de um card nascido de uma conversa aparece nela', async () => {
+    const c = await conversar('faça o texto final');
+    const t = (await req(h, 'POST', '/api/tasks', s, { title: 'Texto final pronto para aplicar', agentId: agente })).json;
+    h.db.run('UPDATE tasks SET conversation_id = ? WHERE id = ?', c.conv, t.id);
+    await req(h, 'POST', `/api/tasks/${t.id}/work`, s);
+    await tick();
+    const r = h.db.get<{ id: string; hermes_run_id: string }>('SELECT id, hermes_run_id FROM runs WHERE task_id = ? ORDER BY created_at DESC LIMIT 1', t.id)!;
+    await pedir(r.hermes_run_id, { requestId: 'k-1', command: conta(7), description: 'script execution via -e/-c flag' });
+    const naConversa = (await req(h, 'GET', `/api/proposals?conversationId=${c.conv}`, s)).json;
+    assert.ok(naConversa.some((p: { kind: string; run_id?: string }) => p.kind === 'aprovacao'), 'o cartão está na conversa de origem');
+    const card = (await req(h, 'GET', `/api/tasks/${t.id}`, s)).json;
+    assert.ok(JSON.stringify(card).includes('"kind":"aprovacao"'), 'e continua no card');
+  });
+});

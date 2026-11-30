@@ -240,6 +240,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
       </section>
 
       <ChavesDaEquipe />
+      <Liberacoes />
 
       {s.mode === 'local' && (s.lock.enabled || isolated) && (
         <section className="card">
@@ -336,6 +337,31 @@ function IdleLock({ minutes, owner, busy, onSave }: { minutes: number; owner: bo
         <p className="muted">{t('conta.trava.desligadaTexto')}</p>
       )}
       <p className="hint">{t('conta.trava.dica')}</p>
+    </section>
+  );
+}
+
+/** rc.50 (item 11): o que a pessoa liberou sem perguntar (programas que só calculam), para ver e revogar. */
+function Liberacoes() {
+  const t = useT();
+  const r = useResource<Array<{ id: string; tipo: string; escopo: 'conversa' | 'agente' | 'equipe'; agente: string | null; expires_at: string | null }>>('/api/liberacoes', ['proposals.changed', 'audit.created']);
+  const [err, setErr] = useState<string | null>(null);
+  const revogar = async (id: string) => { setErr(null); try { await api.del(`/api/liberacoes/${id}`); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  return (
+    <section className="card">
+      <h3>{t('conta.liberacoes.titulo')}</h3>
+      <p className="muted small">{t('conta.liberacoes.texto')}</p>
+      {!r.data?.length ? <p className="muted small">{r.error ?? t('conta.liberacoes.nenhuma')}</p> : (
+        <ul className="sec-rows">
+          {r.data.map((l) => (
+            <li key={l.id}><b>{t('conta.liberacoes.calcula')}</b>
+              <span className="muted small">{[l.escopo === 'agente' ? t('conta.liberacoes.agente', { nome: l.agente ?? '' }) : t(`conta.liberacoes.${l.escopo}`), l.expires_at && t('conta.liberacoes.ate', { quando: fmtDataHora(l.expires_at) })].filter(Boolean).join(' · ')}</span>
+              <button className="btn btn--sm btn--ghost" onClick={() => void revogar(l.id)}>{t('conta.liberacoes.revogar')}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <p className="error" role="alert">{err}</p>}
     </section>
   );
 }

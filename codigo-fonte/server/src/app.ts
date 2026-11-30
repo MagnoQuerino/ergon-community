@@ -25,7 +25,7 @@ import { log, scrub, setLog } from './lib/log.ts';
 import { paraTela } from './lib/texto-tela.ts';
 import { S, idParams, strList } from './lib/schemas.ts';
 import { Cartoes, type PedidoCartao } from './services/cartoes.ts';
-import { Aprovacoes, KIND_APROVACAO } from './services/aprovacoes.ts';
+import { Aprovacoes, KIND_APROVACAO, LIBERAR, type Liberar } from './services/aprovacoes.ts';
 import { RotinasNoMotor } from './services/rotinas-motor.ts';
 import { Comandos, parseComando, INTERVALO_MAX_S, INTERVALO_MIN_S, RODADAS_MAX, type Alvo, type TipoComando } from './services/comandos.ts';
 import { registerIntegrationRoutes } from './routes/integracoes.ts';
@@ -1773,7 +1773,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
    * (as ações nas contas, a aprovação depois de ler e as demais, com os mesmos ganchos e o mesmo registro).
    */
   // a mesma decisão para o app e para o Teams (o cartão no Teams chama esta função; alcance e prazo só vêm da tela)
-  const decidirProposta = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: { alcance?: Alcance; prazo?: PrazoDepoisDeLer } = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
+  const decidirProposta = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: { alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar } = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
     // canal externo (canais/externo.ts): o pedido de risco que espera o app e o aviso de canal pausado
     if (canais.externos.ehCartao(ws, pid)) return canais.externos.decidir(ws, userId, pid, decision);
     if (db.get("SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = 'conexao'", pid, ws)) return conexoes.decidirProposta(ws, userId, pid, decision);
@@ -1787,7 +1787,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     }
     if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_REGRA)) return conexoes.decidirRegra(ws, userId, pid, decision, o.alcance);
     // um comando de risco que o motor parou pedindo aprovação (aprovações nativas, rc.27)
-    if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_APROVACAO)) return aprovacoes.decidir(ws, userId, pid, decision);
+    if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_APROVACAO)) return aprovacoes.decidir(ws, userId, pid, decision, o.liberar);
     if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_DEPOIS_DE_LER)) return conexoes.decidirAprovacao(ws, userId, pid, decision, o.prazo);
     return decideProposal(db, bus, ws, userId, pid, decision,
       { routine: (p) => routines.applyProposal(ws, userId, p), ledger: (p, u) => routines.registerLedger(ws, u, p), limits,
@@ -1836,15 +1836,20 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     }
     return { status: g.status, result: g.result };
   });
+  // rc.50 (item 11): as liberações por tipo ("programas que só calculam"), para ver e revogar em Segurança
+  app.get('/api/liberacoes', async (req) => aprovacoes.liberacoes(owner(req).workspaceId));
+  app.delete('/api/liberacoes/:id', { schema: { params: idParams('lib') } }, async (req) => {
+    const a = owner(req); aprovacoes.revogar(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true };
+  });
   app.post('/api/proposals/:id', {
     // alcance: o cartão de regra (só neste pedido, por 24 h, sempre); prazo: o cartão de aprovação depois de ler as contas
     schema: { params: idParams('apr'), body: { type: 'object', additionalProperties: false, required: ['decision'], properties: { decision: { enum: ['apply', 'reject'] },
-      alcance: { enum: [...ALCANCES] }, prazo: { enum: [...PRAZOS_DEPOIS_DE_LER] } } } },
+      alcance: { enum: [...ALCANCES] }, prazo: { enum: [...PRAZOS_DEPOIS_DE_LER] }, liberar: { enum: [...LIBERAR] } } } },
   }, async (req) => {
     const a = owner(req);
     const pid = (req.params as { id: string }).id;
-    const b = req.body as { decision: 'apply' | 'reject'; alcance?: Alcance; prazo?: PrazoDepoisDeLer };
-    return decidirProposta(a.workspaceId, a.userId, pid, b.decision, { alcance: b.alcance, prazo: b.prazo });
+    const b = req.body as { decision: 'apply' | 'reject'; alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar };
+    return decidirProposta(a.workspaceId, a.userId, pid, b.decision, { alcance: b.alcance, prazo: b.prazo, liberar: b.liberar });
   });
   // pedido de um card repassado na conversa (informação, aprovação, decisão, nova tentativa): a resposta vai para o card
   const respondSchema = { type: 'object', additionalProperties: false, required: ['action'], properties: {
@@ -2304,7 +2309,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         WHERE r.task_id = ? AND p.workspace_id = ? AND p.kind IN ('conexao', 'depois_de_ler', 'aprovacao', 'gestao') AND p.status = 'proposed' ORDER BY p.created_at`, taskId, a.workspaceId)
         .map(({ payload, ...c }) => {
           const v = payload ? vistaDaAprovacao(payload) : null;
-          return v ? { ...c, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}) } : c;
+          return v ? { ...c, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}), ...(v.liberavel ? { liberavel: true } : {}) } : c;
         }),
       // perguntas do agente e pedidos de chave ou senha feitos neste card (cartoes.ts), esperando você: o mesmo cartão da conversa
       cartoes: db.all<{ id: string; kind: string; summary: string; payload: string; status: string; result: string | null; created_at: string }>(`SELECT p.id, p.kind, p.summary, p.payload, p.status, p.result, p.created_at

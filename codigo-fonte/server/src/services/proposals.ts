@@ -463,7 +463,7 @@ function comResumoT<T extends { gestao_payload?: string | null; aprovacao_payloa
   return rows.map(({ gestao_payload, aprovacao_payload, ...x }) => {
     if (aprovacao_payload) {
       const v = vistaDaAprovacao(aprovacao_payload);
-      return v ? { ...x, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}) } : x;
+      return v ? { ...x, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}), ...(v.liberavel ? { liberavel: true } : {}) } : x;
     }
     if (!gestao_payload) return x;
     try { const t = (JSON.parse(gestao_payload) as { resumo_t?: unknown }).resumo_t; return t ? { ...x, summary_t: t } : x; } catch { return x; }

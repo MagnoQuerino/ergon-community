@@ -94,6 +94,39 @@ export function riscoDoComando(comando: string, daRegra: Risco | null = null): R
   return null;
 }
 
+/** Os módulos que um programa que "só calcula" pode usar (Python): contas, datas, textos e dados em memória. */
+const MODULOS_DE_CONTA = new Set(['math', 'cmath', 'statistics', 'decimal', 'fractions', 'datetime', 'calendar', 'time', 'zoneinfo', 're', 'json', 'csv',
+  'string', 'textwrap', 'unicodedata', 'collections', 'itertools', 'functools', 'operator', 'heapq', 'bisect', 'random', 'numbers', 'dataclasses', 'typing', 'enum', 'pprint']);
+/** o que nunca entra num programa liberado sem cartão, mesmo sem "os" nem "open" (introspecção e fuga do que se vê) */
+const FUGA = /__\w+__|\bgetattr\b|\bsetattr\b|\bdelattr\b|\bglobals\(|\blocals\(|\bvars\(|\bcompile\(|\bimportlib\b|\bctypes\b|\bbreakpoint\(|\binput\(|\bFunction\(|\bglobalThis\b|\bDeno\b|\bBun\b|\bimport\(|\bpickle\b|\bmarshal\b|\bsignal\b|\bmultiprocessing\b|\bthreading\b|\basyncio\b/;
+
+/**
+ * rc.50 (item 11): o comando é um programa que só faz contas e pode sair sem cartão quando a pessoa liberou esse tipo.
+ * Mais estrito que a etiqueta "só calcula" (que é só para mostrar): um programa inline só (python -c, node -e,
+ * heredoc), sem o que sai das contas (arquivo, rede, sistema, outros programas), sem introspecção, e em Python só com os
+ * módulos de conta. Na dúvida, false: o cartão aparece como antes.
+ */
+export function soCalculaSeguro(comando: string, descricao?: string | null): boolean {
+  const c = String(comando ?? '');
+  if (!c.trim() || c.length > 20_000) return false;
+  if (riscoDoComando(c, acaoDaRegra(descricao)?.risco ?? null) !== 'calcula') return false;
+  const p = programaDoComando(c);
+  if (!p?.soOPrograma || !p.linguagem) return false;
+  const codigo = semTextos(p.codigo);
+  if (FUGA.test(codigo)) return false;
+  if (p.linguagem === 'Python') {
+    for (const m of codigo.matchAll(/^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.,\s]+?)(?:\s+as\s+\w+)?\s*$)/gm)) {
+      const nomes = (m[1] ?? m[2] ?? '').split(',').map((x) => x.trim().split(/\s+/)[0].split('.')[0]).filter(Boolean);
+      if (nomes.some((n) => !MODULOS_DE_CONTA.has(n))) return false;
+    }
+    // import no meio da linha (x; import os) também conta
+    if (/;\s*(?:import|from)\s/.test(codigo)) return false;
+  } else if (p.linguagem !== 'JavaScript') {
+    return false; // Perl, Ruby e PHP: sem a conferência fina, sempre com cartão
+  }
+  return true;
+}
+
 /** Para que serve o programa, quando o código deixa claro (só nos programas que só calculam). */
 function objetivoDoPrograma(codigo: string): Objetivo {
   if (/\bcalendar\b|\bdatetime\b|\btimedelta\b|\bnew Date\b|\bDate\.|\bweekday\b/.test(codigo)) return 'datas';
@@ -184,10 +217,11 @@ export function resumoVisivelDaAprovacao(summary: string): string {
 
 /** O payload gravado do cartão (aprovacoes.ts): o que a tela recebe ao lado do resumo. */
 export interface PayloadDaAprovacao { agente?: string; comando?: string; descricao?: string; contexto?: string | null; motivo?: string | null; envio?: boolean }
-export function vistaDaAprovacao(payload: string | null | undefined): Pick<CartaoDeAprovacao, 'resumo' | 'resumo_t' | 'risco_t' | 'detalhe'> & { risco: string | null } | null {
+export function vistaDaAprovacao(payload: string | null | undefined): Pick<CartaoDeAprovacao, 'resumo' | 'resumo_t' | 'risco_t' | 'detalhe'> & { risco: string | null; liberavel: boolean } | null {
   let x: PayloadDaAprovacao;
   try { x = JSON.parse(payload ?? '') as PayloadDaAprovacao; } catch { return null; }
   if (!x || typeof x !== 'object' || x.envio || typeof x.comando !== 'string') return null;
   const c = cartaoDeAprovacao({ agente: x.agente ?? '', comando: x.comando, descricao: x.descricao, contexto: x.contexto, motivo: x.motivo });
-  return { ...c, risco: c.risco_t ? emPt(c.risco_t) : null };
+  // rc.50: o cartão oferece "e liberar" quando o programa só calcula, conferido pelo código (item 11)
+  return { ...c, risco: c.risco_t ? emPt(c.risco_t) : null, liberavel: soCalculaSeguro(x.comando, x.descricao) };
 }

@@ -11,7 +11,7 @@ import { useT } from '../i18n/index.ts';
 import { Loading } from '../brand/Brand.tsx';
 import { Icon } from './Icon.tsx';
 import { TextoLongo } from './TextoLongo.tsx';
-import { TextoDaAprovacao } from './CartaoAprovacao.tsx';
+import { EscolhaLiberar, extraDeLiberar, TextoDaAprovacao, type Liberar } from './CartaoAprovacao.tsx';
 import { BotoesPrazo, BotoesRegra, alcanceSugerido } from './CartaoRegra.tsx';
 import { Selo } from './Selo.tsx';
 import { AvisosDeSalas } from './Salas.tsx';
@@ -93,7 +93,8 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
   // (o aviso do campo vazio sai ao enviar: "seguir sem" não fica com "Escreva a sua resposta." embaixo)
   const respond = (taskId: string, action: 'answer' | 'approve' | 'return', note?: string) => { semAviso(taskId); return act(taskId, action, async () => { const r = await api.post<{ result: string }>(`/api/tasks/${taskId}/respond`, note ? { action, text: note } : { action }); setText((x) => ({ ...x, [taskId]: '' })); setReturning((cur) => (cur === taskId ? null : cur)); return r; }); };
   // extra: o alcance (cartão de regra) ou o prazo (aprovação depois de ler) do botão escolhido; quem recusou lê "Recusando…"
-  const proposal = (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string } = {}) => act(id, decision, () => api.post(`/api/proposals/${id}`, { decision, ...extra }));
+  const [liberarDe, setLiberarDe] = useState<Record<string, Liberar>>({});
+  const proposal = (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string; liberar?: string } = {}) => act(id, decision, () => api.post(`/api/proposals/${id}`, { decision, ...extra }));
   const ocupadoDe = (id: string) => (vai(id, 'reject') ? 'recusar' as const : vai(id) ? 'aplicar' as const : false);
   const decidirItem = (id: string, decision: 'apply' | 'reject', fn: () => Promise<unknown>) => void act(id, decision, fn);
   const x = d.data;
@@ -186,7 +187,8 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
                 {p.kind === 'regra' ? <BotoesRegra sugerido={alcanceSugerido(p.payload)} ocupado={ocupadoDe(p.id)} onEscolher={(alcance) => void proposal(p.id, 'apply', { alcance })} onRecusar={() => void proposal(p.id, 'reject')} />
                   : p.kind === 'depois_de_ler' ? <BotoesPrazo ocupado={ocupadoDe(p.id)} onEscolher={(prazo) => void proposal(p.id, 'apply', { prazo })} onRecusar={() => void proposal(p.id, 'reject')} />
                   : <>
-                    <button className={ACAO.principal} aria-busy={vai(p.id, 'apply')} onClick={() => void proposal(p.id, 'apply')}>{vai(p.id, 'apply') ? (p.kind === 'aprovacao' ? t('servidor.decisoes.aprovando') : t('servidor.decisoes.enviando')) : p.kind === 'aprovacao' ? t('servidor.decisoes.aprovar') : t('servidor.decisoes.confirmar')}</button>
+                    <button className={ACAO.principal} aria-busy={vai(p.id, 'apply')} onClick={() => void proposal(p.id, 'apply', p.kind === 'aprovacao' && p.liberavel ? extraDeLiberar(liberarDe[p.id]) : {})}>{vai(p.id, 'apply') ? (p.kind === 'aprovacao' ? t('servidor.decisoes.aprovando') : t('servidor.decisoes.enviando')) : p.kind === 'aprovacao' ? t('servidor.decisoes.aprovar') : t('servidor.decisoes.confirmar')}</button>
+                    {p.kind === 'aprovacao' && p.liberavel && <EscolhaLiberar valor={liberarDe[p.id] ?? 'uma'} onChange={(v) => setLiberarDe((x) => ({ ...x, [p.id]: v }))} />}
                     <button className={ACAO.secundario} aria-busy={vai(p.id, 'reject')} onClick={() => void proposal(p.id, 'reject')}>{vai(p.id, 'reject') ? t('servidor.decisoes.recusando') : t('servidor.decisoes.recusar')}</button>
                   </>}
               </div>

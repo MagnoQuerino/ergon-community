@@ -142,3 +142,23 @@ describe('os canais (Teams, Telegram, Discord, WhatsApp)', () => {
     assert.equal(resumoVisivelDaAprovacao('Outro texto qualquer'), 'Outro texto qualquer', 'o que não é do formato antigo fica');
   });
 });
+
+test('rc.50: soCalculaSeguro — só programas de conta, conferidos pelo código', async () => {
+  const { soCalculaSeguro } = await import('../src/services/aprovacao-cartao.ts');
+  const d = 'script execution via -e/-c flag';
+  assert.equal(soCalculaSeguro(`python3 -c "print(len('abc'))"`, d), true);
+  assert.equal(soCalculaSeguro(`python3 -c "from datetime import date\nprint(date(2026,11,30).weekday())"`, d), true);
+  assert.equal(soCalculaSeguro(`python3 <<'EOF'\nimport statistics\nprint(statistics.mean([1,2,3]))\nEOF`, d), true);
+  assert.equal(soCalculaSeguro(`node -e "console.log([1,2,3].reduce((a,b)=>a+b))"`, d), true);
+  assert.equal(soCalculaSeguro(`python3 -c "import requests"`, d), false, 'módulo fora da lista');
+  assert.equal(soCalculaSeguro(`python3 -c "import numpy as np\nprint(np.mean([1]))"`, d), false, 'na dúvida, cartão');
+  assert.equal(soCalculaSeguro(`python3 -c "x=1; import os"`, d), false, 'import no meio da linha');
+  assert.equal(soCalculaSeguro(`python3 -c "getattr(__builtins__, 'open')('a','w')"`, d), false, 'introspecção');
+  assert.equal(soCalculaSeguro(`node -e "require('fs').writeFileSync('a','b')"`, d), false);
+  assert.equal(soCalculaSeguro(`node -e "globalThis.process.exit(1)"`, d), false);
+  assert.equal(soCalculaSeguro(`python3 -c "print(1)" && rm -rf /`, d), false, 'outro comando emendado');
+  assert.equal(soCalculaSeguro(`ruby -e "puts 1+1"`, d), false, 'sem a conferência fina, sempre cartão');
+  assert.equal(soCalculaSeguro('ls -la', null), false);
+  // um texto com "os" ou "open" dentro de aspas não é o programa fazendo nada
+  assert.equal(soCalculaSeguro(`python3 -c "print(len('abra os olhos e open the door'))"`, d), true);
+});
