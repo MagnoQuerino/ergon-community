@@ -238,11 +238,37 @@ export const MSG = {
   recusou: 'A pessoa preferiu não liberar agora. Continue sem mexer no computador dela e diga em uma frase o que ficou faltando.',
   semAparelho: 'O Ergon Desktop não está aberto no computador da pessoa (é por ele que o computador é controlado). Peça em uma frase para ela abrir o Ergon Desktop e tente de novo depois.',
   permissao: 'O sistema do computador ainda não deu ao Ergon Desktop a permissão de controlar o mouse e o teclado ou de ver a tela. A pessoa já vê na tela o passo para liberar; espere ela liberar e tente de novo.',
-  pessoa: 'A pessoa assumiu o controle do computador e está usando agora. Não aja nem capture a tela até ela conceder o controle de volta; não tente contornar por outro caminho. Para continuar esperando, chame de novo em instantes.',
+  pessoa: 'A pessoa está usando o computador agora (ela assumiu o controle) e ainda não devolveu: esperei por ela. Não desista do trabalho nem tente outro caminho: chame a mesma ação de novo para continuar esperando; quando ela devolver, você segue de onde parou.',
   semResposta: 'A pessoa ainda não respondeu ao pedido na tela dela. Para continuar esperando, chame a mesma ação de novo; se não for urgente, siga com o resto e diga em uma frase o que espera dela.',
   recusouAcao: 'A pessoa não permitiu esta ação no computador. Não tente de novo do mesmo jeito nem por outro caminho; diga em uma frase o que você ia fazer.',
   caiu: 'O Ergon Desktop não respondeu a tempo. Capture a tela de novo para ver como ficou antes de continuar.',
 } as const;
+/** rc.50 (item 9): a pessoa devolveu o controle (com ou sem uma instrução): o agente olha a tela de novo e segue */
+export const devolveu = (instrucao: string): string => `A pessoa devolveu o controle do computador${instrucao ? ` e disse: "${clip(instrucao, 1500)}"` : ''}. Capture a tela para ver como ficou e siga daí${instrucao ? ', considerando o que ela disse' : ''}.`;
+
+/**
+ * rc.50 (item 9): o nome de um programa como a pessoa fala ("Bloco de Notas") vira o executável do sistema do aparelho;
+ * "focar" já abre quando não está aberto (desktop: captura.rs, abrir). Nome que não está aqui vai como veio.
+ */
+const PROGRAMAS: Record<string, { windows: string; linux: string; macos: string }> = {
+  'bloco de notas': { windows: 'notepad', linux: 'gnome-text-editor', macos: 'TextEdit' },
+  notepad: { windows: 'notepad', linux: 'gnome-text-editor', macos: 'TextEdit' },
+  calculadora: { windows: 'calc', linux: 'gnome-calculator', macos: 'Calculator' },
+  calculator: { windows: 'calc', linux: 'gnome-calculator', macos: 'Calculator' },
+  'explorador de arquivos': { windows: 'explorer', linux: 'nautilus', macos: 'Finder' },
+  'file explorer': { windows: 'explorer', linux: 'nautilus', macos: 'Finder' },
+  paint: { windows: 'mspaint', linux: 'gnome-paint', macos: 'Preview' },
+  terminal: { windows: 'wt', linux: 'gnome-terminal', macos: 'Terminal' },
+  word: { windows: 'winword', linux: 'libreoffice', macos: 'Microsoft Word' },
+  excel: { windows: 'excel', linux: 'libreoffice', macos: 'Microsoft Excel' },
+  'planilha': { windows: 'excel', linux: 'libreoffice', macos: 'Numbers' },
+};
+export function programaNoSistema(nome: string, so: string): string {
+  const s = so.toLowerCase();
+  const chave = s.includes('win') ? 'windows' : s.includes('mac') || s.includes('darwin') ? 'macos' : 'linux';
+  const p = PROGRAMAS[nome.trim().toLowerCase().replace(/\.exe$/, '')];
+  return p ? p[chave] : nome;
+}
 
 // ---------------------------------------------------------------------------------------------- o serviço
 
@@ -283,6 +309,8 @@ export interface DepsComputador {
   /** a pessoa é deste workspace? */
   membro: (workspaceId: string, userId: string) => boolean;
   nomeDoAgente: (run: ExecucaoPC) => string;
+  /** rc.50 (item 9): a pessoa devolveu com uma instrução e ninguém esperava (o turno do agente já tinha acabado): o trabalho continua */
+  aoDevolver?: (x: { userId: string; workspaceId: string; runId: string; instrucao: string }) => void;
 }
 
 export interface EstadoComputador {
@@ -364,6 +392,18 @@ export class Computador {
     };
   }
 
+  /** rc.50 (item 9): os pedidos do motor que esperam a pessoa devolver o controle (por pessoa) */
+  private esperandoDevolucao = new Map<string, Array<(instrucao: string) => void>>();
+  private esperarDevolucao(userId: string, ms: number): Promise<string | null> {
+    return new Promise((ok) => {
+      const lista = this.esperandoDevolucao.get(userId) ?? [];
+      const fim = (i: string) => { clearTimeout(t); ok(i); };
+      const t = setTimeout(() => { const l = this.esperandoDevolucao.get(userId) ?? []; this.esperandoDevolucao.set(userId, l.filter((f) => f !== fim)); ok(null); }, ms);
+      lista.push(fim);
+      this.esperandoDevolucao.set(userId, lista);
+    });
+  }
+
   // ---------- Assumir / Conceder
   /** A pessoa assume: nada mais chega ao aparelho até ela conceder. O pedido em curso no aparelho é parado. */
   assumir(userId: string, motivo: string): void {
@@ -377,12 +417,19 @@ export class Computador {
     this.avisarPessoa(userId);
   }
 
-  conceder(userId: string): void {
+  /** A pessoa devolve (Assumir ↔ Devolver, quantas vezes quiser; nunca encerra o trabalho). A instrução vai ao agente. */
+  conceder(userId: string, instrucao = ''): void {
     const c = this.controles.get(userId);
     if (!c || c.quem !== 'pessoa') return;
     this.controles.set(userId, { quem: 'agente', motivo: null, desde: Date.now() });
     const uso = this.usos.get(userId);
-    if (uso) audit(this.d.db, this.d.bus, { workspaceId: uso.workspaceId, actorType: 'user', actorId: userId, action: 'computador.concedeu', targetType: 'run', targetId: uso.runId, result: 'a pessoa concedeu o controle do computador de volta' });
+    if (uso) audit(this.d.db, this.d.bus, { workspaceId: uso.workspaceId, actorType: 'user', actorId: userId, action: 'computador.concedeu', targetType: 'run', targetId: uso.runId, evidence: { comInstrucao: !!instrucao }, result: 'a pessoa concedeu o controle do computador de volta' });
+    const esperando = this.esperandoDevolucao.get(userId) ?? [];
+    this.esperandoDevolucao.delete(userId);
+    for (const f of esperando) f(instrucao);
+    const ref = uso ?? this.devolucaoPendente.get(userId);
+    this.devolucaoPendente.delete(userId);
+    if (!esperando.length && instrucao && ref) this.d.aoDevolver?.({ userId, workspaceId: ref.workspaceId, runId: ref.runId, instrucao });
     this.atualizarAparelho(userId);
     this.avisarPessoa(userId);
   }
@@ -446,7 +493,12 @@ export class Computador {
     if (!ap) return recusa('sem_aparelho', MSG.semAparelho);
     const userId = ap.userId;
     if (!ap.permissoes.entrada || !ap.permissoes.tela) return recusa('permissao', MSG.permissao);
-    if (this.controles.get(userId)?.quem === 'pessoa') return recusa('human_has_control', MSG.pessoa);
+    // rc.50 (item 9): com a pessoa no controle, o pedido espera ela devolver (como os cartões), em vez de o agente desistir
+    if (this.controles.get(userId)?.quem === 'pessoa') {
+      const i = await this.esperarDevolucao(userId, esperaMs());
+      return i === null ? recusa('human_has_control', MSG.pessoa) : recusa('devolvido', devolveu(i));
+    }
+    if (ped.acao === 'focus_app' && typeof ped.args.app === 'string') ped.args.app = programaNoSistema(ped.args.app, ap.so);
     const c = classificar(ped.acao, ped.args);
     const agente = this.d.nomeDoAgente(run);
     const base = { workspaceId: ws, userId, runId: run.id, agente, protegida: c.protegida };
@@ -520,8 +572,14 @@ export class Computador {
   execucaoTerminou(runId: string): void {
     this.umaVez.delete(runId);
     for (const p of [...this.pedidos.values()]) if (p.runId === runId) this.responderPedido(p, p.tipo === 'ativar' ? 'agora_nao' : 'recusar');
-    for (const [userId, u] of this.usos) if (u.runId === runId) { this.usos.delete(userId); this.atualizarAparelho(userId); this.avisarPessoa(userId); }
+    for (const [userId, u] of this.usos) {
+      if (u.runId !== runId) continue;
+      // rc.50 (item 9): o turno acabou com a pessoa no controle: a devolução (com instrução) ainda leva o trabalho adiante
+      if (this.controles.get(userId)?.quem === 'pessoa') this.devolucaoPendente.set(userId, { workspaceId: u.workspaceId, runId });
+      this.usos.delete(userId); this.atualizarAparelho(userId); this.avisarPessoa(userId);
+    }
   }
+  private devolucaoPendente = new Map<string, { workspaceId: string; runId: string }>();
 
   // ---------- o aparelho (Ergon Desktop)
   static caminho(url: string | undefined): boolean { return /^\/api\/computador\/aparelho(?:\?|$)/.test(url ?? ''); }
@@ -588,7 +646,7 @@ export class Computador {
         this.assumir(ap.userId, typeof m.motivo === 'string' && /^(mouse|teclado|panico|botao)$/.test(m.motivo) ? m.motivo : 'botao');
         break;
       case 'conceder':
-        this.conceder(ap.userId);
+        this.conceder(ap.userId, typeof m.instrucao === 'string' ? clip(m.instrucao, 2000) : '');
         break;
       default:
     }

@@ -456,7 +456,7 @@ describe('navegador: rotas', () => {
     assert.deepEqual(motivos().at(-1), 'sessao');
   });
 
-  test('a execução termina: a transmissão fecha, o controle volta e a tela some', async () => {
+  test('rc.50 (item 9): a execução termina e o navegador continua (é do trabalho); devolver com instrução; Encerrar fecha', async () => {
     const { run, conv } = await conversaComNavegador();
     const t = await assistir(run);
     assert.equal((await controle(run, { pessoa: true, ligacao: t.ligacao() })).status, 200);
@@ -464,11 +464,35 @@ describe('navegador: rotas', () => {
     const remoto = h.db.get<{ hermes_run_id: string }>('SELECT hermes_run_id FROM runs WHERE id = ?', run)!.hermes_run_id;
     motor.runs.set(remoto, { status: 'completed', output: 'O pedido foi entregue.', error: null, sessionId: `sessao-${remoto}`, usage: null, model: 'nous/teste-1' });
     await tick();
-    await ate(() => t.fechou !== null && ponteMotor.ligacoes.length === 0);
-    assert.ok(t.msgs.some((m) => m.t === 'fim'));
+    await dorme(300);
+    // antes: a tela sumia no fim do turno (o defeito de 22/11); agora continua, com o controle ainda com a pessoa
+    assert.equal(t.fechou, null, 'a transmissão continua');
+    assert.ok(!t.msgs.some((m) => m.t === 'fim'));
+    const e = (await req(h, 'GET', `/api/navegador?conversa=${conv}`, s)).json;
+    assert.equal(e.ativo, true);
+    assert.equal(e.controle, 'voce');
+    // devolver com a instrução: o turno acabou, então ela vira a mensagem da pessoa e o agente segue dali
+    assert.equal((await controle(run, { pessoa: false, instrucao: 'agora clique em Comprar' })).status, 200);
+    try {
+      await ate(() => h.db.all<{ content: string }>("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user'", conv).some((m) => m.content.includes('agora clique em Comprar')));
+    } catch (err) { t.ws.close(); throw err; }
+    // Encerrar: o painel fecha e o motor deixa de manter o navegador aberto
+    assert.equal((await req(h, 'POST', `/api/runs/${run}/navegador/encerrar`, s)).status, 200);
+    await ate(() => t.fechou !== null);
     assert.equal((await req(h, 'GET', `/api/navegador?conversa=${conv}`, s)).json.ativo, false);
-    assert.equal((await req(h, 'POST', `/api/runs/${run}/navegador/bilhete`, s)).status, 409);
-    assert.equal(JSON.parse(h.db.get<{ evidence: string }>("SELECT evidence FROM audit_events WHERE action = 'navegador.devolveu'")!.evidence).motivo, 'fim');
+    assert.ok(h.db.get("SELECT 1 AS x FROM audit_events WHERE action = 'navegador.encerrou'"));
+  });
+
+  test('rc.50 (item 9): sem uso do agente nem ninguém assistindo por 30 min, o navegador do trabalho fecha', async () => {
+    const { run, conv } = await conversaComNavegador();
+    let agora = Date.now();
+    h.navegador.usarRelogio(() => agora);
+    const remoto = h.db.get<{ hermes_run_id: string }>('SELECT hermes_run_id FROM runs WHERE id = ?', run)!.hermes_run_id;
+    motor.runs.set(remoto, { status: 'completed', output: 'Feito.', error: null, sessionId: `sessao-${remoto}`, usage: null, model: 'nous/teste-1' });
+    await tick();
+    assert.equal((await req(h, 'GET', `/api/navegador?conversa=${conv}`, s)).json.ativo, true, 'logo depois do turno, continua');
+    agora += 31 * 60_000;
+    await ate(() => !h.navegador.ativas(s.workspaceId).length, 5000);
   });
 
   test('bilhetes: o limite é por pessoa (uma pessoa enchendo não bloqueia as outras)', async () => {

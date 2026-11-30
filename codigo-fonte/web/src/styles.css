@@ -4152,3 +4152,6 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 .folha-atalhos__corpo li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
 .desfeito { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 95; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--panel); font-size: 14px; max-width: calc(100vw - 32px); }
 .desfeito .linkish { color: inherit; text-decoration: underline; }
+
+/* rc.50 (item 9): a instrução ao devolver o navegador */
+.navv__instrucao { flex: 1 1 180px; min-width: 0; font-size: 13.5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }

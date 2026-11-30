@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { Config } from './config.ts';
 import type { Db } from './db/db.ts';
 import { PAGE_CSP } from './lib/protecao-pagina.ts';
-import { HttpError, fold, id as newId, notFound, now, redactUrl, safeEqual } from './lib/util.ts';
+import { HttpError, clip, fold, id as newId, notFound, now, redactUrl, safeEqual } from './lib/util.ts';
 import { comTextoDoResultado, reconhecer, tx, type Texto } from './lib/textos.ts';
 import { readDocument } from './services/doc-isolated.ts';
 import { sheetText } from './services/doc-text.ts';
@@ -2977,6 +2977,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     donoDe: (r) => (r.conversation_id ? db.get<{ owner_user_id: string }>('SELECT owner_user_id FROM conversations WHERE id = ?', r.conversation_id)?.owner_user_id ?? null : null),
     membro: (ws, userId) => !!db.get('SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?', ws, userId),
     nomeDoAgente: (r) => db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', r.agent_id)?.name ?? 'O agente',
+    // rc.50 (item 9): devolveu com instrução e o turno do agente já tinha acabado: o trabalho continua com ela
+    aoDevolver: (x) => {
+      const r = db.get<{ id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, conversation_id, task_id FROM runs WHERE id = ? AND workspace_id = ?', x.runId, x.workspaceId);
+      if (r) void instrucaoAoTrabalho({ workspaceId: x.workspaceId, userId: x.userId } as AuthContext, r, x.instrucao, 'computador');
+    },
   });
   executor.onFinish((r) => computador.execucaoTerminou(r.id));
   aoAtivarAcessoTotal.push((a) => computador.aoAtivarAcessoTotal(a));
@@ -3010,9 +3015,10 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return computador.estado(a);
   });
   // "Assumir o controle" / "Conceder o controle" (também pelo selo da área de trabalho e pela tecla de pânico, no aparelho)
-  app.post('/api/computador/controle', { schema: { body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' } } } } }, async (req) => {
+  app.post('/api/computador/controle', { schema: { body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' }, instrucao: S.str(2000) } } } }, async (req) => {
     const a = auth(req);
-    if ((req.body as { pessoa: boolean }).pessoa) computador.assumir(a.userId, 'botao'); else computador.conceder(a.userId);
+    const b = req.body as { pessoa: boolean; instrucao?: string };
+    if (b.pessoa) computador.assumir(a.userId, 'botao'); else computador.conceder(a.userId, b.instrucao?.trim() ?? '');
     return computador.estado(a);
   });
   const runDoNavegador = (req: FastifyRequest) => {
@@ -3020,6 +3026,25 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const r = executor.get(a.workspaceId, (req.params as { id: string }).id);
     if (r.conversation_id) getConversation(db, a.workspaceId, a.userId, r.conversation_id); else if (!r.task_id) throw notFound('execução');
     return { a, r };
+  };
+  /**
+   * rc.50 (item 9): a instrução de quem devolveu o controle (do navegador ou do computador) chega ao agente: com o turno
+   * andando, entra nele sem interromper; com o turno acabado, vira a mensagem da pessoa na conversa (é dela mesmo) ou
+   * devolve o card à equipe com a instrução.
+   */
+  const instrucaoAoTrabalho = async (a: AuthContext, r: { id: string; conversation_id: string | null; task_id: string | null; status?: string }, texto: string, de: 'navegador' | 'computador'): Promise<void> => {
+    const ws = a.workspaceId;
+    const onde = r.conversation_id ? { sql: 'conversation_id = ?', arg: r.conversation_id } : r.task_id ? { sql: 'task_id = ?', arg: r.task_id } : null;
+    if (!onde) return;
+    const andando = db.get<{ id: string }>(`SELECT id FROM runs WHERE workspace_id = ? AND ${onde.sql} AND status IN ('running', 'waiting_user') AND hermes_run_id IS NOT NULL ORDER BY created_at DESC LIMIT 1`, ws, onde.arg);
+    const prefixo = de === 'navegador' ? 'Devolvi o navegador. ' : 'Devolvi o controle do computador. ';
+    if (andando) {
+      try { await executor.steer(ws, andando.id, a.userId, clip(`${prefixo}${texto}`, 4000)); return; } catch { /* não recebe agora: vai como turno novo */ }
+    }
+    if (r.conversation_id) {
+      try { sendMessage(db, bus, executor, ws, a.userId, r.conversation_id, `${prefixo}${texto}`, `devolve-${newId("d").slice(2, 34)}`, cfg.maxConversationMessages, cfg.maxInputChars, { queue: true }); }
+      catch (err) { app.log.warn({ erro: err instanceof Error ? err.message.slice(0, 120) : 'erro' }, 'a instrução de devolução não entrou na conversa'); }
+    } else if (r.task_id) teamwork.respond(ws, a.userId, r.task_id, 'return', `${prefixo}${texto}`);
   };
   // qual execução desta conversa (ou deste card) está com o navegador aberto agora, e com quem ele está
   app.get('/api/navegador', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { conversa: S.id('cnv'), tarefa: S.id('tsk') } } } }, async (req) => {
@@ -3038,11 +3063,20 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return { bilhete: navegador.bilhete(a, r) };
   });
   app.post('/api/runs/:id/navegador/controle', {
-    schema: { params: idParams('run'), body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' }, ligacao: S.str(40, 8) } } },
+    schema: { params: idParams('run'), body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' }, ligacao: S.str(40, 8), instrucao: S.str(2000) } } },
   }, async (req) => {
     const { a, r } = runDoNavegador(req);
-    const b = req.body as { pessoa: boolean; ligacao?: string };
-    return b.pessoa ? navegador.assumir(a, r, b.ligacao ?? '') : navegador.devolver(a, r);
+    const b = req.body as { pessoa: boolean; ligacao?: string; instrucao?: string };
+    if (b.pessoa) return navegador.assumir(a, r, b.ligacao ?? '');
+    const e = await navegador.devolver(a, r);
+    // rc.50 (item 9): devolver com a instrução junto: o agente segue dali (no turno em andamento ou num turno novo)
+    if (b.instrucao?.trim()) await instrucaoAoTrabalho(a, r, b.instrucao.trim(), 'navegador');
+    return e;
+  });
+  app.post('/api/runs/:id/navegador/encerrar', { schema: { params: idParams('run') } }, async (req) => {
+    const { a, r } = runDoNavegador(req);
+    await navegador.encerrarPelaPessoa(a, r);
+    return { ok: true };
   });
 
   app.post('/api/runs/:id/cancel', { schema: { params: idParams('run') } }, async (req) => {

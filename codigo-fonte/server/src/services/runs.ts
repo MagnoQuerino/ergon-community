@@ -1326,8 +1326,9 @@ export function navegarComo(ids: readonly string[]): string {
   if (!nav && !pc) return '';
   return [
     'Navegar: quando a pessoa pedir para abrir o navegador, abra na hora, sem perguntar e sem dizer que não pode. Ela conduz: vá aonde ela disser, faça o que ela pedir em cada passo e conte em poucas palavras o que está na tela; sem destino dito, abra e pergunte para onde ir.',
-    nav ? 'Use o seu navegador (as ferramentas browser_*). A pessoa vê esse navegador ao vivo aqui na conversa e pode assumir o controle (login, captcha) e devolver.' : '',
+    nav ? 'Use o seu navegador (as ferramentas browser_*). Ele fica aberto entre uma mensagem e outra desta conversa (a mesma página, logado), até ela encerrar. A pessoa pode acompanhar ao vivo pelo painel do navegador que aparece aqui na conversa e assumir o controle (login, captcha) e devolver, com uma instrução, quantas vezes quiser. Não afirme que ela está vendo: diga que ela pode acompanhar pelo painel.' : '',
     pc ? (nav ? 'Se ela pedir o navegador do computador dela, use o controle do computador.' : 'Use o controle do computador: abra o navegador do computador da pessoa; ela acompanha na tela.') : '',
+    pc ? 'No computador dela: para abrir um programa use focus_app com o nome (Bloco de Notas, Calculadora, Explorador de Arquivos, Terminal, Word, Excel ou o executável): ele abre se não estiver aberto e vem para a frente se estiver. Se ela assumir o controle, a ferramenta espera ela devolver: não desista do trabalho; quando ela devolver, capture a tela e siga, considerando o que ela disser.' : '',
   ].filter(Boolean).join(' ');
 }
 

@@ -298,6 +298,32 @@ describe('computador: rotas', () => {
     d.ws.close();
   });
 
+  test('rc.50 (item 9): com a pessoa no controle o agente espera (não desiste); Devolver com instrução, cinco vezes seguidas', async () => {
+    const { sessao } = await conversa();
+    const d = await ligarDesk(porta, { cookie: s.cookie, origin: ORIGIN }) as Desk;
+    await ate(() => d.msgs.some((m) => m.t === 'ola'));
+    await req(h, 'PUT', '/api/computador/modo', s, { modo: 'total' });
+    for (let i = 1; i <= 5; i++) {
+      await req(h, 'POST', '/api/computador/controle', s, { pessoa: true });
+      const esperando = doMotor({ acao: 'click', args: { coordinate: [3, 4] }, session_id: sessao });
+      await dorme(100);
+      assert.equal((await req(h, 'POST', '/api/computador/controle', s, { pessoa: false, instrucao: `passo ${i}: agora salve o arquivo` })).status, 200);
+      const r = (await esperando).json;
+      assert.equal(r.code, 'devolvido', `volta ${i}: ${JSON.stringify(r)}`);
+      assert.match(r.error, new RegExp(`passo ${i}: agora salve o arquivo`));
+    }
+    d.ws.close();
+  });
+
+  test('rc.50 (item 9): abrir um programa pelo nome falado (Bloco de Notas → notepad no Windows)', async () => {
+    const { programaNoSistema } = await import('../src/services/computador.ts');
+    assert.equal(programaNoSistema('Bloco de Notas', 'windows'), 'notepad');
+    assert.equal(programaNoSistema('bloco de notas', 'linux'), 'gnome-text-editor');
+    assert.equal(programaNoSistema('Calculadora', 'macos'), 'Calculator');
+    assert.equal(programaNoSistema('notepad.exe', 'windows'), 'notepad');
+    assert.equal(programaNoSistema('gimp', 'linux'), 'gimp', 'nome que não está na lista vai como veio');
+  });
+
   test('quem administra bloqueia para o workspace; quem não administra não bloqueia', async () => {
     const { sessao } = await conversa();
     const d = await ligarDesk(porta, { cookie: s.cookie, origin: ORIGIN }) as Desk;

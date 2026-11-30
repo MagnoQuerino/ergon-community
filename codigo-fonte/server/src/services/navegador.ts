@@ -19,6 +19,12 @@
  * - nada do que a pessoa digita é guardado: nem em registro, nem na auditoria (que só diz "assumiu" e "devolveu");
  * - a tomada de controle acaba sozinha: 10 min sem a pessoa mexer, 30 min no total, a ligação dela caiu, a sessão dela
  *   trancou ou acabou, ou a execução terminou. O motor tem o próprio prazo, para o caso de este servidor parar.
+ *
+ * rc.50 (item 9): o navegador é do TRABALHO (a conversa ou o card), não do turno. Antes, a sala fechava quando a execução
+ * terminava: o agente abria o navegador, respondia "você está vendo ao vivo" e o painel sumia no mesmo instante. Agora a
+ * sala continua entre um turno e outro (o motor mantém a mesma página aberta) e passa para a execução mais nova do mesmo
+ * trabalho; fecha quando o motor fecha o navegador, quando a pessoa clica em "Encerrar", ou depois de MANTER_MS sem o
+ * agente usar, sem ninguém assistindo nem no controle.
  */
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -256,6 +262,9 @@ export interface ExecucaoNav {
   status: string; hermes_session_id: string | null;
 }
 const EM_ANDAMENTO = new Set(['running', 'waiting_user']);
+/** quanto o navegador fica aberto depois do último uso do agente, sem ninguém assistindo (o motor usa o mesmo prazo) */
+export const MANTER_MS = Number(process.env.ERGON_NAVEGADOR_MANTER_MS ?? 30 * 60_000);
+const trabalhoDe = (r: Pick<ExecucaoNav, 'conversation_id' | 'task_id'>): string | null => (r.conversation_id ? `c:${r.conversation_id}` : r.task_id ? `t:${r.task_id}` : null);
 
 export interface EstadoNav {
   runId: string; ativo: boolean;
@@ -284,6 +293,8 @@ interface Sala {
   enviadoEm: number;
   pendente: NodeJS.Timeout | null;
   renovadoEm: number;
+  /** o último uso do agente (aviso "ativo" do motor) ou da pessoa (assumir, assistir) */
+  usoEm: number;
 }
 interface Bilhete { runId: string; userId: string; tokenHash: string; vence: number }
 /** bilhetes ainda não usados (cada um vale BILHETE_MS): por pessoa e no total */
@@ -320,7 +331,7 @@ export class Navegador {
   private sala(run: ExecucaoNav): Sala {
     let s = this.salas.get(run.id);
     if (!s) {
-      s = { run, ativo: false, posse: new Posse(), motivo: null, espectadores: new Map(), acima: null, abrindo: false, tela: null, pagina: null, quadro: null, enviadoEm: 0, pendente: null, renovadoEm: 0 };
+      s = { run, ativo: false, posse: new Posse(), motivo: null, espectadores: new Map(), acima: null, abrindo: false, tela: null, pagina: null, quadro: null, enviadoEm: 0, pendente: null, renovadoEm: 0, usoEm: this.agora() };
       this.salas.set(run.id, s);
     }
     if (!this.relogio) { this.relogio = setInterval(() => this.volta(), RELOGIO_MS); this.relogio.unref?.(); }
@@ -336,21 +347,41 @@ export class Navegador {
   aviso(run: ExecucaoNav, evento: 'ativo' | 'fim' | 'devolvido', motivo?: string): void {
     if (evento === 'ativo') {
       if (!EM_ANDAMENTO.has(run.status)) return;
-      const s = this.sala(run);
+      // o mesmo trabalho (e a mesma sessão do motor) num turno novo: a sala passa para a execução mais nova
+      const t = trabalhoDe(run);
+      const antiga = t ? [...this.salas.values()].find((x) => x.run.id !== run.id && trabalhoDe(x.run) === t && x.run.workspace_id === run.workspace_id && x.run.hermes_session_id === run.hermes_session_id) : undefined;
+      if (antiga) { this.salas.delete(antiga.run.id); this.salas.set(run.id, antiga); }
+      const s = antiga ?? this.sala(run);
       s.run = run;
-      if (!s.ativo) { s.ativo = true; this.publicar(s); }
+      s.usoEm = this.agora();
+      if (!s.ativo || antiga) { s.ativo = true; this.publicar(s); }
       return;
     }
-    const s = this.salas.get(run.id);
+    const s = this.salaDe(run.id);
     if (!s) return;
     if (evento === 'devolvido') { this.soltar(s, motivo === 'prazo' ? 'prazo' : 'navegador', false); return; }
     this.encerrar(s, 'navegador');
   }
 
-  /** a execução terminou (RunExecutor.onFinish): fecha tudo */
+  /**
+   * a execução terminou (RunExecutor.onFinish): o navegador continua (é do trabalho); com a pessoa no controle, o controle
+   * fica com ela. Só fecha pelo motor, pela pessoa ou pelo prazo sem uso (volta()).
+   */
   execucaoTerminou(runId: string): void {
     const s = this.salas.get(runId);
-    if (s) this.encerrar(s, 'fim');
+    if (s) { s.usoEm = this.agora(); this.publicar(s); }
+  }
+  private salaDe(runId: string): Sala | undefined { return this.salas.get(runId); }
+
+  /** "Encerrar" (a pessoa): o painel fecha e o motor para de manter o navegador aberto entre os turnos. */
+  async encerrarPelaPessoa(a: AuthContext, run: ExecucaoNav): Promise<void> {
+    const s = this.salas.get(run.id);
+    if (!s) return;
+    if (s.posse.controle && s.posse.controle.userId !== a.userId) throw new HttpError(409, 'navegador_ocupado', `${s.posse.controle.nome} está no controle do navegador agora.`);
+    const ctl = this.d.controle(run.workspace_id);
+    if (ctl?.recursos && run.hermes_session_id) await ctl.recursos('PUT', 'navegador/manter', { sessao: run.hermes_session_id, manter: false }).catch(() => undefined);
+    audit(this.d.db, this.d.bus, { workspaceId: run.workspace_id, actorType: 'user', actorId: a.userId, action: 'navegador.encerrou', targetType: 'run', targetId: run.id, evidence: { agentId: run.agent_id }, result: 'Você encerrou o navegador do trabalho' });
+    this.encerrar(s, 'navegador');
   }
 
   private encerrar(s: Sala, motivo: Motivo): void {
@@ -369,7 +400,7 @@ export class Navegador {
     const c = s?.posse.controle ?? null;
     const ate = s?.posse.ate() ?? null;
     return {
-      runId: run.id, ativo: !!s?.ativo && EM_ANDAMENTO.has(run.status),
+      runId: run.id, ativo: !!s?.ativo,
       controle: !c ? 'agente' : c.userId === userId ? 'voce' : 'outra', quem: c && c.userId !== userId ? c.nome : null,
       ate: c && c.userId === userId && ate ? new Date(ate).toISOString() : null, motivo: c ? null : s?.motivo ?? null,
     };
@@ -397,7 +428,7 @@ export class Navegador {
   // ---------- assumir e devolver (rotas com sessão, origem e CSRF conferidos)
   async assumir(a: AuthContext, run: ExecucaoNav, ligacao: string): Promise<EstadoNav> {
     const s = this.salas.get(run.id);
-    if (!s?.ativo || !EM_ANDAMENTO.has(run.status)) throw new HttpError(409, 'navegador_fechado', 'O navegador deste trabalho não está aberto agora.');
+    if (!s?.ativo) throw new HttpError(409, 'navegador_fechado', 'O navegador deste trabalho não está aberto agora.');
     const e = s.espectadores.get(ligacao);
     // só assume quem está vendo a tela, pela própria ligação
     if (!e || e.userId !== a.userId) throw new HttpError(409, 'navegador_sem_tela', 'Abra a tela do navegador para assumir o controle.');
@@ -419,6 +450,7 @@ export class Navegador {
     }
     s.motivo = null;
     s.renovadoEm = this.agora();
+    s.usoEm = this.agora();
     if (!ja) {
       audit(this.d.db, this.d.bus, { workspaceId: run.workspace_id, actorType: 'user', actorId: a.userId, action: 'navegador.assumiu', targetType: 'run', targetId: run.id,
         evidence: { agentId: run.agent_id, taskId: run.task_id }, result: 'Você assumiu o controle do navegador do agente' });
@@ -472,8 +504,11 @@ export class Navegador {
         }
       }
       const run = this.d.execucao(s.run.id);
-      if (!run || !EM_ANDAMENTO.has(run.status)) { this.encerrar(s, 'fim'); continue; }
+      if (!run) { this.encerrar(s, 'fim'); continue; }
       s.run = run;
+      if (s.espectadores.size || s.posse.controle) s.usoEm = agora;
+      // o trabalho parou de usar o navegador há MANTER_MS, ninguém assiste nem está no controle: fecha
+      if (!EM_ANDAMENTO.has(run.status) && agora - s.usoEm >= MANTER_MS) { this.encerrar(s, 'fim'); continue; }
       const motivo = s.posse.vencido(agora);
       if (motivo) { void this.soltar(s, motivo, true); continue; }
       if (s.posse.controle && agora - s.renovadoEm >= RENOVAR_MS) {
@@ -523,7 +558,7 @@ export class Navegador {
     if (!run || run.workspace_id !== a.workspaceId) return recusar(404, 'Not Found');
     try { this.d.podeVer(a, run); } catch { return recusar(404, 'Not Found'); }
     const s = this.salas.get(runId);
-    if (!s?.ativo || !EM_ANDAMENTO.has(run.status)) return recusar(409, 'Conflict');
+    if (!s?.ativo) return recusar(409, 'Conflict');
     if (s.espectadores.size >= ESPECTADORES_POR_EXECUCAO) return recusar(429, 'Too Many Requests');
     let daPessoa = 0;
     for (const x of this.salas.values()) for (const e of x.espectadores.values()) if (e.userId === a.userId) daPessoa++;
