@@ -84,3 +84,24 @@ describe('ajustes pela tela e pela coordenação', () => {
     assert.deepEqual(t.kind === 'routine_edit' && t.changes.ajustes, { substituir: ['Só isto'] });
   });
 });
+
+describe('ajustes na sincronia entre aparelhos', () => {
+  test('a lista viaja: 80 ajustes de 3.000 caracteres passam no esqueleto da sincronia; ajuste inválido é recusado', async () => {
+    const { exportBlueprint } = await import('../src/services/blueprint.ts');
+    const { validateBlueprint } = await import('../../shared/blueprint.ts');
+    const h = await harness();
+    const a = await setupOwner(h);
+    const r = (await req(h, 'POST', '/api/routines', a, { template: 'supervisor-projetos' })).json;
+    for (let i = 0; i < 4; i++) {
+      await req(h, 'PATCH', `/api/routines/${r.id}`, a, { ajustes: { acrescentar: Array.from({ length: 20 }, (_, j) => `Regra ${i}-${j}: ${'x'.repeat(3000)}`) } });
+    }
+    const bp = exportBlueprint(h.db, h.routines, a.workspaceId, { sync: true });
+    const v = validateBlueprint(bp, { sync: true });
+    assert.equal(v.ok, true, JSON.stringify(!v.ok && v.errors.slice(0, 3)));
+    const cfg = (bp.sync!.routines[0] as unknown as { config: { ajustes: unknown[] } }).config;
+    assert.equal(cfg.ajustes.length, 80);
+    (cfg.ajustes[0] as { texto: string }).texto = 'y'.repeat(4001);
+    assert.equal(validateBlueprint(bp, { sync: true }).ok, false);
+    await h.close();
+  });
+});

@@ -325,11 +325,13 @@ describe('rc.50 (item 3): nível livre na gestão', () => {
     s = await setupOwner(h);
     coord = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 1", s.workspaceId)!.id;
     colega = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 0 ORDER BY created_at LIMIT 1", s.workspaceId)!.id;
+    gravarNivel(h.db, s.workspaceId, 'livre');
   });
   afterEach(() => h.close());
 
   test('instalação nova nasce no livre; o pedido da pessoa numa área do dia a dia sai sem cartão', async () => {
-    assert.equal((await req(h, 'GET', '/api/aprovacoes/nivel', s)).json.nivel, 'livre');
+    h.db.run("DELETE FROM workspace_settings WHERE workspace_id = ? AND key = 'aprovacoes.nivel'", s.workspaceId);
+    assert.equal((await req(h, 'GET', '/api/aprovacoes/nivel', s)).json.nivel, 'livre', 'sem escolha, livre');
     const { sessao } = await conversar(coord, 'crie o setor Jurídico');
     const r = await executar(sessao, 'setor.criar', { name: 'Jurídico' });
     assert.equal(r.status, 'feita', r.texto);

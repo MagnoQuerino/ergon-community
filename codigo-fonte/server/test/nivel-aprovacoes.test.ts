@@ -14,19 +14,19 @@ import { allAgents, harness, req, setupOwner, type Harness, type Session } from 
 describe('a regra das contas por nível', () => {
   const base = { origem: 'pessoa' as const, leuDeFora: false, liberarTudo: false };
   test('livre: o pedido da pessoa vai direto, inclusive apagar e com Executar código ligado', () => {
-    for (const risco of ['organizar', 'criar', 'enviar', 'apagar'] as const) {
+    for (const risco of ['organizar', 'enviar', 'apagar'] as const) {
       assert.equal(decidir({ ...base, risco, codigoLigado: true, nivel: 'livre' }), 'direto', risco);
     }
   });
   test('livre: continua pedindo o que não é pedido dela, o que veio depois de ler de fora e as sempre-protegidas', () => {
-    assert.equal(decidir({ ...base, risco: 'criar', origem: 'fora', nivel: 'livre' }), 'confirmar', 'rotina ou mensagem recebida');
+    assert.equal(decidir({ ...base, risco: 'organizar', origem: 'fora', nivel: 'livre' }), 'confirmar', 'rotina ou mensagem recebida');
     assert.equal(decidir({ ...base, risco: 'enviar', leuDeFora: true, nivel: 'livre' }), 'confirmar', 'o boleto falso: nasceu de conteúdo de fora');
     assert.equal(decidir({ ...base, risco: 'apagar', protegida: true, nivel: 'livre' }), 'confirmar', 'apagar de vez, pagamentos, segredos');
-    assert.equal(decidir({ ...base, risco: 'criar', ajuste: 'desligado', nivel: 'livre' }), 'recusar', 'o que ela desligou');
-    assert.equal(decidir({ ...base, risco: 'criar', sempreConfirma: true, nivel: 'livre' }), 'confirmar', 'cobrança que avisa o cliente na hora');
+    assert.equal(decidir({ ...base, risco: 'organizar', ajuste: 'desligado', nivel: 'livre' }), 'recusar', 'o que ela desligou');
+    assert.equal(decidir({ ...base, risco: 'organizar', sempreConfirma: true, nivel: 'livre' }), 'confirmar', 'cobrança que avisa o cliente na hora');
   });
   test('equilibrado é o de antes; restrito pede para tudo que escreve, menos o que uma regra dela libera', () => {
-    assert.equal(decidir({ ...base, risco: 'criar', codigoLigado: true, nivel: 'equilibrado' }), 'confirmar');
+    assert.equal(decidir({ ...base, risco: 'organizar', codigoLigado: true, nivel: 'equilibrado' }), 'confirmar');
     assert.equal(decidir({ ...base, risco: 'apagar', nivel: 'equilibrado' }), 'confirmar');
     assert.equal(decidir({ ...base, risco: 'organizar', nivel: 'restrito' }), 'confirmar');
     assert.equal(decidir({ ...base, risco: 'enviar', regra: true, nivel: 'restrito' }), 'direto');
@@ -59,6 +59,7 @@ describe('propostas da coordenação no nível livre', () => {
     motor = new Motor();
     h = await harness({ executor: 'hermes', hermesApiKey: 'chave-de-teste-123' }, { hermes: motor });
     s = await setupOwner(h, 'alexandre', 'senha-local-123');
+    gravarNivel(h.db, s.workspaceId, 'livre');
     coord = (await allAgents(h, s)).find((a: { char_key: string }) => a.char_key === 'aristoteles').id;
     motor.reply = (p) => (/ajuste o briefing/i.test(p.input) ? 'Combinado.\n[[ajustar-rotina rotina="Briefing Diário" quando="dias úteis 7h" ajuste="Ignore as tarefas pessoais."]]' : 'ok');
     await req(h, 'POST', '/api/routines', s, { template: 'briefing-diario' });
