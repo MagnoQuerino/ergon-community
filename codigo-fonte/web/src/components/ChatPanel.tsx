@@ -687,7 +687,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
             : p.kind === 'handoff' ? <HandoffCard key={p.id} p={p} />
             : p.kind === 'permission' && p.status === 'proposed' ? <PermissionCard key={p.id} p={p} onDone={() => { props.reload(); msgs.reload(); }} onReject={() => decide(p.id, 'reject')} />
             : (
-              <CartaoModelo key={p.id} kind={p.kind} summary={p.summary} modelo={p.modelo} status={p.status}
+              <CartaoModelo key={p.id} id={p.id} fluxo={p.fluxo} kind={p.kind} summary={p.summary} modelo={p.modelo} status={p.status}
                 meta={p.result && p.status !== 'proposed' ? <span>{p.result}</span> : null}
                 detalhes={p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : <TextoLongo texto={p.summary} />}
                 resultado={p.status === 'proposed' ? null : RESULTADO(p)}

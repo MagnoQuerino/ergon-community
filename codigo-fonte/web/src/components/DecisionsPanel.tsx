@@ -176,7 +176,7 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
             // Este cartão existe para ler antes de Confirmar um envio em nome da pessoa: ele NÃO abre inteiro (clicar no texto
             // que se está lendo, ou errar Confirmar/Recusar por pouco, tirava o painel da frente); abre só pelo "#N · quem"
             // rc.50 (item 13): o cartão com modelo fixo; o card (#N · quem pediu) ou a conversa vão na linha de baixo do título
-            <CartaoModelo key={p.id} kind={p.kind} summary={p.summary} modelo={p.modelo} status="proposed"
+            <CartaoModelo key={p.id} id={p.id} fluxo={p.fluxo} kind={p.kind} summary={p.summary} modelo={p.modelo} status="proposed"
               meta={p.task_id ? <button type="button" className={ACAO.leve} onClick={() => abrirCard(p.task_id!)} title={t('servidor.decisoes.abrirCard', { numero: p.task_number ?? '' })}>#{p.task_number}{p.agent_name ? t('servidor.decisoes.deQuem', { nome: p.agent_name }) : ''}</button>
                 : conv(p) ? <button type="button" className={ACAO.leve} onClick={conv(p)} title={t('servidor.decisoes.abrirConversa')}>{p.agent_name ?? t('servidor.decisoes.aConversa')}</button>
                 : p.agent_name && <span>{p.agent_name}</span>}

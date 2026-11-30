@@ -4096,3 +4096,24 @@ details.sinc__rec summary { display: inline-flex; align-items: center; gap: 6px;
 .cmod__det summary { cursor: pointer; font-size: 13px; color: var(--teal); width: fit-content; }
 .cmod__det-corpo { margin-top: 8px; font-size: 13.5px; }
 .cmod__texto { white-space: pre-wrap; margin: 0; overflow-wrap: anywhere; }
+.cmod__espera { margin: 0; font-size: 13.5px; color: var(--muted); }
+.cmod__pedir { justify-self: start; }
+/* rc.50 (item 14): a trilha do fluxo de aprovação */
+.fluxo { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--neutro-suave); border: 1px solid var(--neutro-borda); font-size: 13.5px; }
+.fluxo__cab { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.fluxo__origem { font-size: 12px; font-weight: 600; color: var(--neutro-texto); }
+.fluxo__etapas { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fluxo__etapa { display: flex; gap: 4px; padding: 2px; border-radius: 999px; }
+.fluxo__etapa + .fluxo__etapa::before { content: '→'; color: var(--muted); padding: 0 2px 0 0; align-self: center; }
+.fluxo__etapa--atual { outline: 2px solid var(--info-borda); }
+.fluxo__rosto { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.fluxo__rosto--ok { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+.fluxo__rosto--nao { background: var(--perigo-suave); color: var(--perigo-texto); border-color: var(--perigo-borda); }
+.fluxo__coment, .fluxo__ciente { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.fluxo-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.fluxo-form__pessoas { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fluxo-form__pessoas legend, .fluxo-form__logica span { font-size: 13px; font-weight: 600; }
+.fluxo-form__pessoa { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.fluxo-form__logica { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fluxo-form__logica input[type='number'] { width: 64px; }
+.fluxo-form__acoes { display: flex; gap: 8px; flex-wrap: wrap; }

@@ -265,6 +265,8 @@ interface GestaoDeps {
   marcar?: (run: RunRow, motivo: string) => void;
   /** a execução pode afrouxar uma trava: o pedido partiu da pessoa e nada de fora foi lido (conexoes.podeSugerirRegra) */
   podeAfrouxar?: (run: RunRow) => boolean;
+  /** rc.50 (item 14): a empresa exige fluxo de aprovação para esta ação: o nível Livre não pula o cartão */
+  exigeFluxo?: (run: RunRow, acaoId: string) => boolean;
   /**
    * O card que o coordenador cria ou põe para trabalhar herda a execução dele (origem e o que ela leu): sem isso, o card
    * nasceria como pedido da pessoa e limpo, e o trabalho dele passaria pelas travas das Conexões.
@@ -478,7 +480,7 @@ export class Gestao {
     // rc.50 (item 3), nível livre: pedido da própria pessoa, sem nada de fora lido, numa área do dia a dia, sai sem cartão.
     // Dar ferramentas, trocar o modelo de um agente, segurança, contas, conectores, competências, canais e gastos seguem pedindo
     if (aprova && !comLinks && lerNivel(this.d.db, run.workspace_id) === 'livre' && AREAS_LIVRES.has(a.area) && !a.afrouxa?.(p)
-      && !Object.keys(p).some((k) => CAMPOS_DE_ACESSO.has(k)) && (this.d.podeAfrouxar?.(run) ?? false)) aprova = false;
+      && !Object.keys(p).some((k) => CAMPOS_DE_ACESSO.has(k)) && (this.d.podeAfrouxar?.(run) ?? false) && !(this.d.exigeFluxo?.(run, a.id) ?? false)) aprova = false;
     if (!aprova) {
       if (a.id === 'tarefa.trabalhar' && typeof naHora.id === 'string') this.d.herdar?.(run, naHora.id);
       // comentar num card: a rota vale com a sessão da pessoa, e quem assina o comentário é o agente que pediu

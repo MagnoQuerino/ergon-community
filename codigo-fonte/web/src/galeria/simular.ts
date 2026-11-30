@@ -39,7 +39,9 @@ const PROPOSTAS: Proposal[] = [
   proposta('perm', 'permission', 'Hipátia pede para rodar programas neste computador.', 40),
   proposta('perm-ok', 'permission', 'Rodar programas neste computador.', 41, { status: 'applied', result: null }),
   proposta('repasse', 'handoff', 'Hipátia pediu uma ferramenta protegida; a coordenação decide.', 42, { payload: carga({ coordinatorId: 'ag1', coordinator: 'Aristóteles', conversationId: 'c1' }) }),
-  proposta('conexao', 'conexao', LONGO, 50),
+  proposta('conexao', 'conexao', LONGO, 50, { fluxo: { origem: 'regra', estado: 'aberto', etapaAtual: 1, possoDecidir: false, faltam: ['Carlos', 'Petrusca'], cientes: ['Ana'],
+    etapas: [{ precisa: 1, aprovaram: 1, candidatos: [{ id: 'u1', nome: 'Eduardo Lima' }], votos: [{ id: 'u1', nome: 'Eduardo Lima', voto: 'aprova', canal: 'teams', comentario: 'Pode mandar.', em: em(51) }] },
+      { precisa: 2, aprovaram: 0, candidatos: [{ id: 'u2', nome: 'Carlos' }, { id: 'u3', nome: 'Petrusca' }, { id: 'u4', nome: 'Alexandre' }], votos: [] }] } }),
   proposta('aprovacao', 'aprovacao', APROV_CONVERSA.summary, 51, { risco: APROV_CONVERSA.risco, detalhe: APROV_CONVERSA.detalhe }),
   proposta('prazo', 'depois_de_ler', 'Depois de ler a sua caixa de entrada, abrir o site do fornecedor.', 52),
   proposta('regra', 'regra', 'Podem mandar os e-mails de cobrança sem me pedir aprovação.', 53, { payload: carga({ alcance: '24h' }) }),
@@ -144,6 +146,7 @@ const ROTAS: Array<[RegExp, (m: RegExpMatchArray) => unknown]> = [
   [/^\/api\/decisions/, () => DECISOES],
   [/^\/api\/tasks\/[\w-]+\/card$/, () => ({ comments: [], subtasks: [], links: [], people: [], members: [], fields: [], values: {}, attachments: [] })],
   [/^\/api\/tasks\/([\w-]+)$/, (m) => CARDS[m[1]] ?? null],
+  [/^\/api\/aprovacoes\/pessoas/, () => [{ id: 'u0', nome: 'Alexandre', papel: 'owner' }, { id: 'u1', nome: 'Eduardo Lima', papel: 'editor' }, { id: 'u2', nome: 'Carlos', papel: 'admin' }]],
   [/^\/api\/comandos/, () => ({ ativos: [], recentes: [] })],
 ];
 

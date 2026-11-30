@@ -481,7 +481,7 @@ function comResumoT<T extends { gestao_payload?: string | null; aprovacao_payloa
 }
 
 export function listProposals(db: Db, workspaceId: string, conversationId?: string | null) {
-  return comResumoT(db, db.all<{ gestao_payload?: string | null; aprovacao_payload?: string | null }>(
+  return comResumoT(db, db.all<{ id: string; gestao_payload?: string | null; aprovacao_payload?: string | null }>(
     `SELECT id, conversation_id, run_id, kind, summary, status, result, created_at, decided_at, CASE WHEN kind IN ('question', 'info_request', 'handoff', 'regra', 'segredo') THEN payload END AS payload, CASE WHEN kind = 'gestao' THEN payload END AS gestao_payload, CASE WHEN kind = 'aprovacao' THEN payload END AS aprovacao_payload, payload AS modelo_payload FROM agent_proposals
       WHERE workspace_id = ? ${conversationId ? 'AND (conversation_id = ? OR id IN (SELECT proposal_id FROM proposal_links WHERE conversation_id = ?))' : ''} ORDER BY created_at DESC LIMIT 50`,
     ...(conversationId ? [workspaceId, conversationId, conversationId] : [workspaceId])));

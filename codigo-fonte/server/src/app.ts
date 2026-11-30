@@ -1,5 +1,7 @@
 import fastifyCookie from '@fastify/cookie';
 import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
+import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
+import { tipoDaGestao } from './services/cartao-modelo.ts';
 import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
 import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyStatic from '@fastify/static';
@@ -527,6 +529,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     },
     marcar: (run, motivo) => conexoes.marcar(run, { privado: true, motivo }),
     podeAfrouxar: (run) => conexoes.podeSugerirRegra(run),
+    exigeFluxo: (run, acao) => fluxos.exige(run.workspace_id, tipoDaGestao(acao), fluxos.pedidoPor(run.workspace_id, run.conversation_id ?? null)),
     herdar: (run, taskId) => {
       const ok = db.run('UPDATE tasks SET origin_run_id = ? WHERE id = ? AND workspace_id = ? AND origin_run_id IS NULL', run.id, taskId, run.workspace_id).changes > 0;
       // o card já vinha de outra execução: o que esta leu passa para ele (a próxima execução do card herda a marca)
@@ -556,7 +559,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     // a conta Microsoft 365 ligada ao workspace: confere de quem é a conta do Teams na ligação por código (só locatário e conta)
     contaMicrosoft: (ws) => { const t = integrations.secrets.read<Tokens>(ws, 'microsoft'); return t ? { tid: t.tid, oid: t.oid, account: t.account } : null; },
     // o clique no cartão do Teams decide pela mesma função da tela (POST /api/proposals/:id)
-    decidir: (ws, userId, pid, decisao) => decidirProposta(ws, userId, pid, decisao) });
+    decidir: (ws, userId, pid, decisao, canal) => decidirProposta(ws, userId, pid, decisao, { canal }) });
   // conversar com a equipe pelo Telegram e pelo Discord: o bot da pessoa, no motor dela (gateway do Hermes, conexão de saída)
   const capsCache = new Map<string, { at: number; caps: string[] | null }>();
   const canais = new Canais({ db, bus, cfg, executor, owners, control: (ws) => motors.control(ws), permite: (m, ws) => motors.allows(m, ws),
@@ -568,7 +571,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       capsCache.set(ws, { at: Date.now(), caps });
       return caps;
     },
-    decidir: (ws, userId, pid, decisao) => decidirProposta(ws, userId, pid, decisao),
+    decidir: (ws, userId, pid, decisao, canal) => decidirProposta(ws, userId, pid, decisao, { canal }),
     // rc.47: o WhatsApp oficial usa o serviço de canais (o mesmo relé do Teams) como endereço público do webhook da Meta
     rele: {
       disponivel: () => (!teamsApp.disponivel() ? false : teamsApp.conectadoAoServico() ? teamsApp.whatsappNoServico() : null),
@@ -581,6 +584,15 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // pedido por canal externo (canais/externo.ts): escrita numa conta sempre confirma; papel de leitura não escreve
   // o Teams e os bots oficiais (Telegram, Discord) pelo relé usam a mesma camada: cada conta ligada age como o membro dela
   teamsApp.usarCamadaComum(canais.externos);
+  // rc.50 (item 14): aprovação colaborativa (fluxos por regra ou só para um pedido); o papel de cada pessoa é o dos canais externos (World)
+  const fluxos = new FluxosAprovacao({ db, bus, papel: (ws, u) => canais.externos.papelParaAprovar(ws, u) });
+  // quem está na etapa do fluxo decide pelo canal (menos apagar de vez, que é grau máximo e só no app)
+  canais.externos.fluxoPermite = (ws, u, pid) => {
+    const e = fluxos.doCartao(ws, pid);
+    if (!e) return null;
+    return db.get<{ kind: string }>('SELECT kind FROM agent_proposals WHERE id = ?', pid)?.kind !== 'purge' && fluxos.podeDecidir(ws, u, e);
+  };
+  conexoes.exigeFluxo = (ws, risco, conv) => fluxos.exige(ws, risco === 'enviar' ? 'envio' : risco === 'apagar' ? 'apagar' : 'conta', fluxos.pedidoPor(ws, conv));
   conexoes.canalExterno = (conv, risco, nivel) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco, nivel) : null; };
   // Salas (rc.42, services/salas): conversa em grupo; quem vê é quem está nela, e o agente usa as conexões de quem pediu
   const salas = new Salas({ db, bus, executor, maxChars: cfg.maxInputChars, filesDir: cfg.filesDir, maxUploadBytes: cfg.maxUploadBytes });
@@ -641,7 +653,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
           .filter((p) => PROPOSTAS_LIVRES.has(p.kind)) : [];
         void (async () => {
           for (const p of livres) {
-            try { await decidirProposta(r.workspace_id, dono!, p.id, 'apply'); }
+            try { await decidirProposta(r.workspace_id, dono!, p.id, 'apply', { automatico: true }); }
             catch (err) { app.log.warn({ proposta: p.id, kind: p.kind, erro: err instanceof Error ? err.message.slice(0, 160) : 'erro' }, 'nível livre: a proposta ficou com a pessoa'); }
           }
         })();
@@ -870,6 +882,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     refreshAi();
     timers.push(setInterval(refreshAi, 60_000));
     timers.push(setInterval(() => { try { comandos.tick(); } catch { /* tenta na próxima volta */ } }, 30_000)); // repetir e checagem periódica
+    timers.push(setInterval(() => { try { fluxos.verificarPrazos(); } catch { /* tenta na próxima volta */ } }, 5 * 60_000)); // lembrete e substituto dos fluxos de aprovação
     // um motor por pessoa: quem não usa há algum tempo tem o motor desligado (volta quando precisar)
     if (motors.perPerson) timers.push(setInterval(() => void motors.stopIdle(), 10 * 60_000));
     // a cada minuto: quem está "renovando" e ficou livre é renovado; motor reiniciado por fora recebe a chave de novo; e,
@@ -1789,7 +1802,27 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
    * (as ações nas contas, a aprovação depois de ler e as demais, com os mesmos ganchos e o mesmo registro).
    */
   // a mesma decisão para o app e para o Teams (o cartão no Teams chama esta função; alcance e prazo só vêm da tela)
-  const decidirProposta = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: { alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar } = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
+  /** A trilha do fluxo em cada cartão que tem um (e se quem olha pode decidir). */
+  function comFluxo<T extends { id: string }>(ws: string, userId: string, lista: T[]): Array<T & { fluxo?: ReturnType<FluxosAprovacao['trilha']> }> {
+    return lista.map((p) => { const t = fluxos.trilha(ws, p.id, userId); return t ? { ...p, fluxo: t } : p; });
+  }
+  type OpcoesDecisao = { alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar; canal?: string; comentario?: string; automatico?: boolean };
+  /**
+   * rc.50 (item 14): com fluxo de aprovação, o clique é um voto; o cartão só aplica quando a última etapa fecha (ou
+   * recusa, quando uma recusa encerra), e quem executa é quem pediu (sendo dono) ou o dono do workspace. O nível Livre
+   * (automatico) nunca vota por ninguém: o cartão fica esperando o fluxo.
+   */
+  const decidirProposta = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: OpcoesDecisao = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
+    const f = fluxos.doCartao(ws, pid);
+    if (f && f.estado === 'aberto') {
+      if (o.automatico) return { status: 'proposed', result: 'espera o fluxo de aprovação' };
+      const v = fluxos.votar(ws, userId, pid, decision === 'apply' ? 'aprova' : 'recusa', o.canal ?? 'app', o.comentario ?? null);
+      if (v.estado === 'aberto') return { status: 'proposed', result: v.resumo };
+      return decidirDireto(ws, fluxos.executor(ws, v.fluxo), pid, v.estado === 'aprovado' ? 'apply' : 'reject', o);
+    }
+    return decidirDireto(ws, userId, pid, decision, o);
+  };
+  const decidirDireto = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: OpcoesDecisao = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
     // canal externo (canais/externo.ts): o pedido de risco que espera o app e o aviso de canal pausado
     if (canais.externos.ehCartao(ws, pid)) return canais.externos.decidir(ws, userId, pid, decision);
     if (db.get("SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = 'conexao'", pid, ws)) return conexoes.decidirProposta(ws, userId, pid, decision);
@@ -1813,7 +1846,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   };
   app.get('/api/proposals', {
     schema: { querystring: { type: 'object', additionalProperties: false, properties: { conversationId: S.id('cnv') } } },
-  }, async (req) => listProposals(db, auth(req).workspaceId, (req.query as { conversationId?: string }).conversationId));
+  }, async (req) => { const a = auth(req); return comFluxo(a.workspaceId, a.userId, listProposals(db, a.workspaceId, (req.query as { conversationId?: string }).conversationId)); });
   // Pedido de permissão na conversa: a senha (e o código do autenticador, se ligado) autoriza ali mesmo, e o
   // agente continua o pedido sozinho
   app.post('/api/proposals/:id/authorize', {
@@ -1871,12 +1904,65 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.post('/api/proposals/:id', {
     // alcance: o cartão de regra (só neste pedido, por 24 h, sempre); prazo: o cartão de aprovação depois de ler as contas
     schema: { params: idParams('apr'), body: { type: 'object', additionalProperties: false, required: ['decision'], properties: { decision: { enum: ['apply', 'reject'] },
-      alcance: { enum: [...ALCANCES] }, prazo: { enum: [...PRAZOS_DEPOIS_DE_LER] }, liberar: { enum: [...LIBERAR] } } } },
+      alcance: { enum: [...ALCANCES] }, prazo: { enum: [...PRAZOS_DEPOIS_DE_LER] }, liberar: { enum: [...LIBERAR] }, comentario: S.str(500) } } },
   }, async (req) => {
-    const a = owner(req);
+    const a = auth(req);
     const pid = (req.params as { id: string }).id;
-    const b = req.body as { decision: 'apply' | 'reject'; alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar };
-    return decidirProposta(a.workspaceId, a.userId, pid, b.decision, { alcance: b.alcance, prazo: b.prazo, liberar: b.liberar });
+    // sem fluxo de aprovação, só quem é dono decide (como antes); com fluxo, quem está na etapa (o motor confere)
+    const f = fluxos.doCartao(a.workspaceId, pid);
+    if (!f && a.role !== 'owner') throw new HttpError(403, 'forbidden', 'somente o proprietário');
+    const b = req.body as { decision: 'apply' | 'reject'; alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar; comentario?: string };
+    return decidirProposta(a.workspaceId, a.userId, pid, b.decision, { alcance: b.alcance, prazo: b.prazo, liberar: b.liberar, comentario: b.comentario });
+  });
+  // ---- rc.50 (item 14): fluxos de aprovação ----
+  const quemSchema = { type: 'object', additionalProperties: false, properties: { pessoa: S.id('usr'), papel: { enum: ['dono', 'admin', 'editor'] } } };
+  const fluxoSchema = { type: 'object', additionalProperties: false, required: ['etapas'], properties: {
+    etapas: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'object', additionalProperties: false, required: ['quem', 'precisa'], properties: {
+      quem: { type: 'array', minItems: 1, maxItems: 20, items: quemSchema },
+      precisa: { anyOf: [{ type: 'integer', minimum: 1, maximum: 20 }, { const: 'todos' }] } } } },
+    veto: { enum: ['recusa_encerra', 'maioria'] }, separacao: { type: 'boolean' },
+    ciente: { type: 'array', maxItems: 20, items: S.id('usr') },
+    prazo: { type: 'object', additionalProperties: false, properties: { lembrarHoras: { type: 'integer', minimum: 1, maximum: 720 }, subirHoras: { type: 'integer', minimum: 1, maximum: 720 }, substituto: S.id('usr') } } } };
+  const escopoSchema = { type: 'object', additionalProperties: false, properties: {
+    tipos: { type: 'array', maxItems: 19, items: { enum: ['tarefa', 'rotina', 'regra', 'agente', 'setor', 'memoria', 'conta', 'envio', 'calculo', 'programa', 'acesso', 'chave', 'gasto', 'passar', 'pergunta', 'canal', 'apagar', 'lote', 'ajuste'] } },
+    pedidoPor: { type: 'array', maxItems: 50, items: S.id('usr') }, valorMin: { type: 'number', minimum: 0 } } };
+  const dono = (req: FastifyRequest) => { const a = auth(req); if (a.role !== 'owner' && fluxos.papel(a.workspaceId, a.userId) !== 'admin') throw new HttpError(403, 'forbidden', 'Só quem é dono ou admin do workspace muda os fluxos de aprovação.'); return a; };
+  app.get('/api/aprovacoes/pessoas', { config: { gestao: { id: 'aprovacoes.pessoas', area: 'equipe', rotulo: 'Ver as pessoas do workspace e o papel de cada uma (para escolher quem aprova um cartão)', aprova: false } } },
+    async (req) => fluxos.pessoas(auth(req).workspaceId));
+  app.get('/api/aprovacoes/fluxos', { config: { gestao: { id: 'aprovacoes.fluxos.ver', area: 'seguranca', rotulo: 'Ver os fluxos de aprovação do workspace (quem aprova o quê)', aprova: false } } },
+    async (req) => { const a = auth(req); return fluxos.regras(a.workspaceId).map((r) => ({ ...r, descricao: fluxos.descrever(a.workspaceId, r.fluxo) })); });
+  app.post('/api/aprovacoes/fluxos', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['nome', 'fluxo'], properties: { nome: S.str(80, 1), escopo: escopoSchema, fluxo: fluxoSchema } } },
+    config: { gestao: { id: 'aprovacoes.fluxos.criar', area: 'seguranca', rotulo: 'Criar um fluxo de aprovação por regra (quem aprova, em que ordem, quantos; para que tipos de cartão)', aprova: true } },
+  }, async (req) => { const a = dono(req); const b = req.body as { nome: string; escopo?: Escopo; fluxo: Fluxo }; return { id: fluxos.criarRegra(a.workspaceId, a.userId, { nome: b.nome, escopo: b.escopo ?? {}, fluxo: b.fluxo }) }; });
+  app.patch('/api/aprovacoes/fluxos/:id', {
+    schema: { params: idParams('flx'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(80, 1), escopo: escopoSchema, fluxo: fluxoSchema, ativo: { type: 'boolean' } } } },
+    config: { gestao: { id: 'aprovacoes.fluxos.editar', area: 'seguranca', rotulo: 'Mudar, ligar ou desligar um fluxo de aprovação', aprova: true } },
+  }, async (req) => { const a = dono(req); fluxos.editarRegra(a.workspaceId, a.userId, (req.params as { id: string }).id, req.body as { nome?: string; escopo?: Escopo; fluxo?: Fluxo; ativo?: boolean }); return { ok: true }; });
+  app.delete('/api/aprovacoes/fluxos/:id', { schema: { params: idParams('flx') },
+    config: { gestao: { id: 'aprovacoes.fluxos.apagar', area: 'seguranca', rotulo: 'Apagar um fluxo de aprovação (os cartões que já esperam seguem com ele)', aprova: true } },
+  }, async (req) => { const a = dono(req); fluxos.apagarRegra(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
+  // o fluxo só deste cartão (o avulso: "pede para o Eduardo aprovar"); soma etapas a um fluxo de regra, nunca tira
+  app.post('/api/proposals/:id/fluxo', {
+    schema: { params: idParams('apr'), body: fluxoSchema },
+    config: { gestao: { id: 'aprovacoes.pedir_a', area: 'tarefas', rotulo: 'Pedir a outras pessoas que aprovem um cartão que espera (só este pedido: delegar, em sequência, o primeiro de, quórum, por papel; ids das pessoas em aprovacoes.pessoas)', aprova: false } },
+  }, async (req) => {
+    const a = auth(req); const pid = (req.params as { id: string }).id;
+    fluxos.pedirA(a.workspaceId, a.userId, pid, req.body as Fluxo);
+    return fluxos.trilha(a.workspaceId, pid, a.userId);
+  });
+  // ausência (férias): o substituto decide no lugar da pessoa até a data
+  app.put('/api/aprovacoes/ausencia', {
+    schema: { body: { type: 'object', additionalProperties: false, properties: { ate: { type: 'string', format: 'date-time' }, substituto: S.id('usr') } } },
+  }, async (req) => {
+    const a = auth(req); const b = req.body as { ate?: string; substituto?: string };
+    fluxos.ausencia(a.workspaceId, a.userId, b.ate && b.substituto ? { ate: new Date(b.ate).toISOString(), substituto: b.substituto } : null);
+    return { ok: true };
+  });
+  app.get('/api/aprovacoes/registro.csv', async (req, reply) => {
+    const a = dono(req);
+    reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="aprovacoes.csv"');
+    return fluxos.registroCsv(a.workspaceId);
   });
   // pedido de um card repassado na conversa (informação, aprovação, decisão, nova tentativa): a resposta vai para o card
   const respondSchema = { type: 'object', additionalProperties: false, required: ['action'], properties: {
@@ -1967,7 +2053,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return reconsiderProposal(db, bus, a.workspaceId, a.userId, (req.params as { id: string }).id);
   });
   // "Aguardando você": tudo o que espera uma decisão, num lugar só
-  app.get('/api/decisions', async (req) => pendingDecisions(db, auth(req).workspaceId));
+  app.get('/api/decisions', async (req) => { const a = auth(req); const d = pendingDecisions(db, a.workspaceId); return { ...d, proposals: comFluxo(a.workspaceId, a.userId, d.proposals) }; });
 
   // Rotinas ---------------------------------------------------------------------------------------------------
   const triggerSchema = { type: 'object', additionalProperties: false, required: ['kind'], properties: {

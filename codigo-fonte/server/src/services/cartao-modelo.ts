@@ -27,7 +27,7 @@ const curto = (t: string, max: number): string => {
 const linhas = (t: string): string[] => String(t ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 
 /** A ação de gestão pelo prefixo do id (agente.criar → agente). */
-function tipoDaGestao(acao: string): TipoCartao {
+export function tipoDaGestao(acao: string): TipoCartao {
   const a = acao.split('.')[0];
   return a === 'agente' ? 'agente' : a === 'setor' ? 'setor' : a === 'rotina' ? 'rotina' : a === 'tarefa' || a === 'quadro' ? 'tarefa'
     : a === 'memoria' ? 'memoria' : a === 'conector' || a === 'conexao' || a === 'conta' ? 'conta' : a === 'seguranca' || a === 'acesso' ? 'acesso' : 'ajuste';

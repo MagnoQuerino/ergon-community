@@ -129,6 +129,8 @@ export class Conexoes {
    * segue a regra; escrita sempre confirma (acima de "Liberar tudo" e das regras); papel de leitura não escreve.
    */
   canalExterno: ((conversationId: string | null, risco: Risco, nivel?: Nivel) => 'recusar' | 'confirmar' | null) | null = null;
+  /** rc.50 (item 14): a empresa exige fluxo de aprovação para este tipo de ação: nem o Livre, nem "liberar tudo", nem a regra pessoal pulam o cartão */
+  exigeFluxo: ((ws: string, risco: Risco, conversationId: string | null) => boolean) | null = null;
   /** a trava das Salas (services/salas): numa execução de sala, as conexões daqui são de quem pediu, ou cedidas a ele */
   salaGuarda: ((run: RunRow, risco: Risco, conexao: string, acao: string) => { recusar: string } | { seguir: true } | null) | null = null;
   constructor(d: ConexoesDeps) {
@@ -757,6 +759,7 @@ export class Conexoes {
     const nivel = lerNivel(this.db, ws);
     let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida, nivel });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
+    if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
     const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;
     if (externo === 'recusar') return { ok: false, status: 'falhou', texto: 'Este pedido chegou por um canal externo de quem tem papel de leitura neste workspace: nada foi feito. Conte isso à pessoa; não tente outro caminho.', desligada: true, marca: { risco } };
     if (externo === 'confirmar') { decisao = 'confirmar'; obriga = obriga ?? 'o pedido chegou por um canal externo (celular): confirme aqui no Ergon'; }

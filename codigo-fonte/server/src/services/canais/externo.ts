@@ -132,6 +132,19 @@ export class CanaisExternos {
     return w === 'owner' || w === 'admin' || w === 'editor' || w === 'viewer' ? w : 'viewer';
   }
 
+  /**
+   * rc.50 (item 14): o papel para aprovar cartões dentro do app. Igual a papel(), menos o padrão: sem o World para dizer
+   * (pessoas da instalação), quem é membro aprova como editor; leitura só quando o World diz leitura.
+   */
+  papelParaAprovar(ws: string, userId: string): Papel | null {
+    const m = this.d.db.get<{ role: string }>('SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?', ws, userId);
+    if (!m) return null;
+    if (m.role === 'owner') return 'owner';
+    const w = this.d.papelWorld?.(userId, ws) ?? this.papelNoWorld(ws, userId);
+    if (w === 'removido') return null;
+    return w === 'owner' || w === 'admin' || w === 'editor' || w === 'viewer' ? w : 'editor';
+  }
+
   /** A conta do World da pessoa local; null sem conta ou quando a mesma conta está em mais de uma pessoa (ambíguo). */
   private contaWorld(userId: string): string | null {
     try {
@@ -314,7 +327,11 @@ export class CanaisExternos {
   }
 
   /** O "1"/botão do canal pode decidir este cartão? Senhas, configuração, apagar, mandar e o que é deste módulo: só no app. */
+  /** rc.50 (item 14): o cartão tem fluxo de aprovação? true/false = quem está na etapa decide pelo canal; null = sem fluxo */
+  fluxoPermite: ((ws: string, memberId: string, proposalId: string) => boolean | null) | null = null;
   podeDecidirPeloCanal(ws: string, memberId: string, proposalId: string): boolean {
+    const f = this.fluxoPermite?.(ws, memberId, proposalId);
+    if (f === true || f === false) return f;
     const papel = this.papel(ws, memberId);
     if (!papel || papel === 'viewer') return false;
     const p = this.d.db.get<{ kind: string; payload: string }>('SELECT kind, payload FROM agent_proposals WHERE id = ? AND workspace_id = ?', proposalId, ws);

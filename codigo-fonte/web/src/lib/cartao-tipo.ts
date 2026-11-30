@@ -23,3 +23,12 @@ export function modeloDeReserva(kind: string, summary: string): ModeloCartao {
   const ls = String(summary ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
   return { tipo: tipoDoKind(kind), titulo: (ls[0] ?? '').slice(0, 90), topicos: ls.slice(1, 5).map((l) => l.slice(0, 110)), selos: selosDoKind(kind) };
 }
+
+/** rc.50 (item 14): a trilha do fluxo de aprovação (server/src/services/fluxos-aprovacao.ts, Trilha). */
+export interface TrilhaFluxo {
+  origem: 'regra' | 'avulso'; estado: 'aberto' | 'aprovado' | 'recusado'; etapaAtual: number; possoDecidir: boolean;
+  etapas: Array<{ precisa: number; aprovaram: number; candidatos: Array<{ id: string; nome: string }>;
+    votos: Array<{ id: string; nome: string; voto: 'aprova' | 'recusa'; canal: string; comentario: string | null; em: string }> }>;
+  faltam: string[]; cientes: string[];
+}
+export interface PessoaAprova { id: string; nome: string; papel: 'owner' | 'admin' | 'editor' | 'viewer' }

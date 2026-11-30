@@ -276,7 +276,9 @@ export interface Proposal { id: string; conversation_id: string | null; run_id: 
   /** comando para aprovar (rc.33): o comando, só para "Ver detalhes técnicos", e a etiqueta do risco */
   detalhe?: string | null; risco?: string | null; liberavel?: boolean;
   /** rc.50 (item 13): o modelo fixo do cartão, montado no servidor (server/src/services/cartao-modelo.ts) */
-  modelo?: import('./cartao-tipo.ts').ModeloCartao }
+  modelo?: import('./cartao-tipo.ts').ModeloCartao;
+  /** rc.50 (item 14): o fluxo de aprovação com outras pessoas, quando o cartão tem um */
+  fluxo?: import('./cartao-tipo.ts').TrilhaFluxo }
 export interface ModelEntry { id: string; label: string; vendor: string; input: number | null; output: number | null; tier: 'grátis' | 'econômico' | 'intermediário' | 'ponta' | null; /** curta, do World (os modelos do Ergon AI) */ description?: string }
 export interface ModelCatalog { default: { provider: string | null; model: string | null; label: string }; providers: Array<{ id: string; name: string; billing: Billing; models: ModelEntry[] }> }
 export interface AiStatus {
@@ -421,7 +423,7 @@ export type Need = 'info' | 'approval' | 'review' | 'retry';
 export interface RequestPayload { taskId: string; number: number; title: string; need: Need; agent: string; question: string | null; excerpt: string | null; review?: boolean; round?: number }
 export interface Decisions {
   /** task_id e task_number: ação numa conta pedida num card da equipe (o item leva ao card) */
-  proposals: Array<{ id: string; kind: Proposal['kind']; summary: string; payload?: string | null; detalhe?: string | null; risco?: string | null; liberavel?: boolean; modelo?: import('./cartao-tipo.ts').ModeloCartao; created_at: string; conversation_id: string | null; agent_id: string | null; agent_name: string | null; purpose: string | null; task_id?: string | null; task_number?: number | null }>;
+  proposals: Array<{ id: string; kind: Proposal['kind']; summary: string; payload?: string | null; detalhe?: string | null; risco?: string | null; liberavel?: boolean; modelo?: import('./cartao-tipo.ts').ModeloCartao; fluxo?: import('./cartao-tipo.ts').TrilhaFluxo; created_at: string; conversation_id: string | null; agent_id: string | null; agent_name: string | null; purpose: string | null; task_id?: string | null; task_number?: number | null }>;
   waiting: Array<{ id: string; conversation_id: string | null; agent_id: string; agent_name: string; created_at: string }>;
   /** cards da equipe parados à espera de você */
   cards: Array<{ id: string; number: number; title: string; work_state: string; agent_id: string | null; agent_name: string | null; updated_at: string; need: Need; question: string | null; external: boolean; justification: string | null;
