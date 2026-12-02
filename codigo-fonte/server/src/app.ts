@@ -642,6 +642,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   const corpos = new Corpos({ db, bus, pontes, acordar: (p, ag, texto) => (ponteDosCorpos ? acordarNoCorpo(ponteDosCorpos, p, ag, texto) : Promise.resolve()) });
   const ponteApp = servidorDaPonte({
     corpos,
+    conferir: (usuario, senha) => checkCredentials(db, usuario, senha, cfg.kdf),
     db, pontes, pendentes: pendentesDaPonte,
     hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
     pessoa: (ws, userId) => gestao.pessoa({ workspace_id: ws, conversation_id: null }, userId),
@@ -1916,6 +1917,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (modoLimpo(db)) throw new HttpError(409, 'modo_limpo', 'Desligue o modo limpo (Ajuda) para parear uma ponte.');
     void ligarPonte();
     return { ...pontes.gerarCodigo(a.workspaceId, a.userId), endereco: `http://127.0.0.1:${cfg.pontePort}/ponte/v1` };
+  });
+  // abrir a porta da ponte sem parear (um conector OAuth, como o do claude.ai, chega antes de existir a ponte)
+  app.post('/api/pontes/ligar', async (req) => {
+    soNoApp(req);
+    if (modoLimpo(db)) throw new HttpError(409, 'modo_limpo', 'Desligue o modo limpo (Ajuda) para ligar as pontes.');
+    await ligarPonte();
+    return { ok: true, ouvindo: ponteOuvindo, endereco: `http://127.0.0.1:${cfg.pontePort}` };
   });
   app.get('/api/pontes', async (req) => {
     const a = soNoApp(req);

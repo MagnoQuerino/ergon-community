@@ -34,6 +34,8 @@ const conexoes: Traducao<typeof pt> = {
   'pontes.semPinPendente': 'no PIN (confirm)',
   'pontes.trancado': 'Top level locked (5 wrong PINs).',
   'pontes.destrancar': 'Unlock',
+  'pontes.ligar': 'Turn on',
+  'pontes.oauth': 'MCP: {endereco}',
   'pontes.ajustes': 'Settings',
   'pontes.nivelTitulo': 'Freedom',
   'pontes.nivel.total': 'Full freedom',

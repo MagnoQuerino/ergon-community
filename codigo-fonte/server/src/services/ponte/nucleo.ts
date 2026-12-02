@@ -105,24 +105,42 @@ export class Pontes {
     const c = normalizarCodigo(x.codigo);
     const p = this.d.db.get<{ workspace_id: string; user_id: string; expira_em: string; usado_em: string | null }>('SELECT * FROM ponte_pareamentos WHERE codigo_hash = ?', sha(c));
     if (!p || p.usado_em || p.expira_em < now()) throw new HttpError(400, 'codigo', 'Código inválido ou vencido: gere outro no Ergon (Conexões › Pontes).');
+    return this.d.db.tx(() => {
+      this.d.db.run('UPDATE ponte_pareamentos SET usado_em = ? WHERE codigo_hash = ?', now(), sha(c));
+      return this.criar(p.workspace_id, p.user_id, x, de);
+    });
+  }
+
+  /**
+   * Uma ponte nova da pessoa (pelo código do app ou autorizada por OAuth): liberdade total; o grau máximo pede o PIN
+   * digitado; sem teclado (Alexa, carro), nasce "Sem PIN" — que só vale depois que a pessoa confirmar no app, com a
+   * senha e a frase (até lá, o grau máximo espera).
+   */
+  criar(ws: string, userId: string, x: { nome: string; tipo: TipoPonte; teclado?: boolean; faces?: Face[] }, de: string): { token: string; ponte: PontePublica } {
     const pid = id('pnt');
     const token = `ergp_${crypto.randomBytes(32).toString('base64url')}`;
     const teclado = x.teclado !== false;
     this.d.db.tx(() => {
-      this.d.db.run('UPDATE ponte_pareamentos SET usado_em = ? WHERE codigo_hash = ?', now(), sha(c));
-      // ponte nova: liberdade total; o grau máximo pede o PIN digitado; sem teclado (Alexa, carro), nasce "Sem PIN" — que só
-      // vale depois que a pessoa confirmar no app, com a senha e a frase (até lá, o grau máximo espera)
-      this.d.db.run(`INSERT INTO pontes (id, workspace_id, user_id, nome, tipo, teclado, nivel, grau_maximo, escopos, created_at, ultimo_uso, ultimo_de)
-        VALUES (?, ?, ?, ?, ?, ?, 'total', ?, ?, ?, ?, ?)`, pid, p.workspace_id, p.user_id, x.nome.trim().slice(0, 60) || 'Ponte', x.tipo, teclado ? 1 : 0,
-      teclado ? 'pin' : 'sem_pin', JSON.stringify(ESCOPOS), now(), now(), de);
+      this.d.db.run(`INSERT INTO pontes (id, workspace_id, user_id, nome, tipo, teclado, nivel, grau_maximo, escopos, created_at, ultimo_uso, ultimo_de, faces)
+        VALUES (?, ?, ?, ?, ?, ?, 'total', ?, ?, ?, ?, ?, ?)`, pid, ws, userId, x.nome.trim().slice(0, 60) || 'Ponte', x.tipo, teclado ? 1 : 0,
+      teclado ? 'pin' : 'sem_pin', JSON.stringify(ESCOPOS), now(), now(), de, JSON.stringify(x.faces ?? ['rest', 'eventos']));
       this.d.db.run('INSERT INTO ponte_tokens (token_hash, ponte_id, created_at) VALUES (?, ?, ?)', sha(token), pid, now());
     });
-    audit(this.d.db, this.d.bus, { workspaceId: p.workspace_id, actorType: 'user', actorId: p.user_id, action: 'ponte.pareada', targetType: 'ponte', targetId: pid,
+    audit(this.d.db, this.d.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: 'ponte.pareada', targetType: 'ponte', targetId: pid,
       evidence: { tipo: x.tipo, teclado, de }, result: `ponte "${x.nome}" pareada` });
-    this.registrar(p.workspace_id, pid, p.user_id, 'pareamento', { nome: x.nome, tipo: x.tipo, de }, 'ok');
-    this.ligar(p.workspace_id);
-    this.d.bus.publish(p.workspace_id, 'pontes.changed', {});
+    this.registrar(ws, pid, userId, 'pareamento', { nome: x.nome, tipo: x.tipo, de }, 'ok');
+    this.ligar(ws);
+    this.d.bus.publish(ws, 'pontes.changed', {});
     return { token, ponte: publica(this.ponte(pid)!) };
+  }
+  /** Um token novo para a ponte, sem registro de troca (a renovação do OAuth); o anterior para na hora. */
+  renovarToken(pid: string): string {
+    const token = `ergp_${crypto.randomBytes(32).toString('base64url')}`;
+    this.d.db.tx(() => {
+      this.d.db.run('UPDATE ponte_tokens SET revogado_em = ? WHERE ponte_id = ? AND revogado_em IS NULL', now(), pid);
+      this.d.db.run('INSERT INTO ponte_tokens (token_hash, ponte_id, created_at) VALUES (?, ?, ?)', sha(token), pid, now());
+    });
+    return token;
   }
 
   ponte(pid: string): PonteRow | undefined { return this.d.db.get<PonteRow>('SELECT * FROM pontes WHERE id = ?', pid); }

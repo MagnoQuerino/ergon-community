@@ -16,6 +16,7 @@ import type { AuthContext } from '../auth.ts';
 import { ESCOPOS, Pontes, TIPOS_DE_PONTE, publica, semPinValendo, type PonteRow } from './nucleo.ts';
 import type { PinsDaPonte } from './pin.ts';
 import type { Corpos } from './corpos.ts';
+import { registrarOAuth } from './oauth.ts';
 import { exigirFace, ligarWebSocket, registrarFaces } from './faces.ts';
 import { retrato, type Pendente } from './estado.ts';
 
@@ -37,6 +38,8 @@ export interface DepsServidorPonte {
   /** o freio da pessoa ("Ergon, bloquear sistema"), antes de qualquer agente ler o pedido */
   freio: (ws: string, userId: string, texto: string, detalhe: string) => 'bloqueou' | 'bloqueado' | null;
   corpos: Corpos;
+  /** OAuth (claude.ai, ChatGPT): confere usuário e senha do Ergon na tela "Autorizar" */
+  conferir: (usuario: string, senha: string) => Promise<{ userId: string; workspaceId: string }>;
   /** quanto esperar pela resposta do agente quando a ponte pede (falar com esperar, MCP, OpenAI); padrão 90 s */
   esperaMs?: number;
   versao?: string;
@@ -53,10 +56,16 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   app.addHook('onRequest', async (req) => {
     const host = String(req.headers.host ?? '').toLowerCase();
     if (!d.hosts.includes(host)) throw new HttpError(403, 'host', 'Endereço não permitido para a Ponte.');
-    if (req.headers.origin) throw new HttpError(403, 'origem', 'A Ponte não atende páginas da web.');
+    // a única página da web da ponte é a tela de autorizar do OAuth, que manda o formulário para ela mesma
+    const mesmaOrigem = req.method === 'POST' && req.url.split('?')[0] === '/oauth/autorizar' && [`http://${host}`, `https://${host}`].includes(String(req.headers.origin));
+    if (req.headers.origin && !mesmaOrigem) throw new HttpError(403, 'origem', 'A Ponte não atende páginas da web.');
     if (d.limpo() && req.url.split('?')[0] !== '/ponte/v1/compat') throw new HttpError(503, 'modo_limpo', 'O Ergon está no modo limpo (testar sem pontes e mods): as pontes voltam quando a pessoa desligar o modo limpo em Ajuda.');
   });
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
+    // MCP sem token: o cliente descobre o OAuth pelos metadados (RFC 9728)
+    if (err instanceof HttpError && err.status === 401 && req.url.startsWith('/ponte/v1/mcp')) {
+      reply.header('www-authenticate', `Bearer resource_metadata="${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${String(req.headers.host)}/.well-known/oauth-protected-resource"`);
+    }
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
     const e = err as { statusCode?: number; validation?: unknown; message: string };
     if (e.validation) return reply.status(400).send({ error: 'validacao', message: e.message });
@@ -309,6 +318,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   });
   app.post('/ponte/v1/corpo/desencarnar', async (req) => { const { p } = quem(req); d.pontes.exigir(p, 'corpo'); d.corpos.desencarnar(p); return { ok: true }; });
 
+  registrarOAuth(app, { db: d.db, pontes: d.pontes, conferir: d.conferir, hosts: d.hosts });
   registrarFaces(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' }, quem);
   ligarWebSocket(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' });
 

@@ -14,10 +14,12 @@ info:
       só em `/ponte/v2`. `GET /ponte/v1/compat` diz o que está ligado.
     - Os eventos estão em `asyncapi.yaml`.
     - Pedidos de grau máximo (pagamento, senha, apagar de vez) têm a classe marcada pelo Ergon (`grau`). Decidir um
-      cartão de grau máximo pela ponte pede o PIN digitado ou o "Sem PIN" escolhido no app (frente C da rc.51); até lá,
-      a rota recusa com `precisa_pin`.
+      cartão de grau máximo pela ponte pede a prova do PIN digitado, ou a ponte "Sem PIN" confirmada no app.
+    - Autenticação: o token `ergp_…` do pareamento, ou OAuth 2.1 (PKCE S256, registro dinâmico) para conectores como os
+      do claude.ai e do ChatGPT: `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource`,
+      `/oauth/registrar`, `/oauth/autorizar` e `/oauth/token`. Autorizar um aplicativo é parear uma ponte.
   license:
-    name: PolyForm Noncommercial 1.0.0 (o Ergon). A ponte que só fala com esta API é obra sua, com a licença que você quiser.
+    name: PolyForm Noncommercial 1.0.0 (o Ergon; veja LICENSE)
 servers:
   - url: http://127.0.0.1:8788
     description: O Ergon da pessoa, no mesmo computador

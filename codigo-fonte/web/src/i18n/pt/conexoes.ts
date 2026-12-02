@@ -33,6 +33,8 @@ const conexoes = {
   'pontes.semPinPendente': 'sem PIN (confirmar)',
   'pontes.trancado': 'Grau máximo trancado (5 PINs errados).',
   'pontes.destrancar': 'Destrancar',
+  'pontes.ligar': 'Ligar',
+  'pontes.oauth': 'MCP: {endereco}',
   'pontes.ajustes': 'Ajustes',
   'pontes.nivelTitulo': 'Liberdade',
   'pontes.nivel.total': 'Liberdade total',

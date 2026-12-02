@@ -43,7 +43,11 @@ export function PontesPanel() {
           <button type="button" className="btn btn--sm btn--ghost" onClick={() => setCodigo(null)}>{t('conexoes.pontes.fechar')}</button>
         </div>
       ) : (
-        <button type="button" className="btn btn--sm" onClick={() => void fazer(async () => setCodigo(await api.post('/api/pontes/codigo')))}>{t('conexoes.pontes.parear')}</button>
+        <div className="row row--wrap">
+          <button type="button" className="btn btn--sm" onClick={() => void fazer(async () => setCodigo(await api.post('/api/pontes/codigo')))}>{t('conexoes.pontes.parear')}</button>
+          {r.data && !r.data.ouvindo && <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post('/api/pontes/ligar'))}>{t('conexoes.pontes.ligar')}</button>}
+          {r.data?.ouvindo && <span className="muted small">{t('conexoes.pontes.oauth', { endereco: `http://127.0.0.1:${r.data.porta}/ponte/v1/mcp` })}</span>}
+        </div>
       )}
       {pontes.length > 0 && <ul className="ponte-lista">{pontes.map((p) => <PonteItem key={p.id} p={p} fazer={fazer} />)}</ul>}
       {pontes.length > 0 && (
