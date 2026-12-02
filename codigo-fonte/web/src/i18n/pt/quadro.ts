@@ -41,6 +41,8 @@ const quadro = {
   // os selos do card
   'selo.enviadaPorVoce': 'enviada por você',
   'selo.enviadaPorVoceDica': 'Você enviou das suas tarefas',
+  'selo.deFora': 'Veio de fora',
+  'selo.deForaDica': 'Criado de {origem}: o pedido não é seu',
   'selo.prioridade': 'prioridade',
   'selo.prioridadeDica': 'Prioridade: no topo da fila',
   'selo.estadoDica': 'Estado do trabalho: {estado}',

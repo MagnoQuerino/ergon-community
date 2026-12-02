@@ -204,7 +204,7 @@ export interface ProcessLimit {
 export interface TaskCard {
   id: string; number: number; column_id: string; agent_id: string | null; title: string; description: string; completed: number;
   completed_by: string | null; origin: string; is_fixture: number; revision: number; link_state: string | null; link_conflict: string | null; proposals: number;
-  external_assignee: string | null; parent_task_id: string | null; run_status: string | null; handoffs: number; is_help: number; team_number: number | null; team_agent_id: string | null;
+  external_assignee: string | null; parent_task_id: string | null; run_status: string | null; de_fora?: string | null; handoffs: number; is_help: number; team_number: number | null; team_agent_id: string | null;
   updated_at: string;
   /** prazo (AAAA-MM-DD) ou null */
   due_on: string | null;

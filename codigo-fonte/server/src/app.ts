@@ -67,6 +67,7 @@ import { McpProprios } from './services/mcp-proprio.ts';
 import { Recursos } from './services/recursos.ts';
 import { TETO_TEXTO, Transcricoes, ehAudio, foraDoTeto } from './services/transcricoes.ts';
 import { throttle, verifyTotp } from './security/factors.ts';
+import { selarCard } from './services/conexoes/marca.ts';
 import { BUILD, UpdateCheck, VERSION, anterioresParaVoltar, newer } from './version.ts';
 import { HermesVaultKeeper, type WorldRecoveryHooks, SESSION_DAYS_LOCKED, SESSION_DAYS_OPEN, applyLockChoice, canonicalHostHook, finishPasswordLogin, idleMinutes, protectInstance, registerSecurityRoutes, rpConfig, sessionDays } from './services/security.ts';
 import { Bus, audit } from './services/bus.ts';
@@ -566,6 +567,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     exigeFluxo: (run, acao) => fluxos.exige(run.workspace_id, tipoDaGestao(acao), fluxos.pedidoPor(run.workspace_id, run.conversation_id ?? null)),
     herdar: (run, taskId) => {
       const ok = db.run('UPDATE tasks SET origin_run_id = ? WHERE id = ? AND workspace_id = ? AND origin_run_id IS NULL', run.id, taskId, run.workspace_id).changes > 0;
+      if (ok) selarCard(db, run, taskId);
       // o card já vinha de outra execução: o que esta leu passa para ele (a próxima execução do card herda a marca)
       const l = ok ? null : conexoes.leu(run);
       if (l?.deFora) conexoes.marcar({ ...run, task_id: taskId }, { privado: l.privado, motivo: 'gestao/card' });

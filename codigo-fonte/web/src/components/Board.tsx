@@ -89,6 +89,7 @@ export function Board({ columns, tasks, view, editable, openId, onOpen, onMove, 
       <>
         {team && t.parent_audience === 'user' && <span className="badge badge--ok" title={tr('quadro.selo.enviadaPorVoceDica')}>{tr('quadro.selo.enviadaPorVoce')}</span>}
         {team && !!t.priority && !t.completed && !t.run_status && (!t.work_state || t.work_state === 'solicitada') && <span className="badge badge--pri" title={tr('quadro.selo.prioridadeDica')}><Icon name="flag" size={11} /> {tr('quadro.selo.prioridade')}</span>}
+        {t.de_fora && <span className="badge badge--warn" title={tr('quadro.selo.deForaDica', { origem: t.de_fora })}>{tr('quadro.selo.deFora')}</span>}
         {t.run_status && <span className="badge badge--warn">{runLabel(t.run_status)}</span>}
         {team && !t.run_status && t.work_state && !['solicitada', 'concluida'].includes(t.work_state) && (
           <span className={`badge ${DISPLAY_BADGE[displayOf(t.work_state)]}`} title={tr('quadro.selo.estadoDica', { estado: WORK_LABEL[t.work_state as WorkState] ?? t.work_state })}>{situacaoDe(t.work_state)}</span>

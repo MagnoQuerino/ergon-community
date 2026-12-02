@@ -34,7 +34,7 @@ interface Step { position: number; agentId: string; title: string; short?: strin
 /** o que a pessoa vê de cara (server/src/services/resumo-tarefa.ts): a situação e a frase exata do que decide */
 interface Resumo { situacao: { tom: string; texto: string }; faixa: { titulo: string; frase: string; itens: string[]; doAgente: string | null } }
 interface Detail {
-  task: { id: string; number: number; title: string; title_source?: 'pessoa' | 'equipe' | 'provisorio' | null; description: string; completed: number; completed_by: string | null; completed_at: string | null; column_id: string; agent_id: string | null; origin: string; is_fixture: number; revision: number; board_id: string; external_assignee: string | null; parent_task_id: string | null; due_on: string | null; priority?: number };
+  task: { id: string; number: number; title: string; title_source?: 'pessoa' | 'equipe' | 'provisorio' | null; description: string; completed: number; completed_by: string | null; completed_at: string | null; column_id: string; agent_id: string | null; origin: string; is_fixture: number; revision: number; board_id: string; external_assignee: string | null; parent_task_id: string | null; due_on: string | null; priority?: number; de_fora?: string | null };
   log: LogRow[];
   /** motivo do último envio ao aplicativo que falhou */
   envio?: string | null;
@@ -517,6 +517,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
             {voltar}
             <span className="muted" id={`task-title-${tk.id}`}>{t('tarefa.editavel.titulo', { numero: tk.number })}</span>
             <span className="badge">{mode === 'mirror' ? (SOURCE_LABEL[source ?? ''] ?? t('tarefa.origem.mirror')) : origemDoCard}</span>
+            {tk.de_fora && <span className="badge badge--warn" title={t('quadro.selo.deForaDica', { origem: tk.de_fora })}>{t('quadro.selo.deFora')}</span>}
             <span className="drawer__saved" role="status">{savedNow ? <><Icon name="check" size={12} /> {t('tarefa.salvo')}</> : ''}</span>
             {fechar}
           </header>

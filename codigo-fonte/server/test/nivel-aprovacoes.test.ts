@@ -25,6 +25,19 @@ describe('a regra das contas por nível', () => {
     assert.equal(decidir({ ...base, risco: 'organizar', ajuste: 'desligado', nivel: 'livre' }), 'recusar', 'o que ela desligou');
     assert.equal(decidir({ ...base, risco: 'organizar', sempreConfirma: true, nivel: 'livre' }), 'confirmar', 'cobrança que avisa o cliente na hora');
   });
+  test('rc.51 Livre ampliado: depois de ler de fora, o inofensivo segue; a rotina age pela pessoa, menos o que o e-mail manda', () => {
+    const livre = { ...base, nivel: 'livre' as const };
+    assert.equal(decidir({ ...livre, risco: 'organizar', leuDeFora: true }), 'direto', 'o e-mail vira tarefa');
+    assert.equal(decidir({ ...livre, risco: 'enviar', leuDeFora: true }), 'confirmar', 'responder ao remetente pede');
+    assert.equal(decidir({ ...livre, risco: 'apagar', leuDeFora: true }), 'confirmar');
+    assert.equal(decidir({ ...livre, risco: 'enviar', origem: 'rotina' }), 'direto', 'a rotina dela envia sem cartão');
+    assert.equal(decidir({ ...livre, risco: 'enviar', origem: 'rotina', leuDeFora: true, destinoDaRotina: true }), 'direto', 'o resumo vai ao canal configurado');
+    assert.equal(decidir({ ...livre, risco: 'enviar', origem: 'rotina', leuDeFora: true, destinoDaRotina: false }), 'confirmar', 'destino que só estava no e-mail');
+    assert.equal(decidir({ ...livre, risco: 'organizar', origem: 'rotina', leuDeFora: true, quadroForaDaRotina: true }), 'confirmar', 'quadro que ninguém configurou');
+    assert.equal(decidir({ ...livre, risco: 'organizar', origem: 'rotina', leuDeFora: true }), 'direto', 'o quadro da rotina');
+    assert.equal(decidir({ ...livre, risco: 'apagar', origem: 'rotina', protegida: true }), 'confirmar', 'pagamento e apagar de vez, na rotina também');
+    assert.equal(decidir({ ...base, risco: 'enviar', origem: 'rotina', nivel: 'equilibrado' }), 'confirmar', 'fora do Livre, rotina é de fora');
+  });
   test('equilibrado é o de antes; restrito pede para tudo que escreve, menos o que uma regra dela libera', () => {
     assert.equal(decidir({ ...base, risco: 'organizar', codigoLigado: true, nivel: 'equilibrado' }), 'confirmar');
     assert.equal(decidir({ ...base, risco: 'apagar', nivel: 'equilibrado' }), 'confirmar');

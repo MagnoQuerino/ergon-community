@@ -289,6 +289,16 @@ export class Conexoes {
     const achados = JSON.stringify(args).toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\+?\d[\d\s().-]{7,}\d/g) ?? [];
     return achados.every((d) => texto.includes(d.replace(/[\s().-]/g, '').replace(/^\+/, '')) || texto.includes(d));
   }
+  /**
+   * rc.51 (§1.1, vazamento por tarefa): o quadro, plano ou lista onde a rotina cria a tarefa está nas instruções dela?
+   * Texto lido de um e-mail privado num quadro compartilhado que ninguém configurou é mandar o conteúdo a outras pessoas.
+   */
+  private quadroNasInstrucoes(run: RunLike, args: Record<string, unknown>): boolean {
+    const m = /^routine-(.+)$/.exec(run.idempotency_key);
+    const cfg = (m ? this.db.get<{ config: string }>('SELECT r.config FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.id = ?', m[1])?.config ?? '' : '').toLowerCase();
+    const alvos = Object.entries(args).filter(([k, v]) => typeof v === 'string' && v.trim() && /plan|quadro|board|lista|list|projeto|project|bucket|canal|channel|pasta|folder/i.test(k)).map(([, v]) => String(v).trim().toLowerCase());
+    return alvos.every((a) => cfg.includes(a));
+  }
   private origemDoCard(taskId: string, fundo: number): Origem {
     if (fundo > 8) return 'fora';
     const t = this.db.get<{ origin: string; origin_run_id: string | null; parent_task_id: string | null }>('SELECT origin, origin_run_id, parent_task_id FROM tasks WHERE id = ?', taskId);
@@ -753,7 +763,7 @@ export class Conexoes {
     const desconhecidos = Object.keys(bruto).filter((n) => !(n in acao.params) && !vazio(bruto[n]));
     if (desconhecidos.length) return { ok: false, status: 'falhou', texto: `Parâmetro desconhecido: ${desconhecidos.map((n) => `"${clip(n, 40)}"`).join(', ')}. Os válidos em ${acao.id} são: ${Object.keys(acao.params).join(', ') || 'nenhum'}. Nada foi feito.` };
     const origem = this.origem(run);
-    const leuDeFora = this.leu(run).deFora;
+    const lido = this.leu(run); const leuDeFora = lido.deFora;
     // sala: o agente usa as conexões de quem pediu; as daqui, só se forem dela ou cedidas a ela (a auditoria registra o uso cedido)
     const sala = this.salaGuarda?.(run, riscoDe(acao, bruto), kind, acao.id) ?? null;
     if (sala && 'recusar' in sala) return { ok: false, status: 'falhou', texto: sala.recusar, desligada: true, marca: { risco: riscoDe(acao, bruto) } };
@@ -779,9 +789,10 @@ export class Conexoes {
     const regra = liberar ? null : this.regras.cobre(ws, [run, ...(run.juntas ?? [])], kind, acao.id, risco, codigo);
     const nivel = efeito.nivel;
     const destinoDaRotina = origem === 'rotina' && riscoDe(acao, args) === 'enviar' ? this.destinoNasInstrucoes(run, args) : false;
+    const quadroForaDaRotina = origem === 'rotina' && risco === 'organizar' && lido.privado && !this.quadroNasInstrucoes(run, bruto);
     // grau máximo numa ponte "Sem PIN" com liberdade total: sai só com o pedido da própria pessoa, sem nada de fora lido
     const grauLivre = !!acao.grau && efeito.grauSoComPedido && origem === 'pessoa' && !leuDeFora;
-    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: grauLivre ? false : !!acao.protegida || !!acao.grau, nivel, destinoDaRotina });
+    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: grauLivre ? false : !!acao.protegida || !!acao.grau, nivel, destinoDaRotina, quadroForaDaRotina });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
     if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null, acao.grau ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
     const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;

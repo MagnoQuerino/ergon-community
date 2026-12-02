@@ -34,7 +34,8 @@ export type Decisao = 'direto' | 'confirmar' | 'recusar';
 export type Ajuste = 'regra' | 'confirmar' | 'desligado';
 
 export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; liberarTudo: boolean; codigoLigado?: boolean; ajuste?: Ajuste; confirmarOrganizar?: boolean; regra?: boolean; sempreConfirma?: boolean; protegida?: boolean; nivel?: Nivel;
-  /** rotina: o destino do envio está nas instruções dela (não só no que ela leu) */ destinoDaRotina?: boolean }): Decisao {
+  /** rotina: o destino do envio está nas instruções dela (não só no que ela leu) */ destinoDaRotina?: boolean;
+  /** rotina, depois de ler conteúdo privado: a tarefa vai para um quadro que as instruções dela não nomeiam (vazamento) */ quadroForaDaRotina?: boolean }): Decisao {
   const origem: 'pessoa' | 'fora' | 'rotina' = x.origem === 'rotina' && x.nivel !== 'livre' ? 'fora' : x.origem;
   // a escolha da pessoa para esta conexão vale acima de tudo, inclusive de "Liberar tudo"
   if (x.ajuste === 'desligado') return 'recusar';
@@ -58,6 +59,7 @@ export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; l
   // vira tarefa, nunca vira ordem
   if (x.nivel === 'livre' && (origem === 'pessoa' || origem === 'rotina')) {
     if (!x.leuDeFora) return 'direto';
+    if (x.risco === 'organizar' && origem === 'rotina' && x.quadroForaDaRotina) return 'confirmar';
     if (x.risco === 'ler' || x.risco === 'organizar') return 'direto';
     if (x.risco === 'enviar' && origem === 'rotina' && x.destinoDaRotina) return 'direto';
     return 'confirmar';

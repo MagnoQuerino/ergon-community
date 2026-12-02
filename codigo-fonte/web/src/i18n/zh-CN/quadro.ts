@@ -39,6 +39,8 @@ const quadro: TraducaoParcial<typeof pt> = {
   'vazia.arraste': '没有任务。把卡片拖到这里。',
   'selo.enviadaPorVoce': '你发送的',
   'selo.enviadaPorVoceDica': '这是你从自己的任务中发送的',
+  'selo.deFora': '来自外部',
+  'selo.deForaDica': '由 {origem} 创建：不是你的请求',
   'selo.prioridade': '优先',
   'selo.prioridadeDica': '优先：排在队列最前',
   'selo.estadoDica': '工作状态：{estado}',

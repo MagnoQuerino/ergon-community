@@ -353,6 +353,17 @@ describe('rc.50 (item 3): nível livre na gestão', () => {
     assert.equal(depois.status, 'aguardando_confirmacao', depois.texto);
   });
 
+  test('rc.51: o card criado depois de ler conteúdo de fora nasce com o selo "veio de fora"', async () => {
+    const { sessao, run } = await conversar(coord, 'crie um card para o boleto do e-mail');
+    h.conexoes.marcar(h.db.get('SELECT * FROM runs WHERE id = ?', run) as never, { privado: true, motivo: 'gmail/ler' });
+    const r = await executar(sessao, 'tarefa.criar', { title: 'Pagar boleto' });
+    assert.equal(r.status, 'feita', r.texto);
+    const t = h.db.get<{ id: string; de_fora: string | null }>("SELECT id, de_fora FROM tasks WHERE workspace_id = ? ORDER BY number DESC LIMIT 1", s.workspaceId)!;
+    assert.equal(t.de_fora, 'gmail');
+    const quadro = (await req(h, 'GET', `/api/tasks/${t.id}`, s)).json;
+    assert.equal(quadro.task.de_fora, 'gmail');
+  });
+
   test('o dono muda o nível em Segurança; no restrito volta o cartão', async () => {
     assert.equal((await req(h, 'PUT', '/api/aprovacoes/nivel', s, { nivel: 'restrito' })).json.nivel, 'restrito');
     const { sessao } = await conversar(coord, 'crie o setor Contábil');
