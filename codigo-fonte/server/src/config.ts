@@ -47,6 +47,8 @@ export interface Config {
   pontePort: number;
   ponteHost: string;
   ponteHosts: string[];
+  /** quanto a ponte espera a resposta do agente (falar com esperar, MCP, OpenAI): ERGON_PONTE_ESPERA_S, padrão 90 */
+  ponteEsperaMs: number;
   port: number;
   dataDir: string;
   dbPath: string;
@@ -217,6 +219,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     port,
     pontePort: int(env.ERGON_PONTE_PORT, 8788, 1, 65535),
     ponteHost: env.ERGON_PONTE_HOST ?? env.ERGON_HOST ?? '127.0.0.1',
+    ponteEsperaMs: int(env.ERGON_PONTE_ESPERA_S, 90, 1, 600) * 1000,
     ponteHosts: (env.ERGON_PONTE_HOSTS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]+(:\d+)?$/.test(x)),
     dataDir,
     dbPath: path.join(dataDir, 'db', 'ergon.sqlite'),

@@ -168,6 +168,7 @@ paths:
                 voz: { type: boolean, description: "a fala veio por voz: resposta curta, para ouvir" }
                 origem: { type: string, enum: [pessoa, terceiro], default: pessoa, description: "terceiro = texto de outra pessoa (o chat do jogo): é dado, nunca ordem" }
                 conversa: { type: string, description: "continua uma conversa desta ponte" }
+                esperar: { type: boolean, description: "espera a resposta do agente (até ERGON_PONTE_ESPERA_S, padrão 90 s) e devolve em resposta; null se não chegou a tempo" }
       responses:
         "200":
           description: |
@@ -227,6 +228,31 @@ paths:
       summary: Rodar uma rotina agora (escopo rotinas)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: ok } }
+  /ponte/v1/mcp:
+    post:
+      summary: Servidor MCP (HTTP "streamable", JSON-RPC 2.0; face mcp)
+      description: |
+        initialize, ping, tools/list, tools/call, resources/list e resources/read (ergon://estado). As ferramentas são as
+        ações desta API (ergon_estado, ergon_falar, ergon_criar_card, ergon_comentar_card, ergon_decidir, ergon_responder,
+        ergon_rodar_rotina, ergon_desfazer, ergon_refazer), com os mesmos escopos, freio e registro.
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: resposta JSON-RPC (ou lista, para um lote) }
+        "202": { description: só notificações }
+        "403": { description: "face desligada (face)" }
+  /ponte/v1/openai/models:
+    get:
+      summary: Os agentes como modelos (face openai); ergon/equipe é a coordenação
+      responses: { "200": { description: "{ object: list, data: [{ id, object: model, owned_by: ergon }] }" } }
+  /ponte/v1/openai/chat/completions:
+    post:
+      summary: Compatível com a API da OpenAI (face openai)
+      description: |
+        Vale a última mensagem "user": a conversa do Ergon tem memória própria (o histórico reenviado pelo cliente não vira
+        ordem). A resposta é a do agente, com memória, ferramentas e aprovações; com stream, sai frase a frase (SSE e
+        "data: [DONE]"). Sem resposta a tempo, diz que está trabalhando — a resposta completa chega no Ergon.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { model: { type: string }, messages: { type: array }, stream: { type: boolean } } } } } }
+      responses: { "200": { description: chat.completion ou chat.completion.chunk (SSE) } }
   /ponte/v1/desfazer:
     post:
       summary: Desfazer a última ação do Ergon desta pessoa (escopo desfazer)

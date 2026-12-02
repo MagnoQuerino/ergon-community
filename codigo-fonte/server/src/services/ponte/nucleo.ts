@@ -12,6 +12,8 @@ import type { Db } from '../../db/db.ts';
 import { HttpError, id, now } from '../../lib/util.ts';
 import { audit, type Bus, type BusEvent } from '../bus.ts';
 import { estaBloqueado } from '../freio.ts';
+import { readLang } from '../prefs.ts';
+import { trechoParaFalar } from '../../../../shared/voz-curta.ts';
 
 export const TIPOS_DE_PONTE = ['jogo', 'robo', 'veiculo', 'assistente', 'outro'] as const;
 export type TipoPonte = (typeof TIPOS_DE_PONTE)[number];
@@ -33,6 +35,9 @@ export interface PontePublica {
   sem_pin_confirmado: boolean; grau_trancado: boolean; faces: Face[];
 }
 
+/** Para ouvir: sem a marcação de texto (negrito, títulos, listas, código, links viram só o texto). */
+export const semMarcacao = (t: string) => t.replace(/```[\s\S]*?```/g, ' ').replace(/`([^`]*)`/g, '$1').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)])\s+/gm, '').replace(/(\*\*|__|\*|_|~~)(\S[^*_~]*?\S|\S)\1/g, '$2').replace(/\|/g, ' ');
 const CODIGO_MS = 5 * 60_000;
 const EVENTOS_MS = 24 * 3600_000;
 const EVENTOS_MAX = 20_000;
@@ -75,7 +80,15 @@ export class Pontes {
   private readonly ouvindo = new Map<string, () => void>();
   private readonly pendentesVistos = new Map<string, Set<string>>();
   private readonly ditas = new Map<string, Set<string>>();
+  /** as conversas em que a pessoa falou por voz pela ponte (a resposta leva o trecho para falar) */
+  private readonly porVoz = new Set<string>();
+  marcarVoz(conversa: string, voz: boolean): void { if (voz) this.porVoz.add(conversa); else this.porVoz.delete(conversa); if (this.porVoz.size > 2000) this.porVoz.clear(); }
   constructor(d: DepsPontes) { this.d = d; }
+  get db(): Db { return this.d.db; }
+  /** Os agentes ativos (as faces OpenAI e MCP escolhem por id ou nome). */
+  agentes(ws: string): Array<{ id: string; name: string; coordinator: number }> {
+    return this.d.db.all<{ id: string; name: string; coordinator: number }>("SELECT id, name, coordinator FROM agents WHERE workspace_id = ? AND status = 'active' ORDER BY coordinator DESC, created_at", ws);
+  }
 
   // ---------- pareamento (o código nasce no app; a ponte troca pelo token)
   gerarCodigo(ws: string, userId: string): { codigo: string; expira_em: string } {
@@ -244,10 +257,18 @@ export class Pontes {
         vistas.add(m.id);
         const texto = String(m.content ?? '').replace(/\[\[[^\]]*\]\]/g, '').trim();
         if (!texto) continue;
-        this.gravarEvento(ws, pc.user_id, 'agente.disse', { conversa: d.conversationId, mensagem: m.id, agente: { id: m.agent_id, nome: m.name }, texto });
+        // pedido por voz (§9, ajuste 1): a resposta vem marcada e com o trecho curto para falar (o mesmo do modo voz do app)
+        const voz = this.porVoz.has(d.conversationId) ? { voz: true, fala: trechoParaFalar(semMarcacao(texto), readLang(this.d.db, pc.user_id) ?? 'pt-BR').texto } : {};
+        this.gravarEvento(ws, pc.user_id, 'agente.disse', { conversa: d.conversationId, mensagem: m.id, agente: { id: m.agent_id, nome: m.name }, texto, ...voz });
         this.registrar(ws, pc.ponte_id, pc.user_id, 'resposta', { conversa: d.conversationId, agente: m.name, texto: texto.slice(0, 4000) }, 'ok');
       }
       if (vistas.size > 200) this.ditas.set(d.conversationId, new Set([...vistas].slice(-100))); else this.ditas.set(d.conversationId, vistas);
+    } else if (e.type === 'initiative.said' && typeof d.conversationId === 'string' && typeof d.messageId === 'string') {
+      // o agente puxou conversa: a ponte da pessoa recebe e o corpo fala (só a dona da conversa)
+      const m = this.d.db.get<{ content: string; owner_user_id: string; agent_id: string; name: string }>(
+        `SELECT m.content, c.owner_user_id, c.agent_id, a.name FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN agents a ON a.id = c.agent_id WHERE m.id = ?`, d.messageId);
+      if (!m) return;
+      this.gravarEvento(ws, m.owner_user_id, 'agente.iniciativa', { conversa: d.conversationId, mensagem: d.messageId, agente: { id: m.agent_id, nome: m.name }, texto: String(m.content ?? '').replace(/\[\[[^\]]*\]\]/g, '').trim() });
     } else if (e.type === 'tasks.changed') {
       this.gravarEvento(ws, null, 'tarefa.mudou', { card: typeof d.id === 'string' ? d.id : null });
     } else if (e.type === 'decisions.changed' || e.type === 'proposals.changed') {

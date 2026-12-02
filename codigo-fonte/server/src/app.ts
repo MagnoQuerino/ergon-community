@@ -5,6 +5,7 @@ import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-apro
 import { ESCOPOS as ESCOPOS_PONTE, FACES as FACES_PONTE, Pontes, type EscopoPonte, type Face as FacePonte } from './services/ponte/nucleo.ts';
 import { servidorDaPonte } from './services/ponte/servidor.ts';
 import { PinsDaPonte } from './services/ponte/pin.ts';
+import { WebhooksDaPonte } from './services/ponte/webhooks.ts';
 import { bloquear, comandosDe, criarComando, desbloquear, estaBloqueado, freio, nomesDoFreio, removerComando } from './services/freio.ts';
 import { checkPassword } from './security/password.ts';
 import { tipoDaGestao } from './services/cartao-modelo.ts';
@@ -167,7 +168,7 @@ export interface AppDeps {
 export interface ErgonApp {
   app: FastifyInstance;
   /** rc.51 (simbiose): a Ponte (o núcleo e o servidor da porta própria) */
-  ponte: { pontes: Pontes; app: FastifyInstance };
+  ponte: { pontes: Pontes; app: FastifyInstance; webhooks: WebhooksDaPonte };
   executor: RunExecutor;
   /** Salas (rc.42): conversa em grupo com pessoas e agentes */
   salas: Salas;
@@ -631,6 +632,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   });
   const pontes = new Pontes({ db, bus, pendentes: pendentesDaPonte });
   const pinsDaPonte = new PinsDaPonte(db, bus);
+  const webhooksDaPonte = new WebhooksDaPonte({ db, bus, limpo: () => modoLimpo(db),
+    eventos: (ws, userId, desde, limite) => pontes.eventos(ws, userId, desde, limite), ultimo: (ws, userId) => pontes.eventos(ws, userId, null).proximo });
   // o nível da ponte vale para as ações pedidas na conversa dela (nivel-aprovacoes.ts, a tabela da ponte)
   conexoes.ponteDaConversa = (conv) => { const p = pontes.daConversa(conv); return p ? { nivel: p.nivel, grau_maximo: p.grau_maximo === 'sem_pin' && p.sem_pin_confirmado_em ? 'sem_pin' : 'pin' } : null; };
   const ponteApp = servidorDaPonte({
@@ -648,6 +651,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     },
     limpo: () => modoLimpo(db),
     pins: pinsDaPonte,
+    esperaMs: cfg.ponteEsperaMs,
+    versao: VERSION,
     freio: (ws, userId, texto, detalhe) => freio(db, bus, ws, userId, texto, 'ponte', detalhe),
     marcarTerceiro: (runId) => { const r = db.get<{ id: string; workspace_id: string; agent_id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, workspace_id, agent_id, conversation_id, task_id FROM runs WHERE id = ?', runId); if (r) conexoes.marcar(r, { privado: false, motivo: 'ponte/terceiro' }); },
   });
@@ -956,6 +961,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     timers.push(setInterval(() => { try { fluxos.verificarPrazos(); } catch { /* tenta na próxima volta */ } }, 5 * 60_000)); // lembrete e substituto dos fluxos de aprovação
     // rc.51: a Ponte só escuta com alguma ponte pareada (ou quando a pessoa gera um código)
     if (!modoLimpo(db)) pontes.ligarTodos();
+    timers.push(setInterval(() => { void webhooksDaPonte.entregar().catch(() => undefined); }, 3000)); // webhooks de saída das pontes
     if (pontes.temPontes()) void ligarPonte();
     // um motor por pessoa: quem não usa há algum tempo tem o motor desligado (volta quando precisar)
     if (motors.perPerson) timers.push(setInterval(() => void motors.stopIdle(), 10 * 60_000));
@@ -1965,6 +1971,27 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     bloquear(db, bus, a.workspaceId, a.userId, 'app: botão');
     reply.clearCookie(COOKIE, { path: '/' });
     return { ok: true, bloqueado: estaBloqueado(db, a.userId) };
+  });
+
+  // webhooks de saída (n8n, Node-RED, Home Assistant): o segredo da assinatura aparece uma vez, ao criar
+  app.get('/api/pontes/:id/webhooks', { schema: { params: idParams('pnt') } }, async (req) => {
+    const a = soNoApp(req); const p = pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id);
+    return { webhooks: webhooksDaPonte.listar(a.workspaceId, p.id) };
+  });
+  app.post('/api/pontes/:id/webhooks', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, required: ['url'], properties: { url: S.str(500, 8), eventos: { type: 'array', maxItems: 30, items: S.str(40, 1) } } } },
+  }, async (req) => {
+    const a = soNoApp(req); const p = pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id);
+    const b = req.body as { url: string; eventos?: string[] };
+    return webhooksDaPonte.criar(a.workspaceId, a.userId, p, b.url, b.eventos ?? []);
+  });
+  app.delete('/api/pontes/:id/webhooks/:wid', { schema: { params: { type: 'object', required: ['id', 'wid'], properties: { id: S.id('pnt'), wid: S.id('pwh') } } } }, async (req) => {
+    const a = soNoApp(req); const q = req.params as { id: string; wid: string };
+    pontes.dela(a.workspaceId, a.userId, q.id); webhooksDaPonte.remover(a.workspaceId, a.userId, q.id, q.wid); return { ok: true };
+  });
+  app.post('/api/pontes/:id/webhooks/:wid/religar', { schema: { params: { type: 'object', required: ['id', 'wid'], properties: { id: S.id('pnt'), wid: S.id('pwh') } } } }, async (req) => {
+    const a = soNoApp(req); const q = req.params as { id: string; wid: string };
+    pontes.dela(a.workspaceId, a.userId, q.id); webhooksDaPonte.religar(a.workspaceId, a.userId, q.id, q.wid); return { ok: true };
   });
 
   app.get('/api/pontes/registro', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { ponte: S.id('pnt') } } } }, async (req) => {
@@ -4148,6 +4175,6 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     });
   }
 
-  return { app, ponte: { pontes, app: ponteApp }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
+  return { app, ponte: { pontes, app: ponteApp, webhooks: webhooksDaPonte }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
 }
 

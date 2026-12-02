@@ -6,15 +6,29 @@ info:
     Os eventos que uma ponte recebe (escopo eventos:ler), por `GET /ponte/v1/eventos?desde=<id>` (lista ou SSE). Cada
     evento tem um id crescente: reconectar com `desde` não perde nem repete. Guardados por 24 horas. Campo desconhecido
     é ignorado; tipos novos podem aparecer (ignore o que não conhece).
+
+    Os mesmos eventos chegam por três caminhos (faces ligadas no app, Conexões › Pontes):
+    - SSE ou lista: `GET /ponte/v1/eventos?desde=<id>` (face eventos);
+    - WebSocket: `ws://127.0.0.1:8788/ponte/v1/ws?desde=<id>`, com `Authorization: Bearer ergp_…` (face websocket). A
+      primeira mensagem é `ponte.conectada`; mande "ping" e receba "pong". Fecha com 4401 (ponte removida), 4423 (pessoa
+      bloqueou o sistema), 4403 (face desligada) ou 4503 (modo limpo);
+    - webhooks de saída (face webhooks): POST do envelope para o endereço configurado no app, com
+      `Ergon-Assinatura: t=<segundos>,v1=hex(HMAC-SHA256(segredo, "<t>.<corpo>"))`, `Ergon-Evento` e `Ergon-Entrega`
+      (o id). Em ordem; falhou, tenta de novo com recuo; 10 falhas seguidas desligam o webhook.
 servers:
   local:
     host: 127.0.0.1:8788
     protocol: http
     pathname: /ponte/v1/eventos
+  localWs:
+    host: 127.0.0.1:8788
+    protocol: ws
+    pathname: /ponte/v1/ws
 channels:
   eventos:
     address: /ponte/v1/eventos
     messages:
+      agenteIniciativa: { $ref: "#/components/messages/agenteIniciativa" }
       agenteDisse: { $ref: "#/components/messages/agenteDisse" }
       tarefaMudou: { $ref: "#/components/messages/tarefaMudou" }
       aguardandoMudou: { $ref: "#/components/messages/aguardandoMudou" }
@@ -36,6 +50,15 @@ components:
         dados: { type: object }
         em: { type: string, format: date-time }
   messages:
+    agenteIniciativa:
+      name: agente.iniciativa
+      summary: Um agente puxou conversa com a pessoa (o corpo pode falar na hora — "chegou a resposta do fornecedor").
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties:
+              dados: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, agente: { type: object, properties: { id: { type: string }, nome: { type: string } } }, texto: { type: string } } }
     agenteDisse:
       name: agente.disse
       summary: Um agente respondeu numa conversa desta ponte (o texto já sem marcações internas).
