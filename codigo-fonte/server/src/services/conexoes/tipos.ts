@@ -1,4 +1,5 @@
-/**
+
+import type { Grau } from '../../../../shared/grau.ts';/**
  * Contrato das conexões: o que cada aplicativo sabe fazer, igual para todos. Um quadro de tarefas implementa
  * `EscritorTarefas` (o espelho e os agentes usam o mesmo código); e-mail, agenda, arquivos e conversas declaram `Acao`.
  * Toda ação diz o seu risco, e quem decide se ela vai direto ou pede confirmação é o sistema (regra.ts), nunca o modelo.
@@ -54,6 +55,12 @@ export interface Acao {
    * "Liberar tudo" e de qualquer regra aprovada (regra.ts). O texto é o motivo que o cartão mostra.
    */
   protegida?: string;
+  /**
+   * rc.51: a classe de grau máximo (shared/grau.ts): pagamento, senha ou apagar de vez. Ação com classe é sempre-protegida
+   * (como `protegida`) e o cartão, o agente, a aprovação por escopo e a ponte sabem qual é. O teste do catálogo confere que
+   * toda protegida tem classe e que a ação que escreve com nome de dinheiro, senha ou apagar de vez declara a dela.
+   */
+  grau?: Grau;
   params: Record<string, Param>;
   /** permissões da conta sem as quais a ação não funciona (para pedir a autorização certa) */
   escopos?: string[];

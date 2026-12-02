@@ -17,6 +17,7 @@ import { audit, type Bus } from './bus.ts';
 import { modeloDoCartao } from './cartao-modelo.ts';
 import { toCsv } from './csv.ts';
 import type { TipoCartao } from '../../../shared/cartao-modelo.ts';
+import type { Grau } from '../../../shared/grau.ts';
 
 export type Papel = 'owner' | 'admin' | 'editor' | 'viewer';
 /** Quem pode aprovar numa etapa: uma pessoa, ou qualquer pessoa com o papel (dono ⊂ admin ⊂ editor). */
@@ -35,7 +36,11 @@ export interface Fluxo {
   prazo?: { lembrarHoras?: number; subirHoras?: number; substituto?: string };
 }
 /** Que cartões a regra pega: os tipos (§13), quem pediu e o valor mínimo. Vazio = todos. */
-export interface Escopo { tipos?: TipoCartao[]; pedidoPor?: string[]; valorMin?: number }
+/**
+ * `graus` (rc.51): a classe de grau máximo (pagamento, senha, apagar de vez). É a "aprovação por escopo": "pagamentos que eu
+ * pedir → eu aprovo" é uma regra com graus ['pagamento'], pedidoPor [eu] e quem [eu]; vale no app, nos canais e nas pontes.
+ */
+export interface Escopo { tipos?: TipoCartao[]; pedidoPor?: string[]; valorMin?: number; graus?: Grau[] }
 
 /** Cartões que são resposta, não aprovação: ficam fora dos fluxos (pergunta, chave, senha, pedido de informação). */
 const FORA = new Set(['question', 'info_request', 'segredo', 'permission', 'handoff', 'canal_externo']);
@@ -151,7 +156,7 @@ export class FluxosAprovacao {
   }
 
   /** A regra que vale para um cartão: a mais específica entre as que cobrem o tipo, quem pediu e o valor. */
-  regraPara(ws: string, x: { tipo: TipoCartao; pedidoPor: string | null; valor: number | null }): { id: string; fluxo: Fluxo } | null {
+  regraPara(ws: string, x: { tipo: TipoCartao; pedidoPor: string | null; valor: number | null; grau?: Grau | null }): { id: string; fluxo: Fluxo } | null {
     let melhor: { id: string; fluxo: Fluxo; peso: number } | null = null;
     for (const r of this.regras(ws)) {
       if (!r.ativo) continue;
@@ -159,14 +164,15 @@ export class FluxosAprovacao {
       if (e.tipos?.length && !e.tipos.includes(x.tipo)) continue;
       if (e.pedidoPor?.length && (!x.pedidoPor || !e.pedidoPor.includes(x.pedidoPor))) continue;
       if (e.valorMin !== undefined && (x.valor === null || x.valor < e.valorMin)) continue;
-      const peso = (e.tipos?.length ? 1 : 0) + (e.pedidoPor?.length ? 1 : 0) + (e.valorMin !== undefined ? 1 + e.valorMin / 1e9 : 0);
+      if (e.graus?.length && (!x.grau || !e.graus.includes(x.grau))) continue;
+      const peso = (e.tipos?.length ? 1 : 0) + (e.pedidoPor?.length ? 1 : 0) + (e.valorMin !== undefined ? 1 + e.valorMin / 1e9 : 0) + (e.graus?.length ? 1 : 0);
       if (!melhor || peso > melhor.peso) melhor = { id: r.id, fluxo: r.fluxo, peso };
     }
     return melhor ? { id: melhor.id, fluxo: melhor.fluxo } : null;
   }
   /** O nível Livre não pula o que a empresa exige: há fluxo para este tipo de cartão, pedido por esta pessoa? */
-  exige(ws: string, tipo: TipoCartao, pedidoPor: string | null, valor: number | null = null): boolean {
-    return !!this.regraPara(ws, { tipo, pedidoPor, valor });
+  exige(ws: string, tipo: TipoCartao, pedidoPor: string | null, valor: number | null = null, grau: Grau | null = null): boolean {
+    return !!this.regraPara(ws, { tipo, pedidoPor, valor, grau });
   }
 
   // ---- o fluxo de um cartão --------------------------------------------------------------------------------
@@ -208,7 +214,8 @@ export class FluxosAprovacao {
     const c = this.cartao(ws, pid);
     if (!c || c.status !== 'proposed' || FORA.has(c.kind)) return null;
     const pedidoPor = this.pedidoPor(ws, c.conversation_id);
-    const regra = this.regraPara(ws, { tipo: modeloDoCartao(this.d.db, c).tipo, pedidoPor, valor: this.valor(c.kind, c.payload) });
+    const modelo = modeloDoCartao(this.d.db, c);
+    const regra = this.regraPara(ws, { tipo: modelo.tipo, pedidoPor, valor: this.valor(c.kind, c.payload), grau: modelo.grau ?? null });
     if (!regra) return null;
     this.d.db.run(`INSERT OR IGNORE INTO etapas_aprovacao (proposal_id, workspace_id, origem, regra_id, fluxo, pedido_por, etapa, estado, etapa_desde, created_at) VALUES (?, ?, 'regra', ?, ?, ?, 0, 'aberto', ?, ?)`,
       pid, ws, regra.id, JSON.stringify(regra.fluxo), pedidoPor, now(), now());

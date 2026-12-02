@@ -8,7 +8,8 @@
  * cartão: o servidor monta.
  */
 import type { Db } from '../db/db.ts';
-import { selosDoKind, tipoDoKind, type ModeloCartao, type SeloCartao, type TipoCartao } from '../../../shared/cartao-modelo.ts';
+import { ehGrau, grauDoComando, type Grau } from '../../../shared/grau.ts';
+import { grauDoKind, selosDoKind, tipoDoGrau, tipoDoKind, type ModeloCartao, type SeloCartao, type TipoCartao } from '../../../shared/cartao-modelo.ts';
 
 export type { ModeloCartao, TipoCartao } from '../../../shared/cartao-modelo.ts';
 export type Selo = SeloCartao;
@@ -38,20 +39,22 @@ export function modeloDoCartao(db: Db, x: { kind: string; summary: string; paylo
   let p: Record<string, unknown> = {};
   try { p = x.payload ? JSON.parse(x.payload) as Record<string, unknown> : {}; } catch { p = {}; }
   const ls = linhas(x.summary);
-  const base = (tipo: TipoCartao, titulo: string, topicos: string[], selos: Selo[] = []): ModeloCartao => ({
-    tipo, titulo: curto(titulo, TITULO_MAX), topicos: topicos.map((t) => curto(t, TOPICO_MAX)).filter(Boolean).slice(0, TOPICOS_MAX), selos,
+  const base = (tipo: TipoCartao, titulo: string, topicos: string[], selos: Selo[] = [], grau: Grau | null = null): ModeloCartao => ({
+    tipo: grau ? tipoDoGrau(grau) : tipo, titulo: curto(titulo, TITULO_MAX), topicos: topicos.map((t) => curto(t, TOPICO_MAX)).filter(Boolean).slice(0, TOPICOS_MAX),
+    // rc.51: pedido de grau máximo leva a classe e o selo, sempre
+    selos: grau && !selos.includes('grauMaximo') ? [...selos, 'grauMaximo'] : selos, ...(grau ? { grau } : {}),
   });
 
   if (x.kind === 'conexao') {
     // o payload: { conexao, conta, detalhe, resumo, porque, acaoId }; o risco e a origem estão na linha da ação
-    const a = typeof p.acaoId === 'string' ? db.get<{ risco: string; origem: string; leu_de_fora: number }>('SELECT risco, origem, leu_de_fora FROM conexao_acoes WHERE id = ?', p.acaoId) : undefined;
+    const a = typeof p.acaoId === 'string' ? db.get<{ risco: string; origem: string; leu_de_fora: number; grau: string | null }>('SELECT risco, origem, leu_de_fora, grau FROM conexao_acoes WHERE id = ?', p.acaoId) : undefined;
     const tipo: TipoCartao = a?.risco === 'enviar' ? 'envio' : a?.risco === 'apagar' ? 'apagar' : 'conta';
     const selos: Selo[] = [a?.origem === 'pessoa' ? 'pedidoSeu' : 'iniciativa'];
     if (a?.leu_de_fora) selos.push('deFora');
     if (a?.risco === 'enviar') selos.push('envia');
     if (a?.risco === 'apagar') selos.push('apaga');
     const detalhe = String(p.detalhe ?? '').split(/\s·\s|\n/).filter(Boolean);
-    return base(tipo, String(p.resumo ?? ls.at(-1) ?? ''), [[p.conexao, p.conta].filter(Boolean).join(' · '), ...detalhe, p.porque ? `Pede porque ${p.porque}` : ''].map(String), selos);
+    return base(tipo, String(p.resumo ?? ls.at(-1) ?? ''), [[p.conexao, p.conta].filter(Boolean).join(' · '), ...detalhe, p.porque ? `Pede porque ${p.porque}` : ''].map(String), selos, ehGrau(a?.grau) ? a!.grau as Grau : null);
   }
   if (x.kind === 'gestao') {
     // "Aristóteles quer: Criar um agente." e uma linha por campo; o fim ("Nada muda até você aplicar.") sai
@@ -67,11 +70,12 @@ export function modeloDoCartao(db: Db, x: { kind: string; summary: string; paylo
     // a etiqueta que o cartão mostra (aprovacao-cartao.ts) vira o selo e escolhe o ícone
     const calcula = /só calcula/.test(x.summary) || r === 'calcula';
     if (calcula) selos.push('soCalcula');
-    return base(calcula ? 'calculo' : 'programa', resumo, ls.slice(1), selos);
+    const grau = ehGrau(p.grau) ? p.grau : grauDoComando(String(p.comando ?? ''));
+    return base(calcula ? 'calculo' : 'programa', resumo, ls.slice(1), selos, grau);
   }
   const tipo = tipoDoKind(x.kind);
   // o resto: a primeira linha é o título; as outras (ou as partes separadas por " · ") são os tópicos
   const [primeira = '', ...resto] = ls;
   const [titulo, ...partes] = primeira.split(/\s+—\s+|\s·\s/);
-  return base(tipo, titulo, [...partes, ...resto], selosDoKind(x.kind));
+  return base(tipo, titulo, [...partes, ...resto], selosDoKind(x.kind), grauDoKind(x.kind));
 }

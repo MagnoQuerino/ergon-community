@@ -30,6 +30,7 @@ import { HttpError, clip } from '../lib/util.ts';
 import type { AuthContext } from './auth.ts';
 import { audit, type Bus } from './bus.ts';
 import { getSetting, setSetting } from './sectors.ts';
+import { APAGAR_DE_VEZ, type Grau } from '../../../shared/grau.ts';
 
 // ---------------------------------------------------------------------------------------------- política (pura)
 
@@ -49,11 +50,8 @@ const SEGREDO = [
   /\b(?:sk|pk|rk)[-_](?:live|test|proj)?[-_]?[A-Za-z0-9]{16,}/, /\bgh[pousr]_[A-Za-z0-9]{20,}/, /\bglpat-[A-Za-z0-9_-]{20,}/,
   /\bAKIA[0-9A-Z]{16}\b/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bxox[abpr]-[A-Za-z0-9-]{10,}/, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
 ];
-const APAGAR_DE_VEZ = [
-  /\brm\s+(?:-[a-z]*[rf][a-z]*\s+)+/i, /\bdel\s+(?:\/[a-z]\s*)*\/[fsq]\b/i, /\brmdir\s+\/s\b/i, /\brd\s+\/s\b/i, /\bformat(?:\.com)?\s+[a-z]:/i,
-  /\bRemove-Item\b[^\n]*-(?:Recurse|Force)\b/i, /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b/i, /\bTRUNCATE\s+TABLE\b/i, /\bshred\b/i, /\bmkfs(?:\.\w+)?\b/i,
-  /\bdd\s+[^\n]*of=\/dev\//i, /\bgit\s+push\b[^\n]*(?:--force|\s-f\b)/i, /\bgh\s+repo\s+delete\b/i, /\bglab\s+repo\s+delete\b/i,
-];
+// rc.51: a lista é a mesma do terminal e dos cartões (shared/grau.ts)
+
 const PAGAMENTO = [/\b(?:cvv|cvc|c[oó]digo de seguran[cç]a)\b/i];
 const COFRE_DE_SENHAS = /1password|bitwarden|keepass|lastpass|dashlane|enpass|proton\s*pass|keychain|acesso [àa]s chaves|gerenciador de senhas|password manager|credential manager|gerenciador de credenciais|seahorse/i;
 
@@ -84,6 +82,9 @@ const combo = (keys: string) => new Set(keys.toLowerCase().split(/\s*[+-]\s*/).m
  * O que a ação é. protegida = o motivo (sempre pede o clique da pessoa, acima de "Liberar tudo" e do acesso total).
  * Os padrões olham só o que o agente mandou; o texto não vai a registro nenhum.
  */
+/** rc.51: a classe de grau máximo de uma protegida do computador (shared/grau.ts). */
+export const grauDaProtecao = (p: string | null | undefined): Grau | null => (p === 'pagamento' ? 'pagamento' : p === 'segredo' ? 'senha' : p === 'apagar' ? 'apagar_de_vez' : null);
+
 export function classificar(acao: Acao, args: Record<string, unknown>): { leitura: boolean; protegida: string | null } {
   if (LEITURA.has(acao)) return { leitura: true, protegida: null };
   const texto = typeof args.text === 'string' ? args.text : typeof args.value === 'string' ? args.value : '';
@@ -388,7 +389,7 @@ export class Computador {
       liberarTudo: this.d.liberarTudo(a.workspaceId, a.userId), administra: a.role === 'owner',
       controle: c?.quem ?? 'agente', motivo: c?.motivo ?? null,
       emUso: uso && uso.workspaceId === a.workspaceId ? { agente: uso.agente, desde: new Date(uso.desde).toISOString(), resumo: uso.resumo } : null,
-      pedidos: [...this.pedidos.values()].filter((p) => p.userId === a.userId && p.workspaceId === a.workspaceId).map((p) => ({ id: p.id, tipo: p.tipo, recurso: 'computador' as const, agente: p.agente, resumo: p.resumo, protegida: p.protegida })),
+      pedidos: [...this.pedidos.values()].filter((p) => p.userId === a.userId && p.workspaceId === a.workspaceId).map((p) => ({ id: p.id, tipo: p.tipo, recurso: 'computador' as const, agente: p.agente, resumo: p.resumo, protegida: p.protegida, grau: grauDaProtecao(p.protegida) })),
     };
   }
 

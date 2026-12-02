@@ -41,8 +41,11 @@ export function CartaoModelo({ id, kind, summary, modelo, status, resultado, met
       {aberto && m.topicos.length > 0 && (
         <ul className="cmod__topicos">{m.topicos.map((x, i) => <li key={i}>{x}</li>)}</ul>
       )}
-      {aberto && m.selos.length > 0 && (
-        <div className="cmod__selos">{m.selos.map((s) => <span key={s} className={`badge cmod__s cmod__s--${TOM_DO_SELO[s]}`}>{t(`conversas.cartao.selo.${s}`)}</span>)}</div>
+      {aberto && (m.selos.length > 0 || m.grau) && (
+        <div className="cmod__selos">
+          {m.grau && <span className="badge cmod__s cmod__s--perigo">{t(`conversas.cartao.grau.${m.grau}`)}</span>}
+          {m.selos.map((s) => <span key={s} className={`badge cmod__s cmod__s--${TOM_DO_SELO[s]}`}>{t(`conversas.cartao.selo.${s}`)}</span>)}
+        </div>
       )}
       {fluxo && <TrilhaDoFluxo fluxo={fluxo} />}
       {aberto && (esperaOutros ? <p className="cmod__espera">{t('conversas.fluxo.espera', { nomes: fluxo!.faltam.join(', ') })}</p> : acoes)}

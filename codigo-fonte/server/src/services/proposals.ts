@@ -5,6 +5,7 @@
  *   [[mover agente="Fídias" setor="Comunicação"]]
  *   [[novo-agente nome="Temístocles" papel="Vendas e propostas comerciais" setor="automático"]]
  */
+import type { Grau } from '../../../shared/grau.ts';
 import { modeloDoCartao, type ModeloCartao } from './cartao-modelo.ts';
 import { modeloDaTarefa } from './resumo-tarefa.ts';
 import type { Db } from '../db/db.ts';
@@ -78,7 +79,7 @@ export type Proposal =
    * aprovação nativa (rc.27, aprovacoes.ts): o motor parou o turno pedindo a sua aprovação para um comando de risco
    * (approval.request); pedido = o id do pedido no motor
    */
-  | { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true }
+  | { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true; grau?: Grau | null }
   /**
    * gestão pelo coordenador (rc.29, gestao.ts): uma mudança de configuração que ele pediu pela ferramenta de gestão. O
    * clique roda a MESMA rota da tela, com a sessão de quem clicou; resumo: o que muda, em linguagem simples

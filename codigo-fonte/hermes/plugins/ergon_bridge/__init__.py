@@ -4482,13 +4482,18 @@ def _mcp_gate(tool_name: str, pol: dict[str, Any], args: Any = None) -> dict[str
     # a classe que a pessoa escolheu no Ergon (aplicativos conectados por ela, rc.29); sem escolha, a sugestão pelo nome
     tipos = mcp.get("tipos") if isinstance(mcp.get("tipos"), dict) else {}
     tipo = tipos.get(tool_name) or _mcp_tipo(ferramenta)
-    if tipo == "leitura":
+    # rc.51: grau máximo (pagamento, senha, apagar de vez) pede o sim da pessoa toda vez, com a classe no cartão; ler uma
+    # senha também (o agente veria o segredo)
+    grau = _mcp_grau(ferramenta)
+    if tipo == "leitura" and grau != "senha":
         return None
     escrita = {re.sub(r"[^A-Za-z0-9_]", "_", str(x)) for x in (mcp.get("escrita") or [])}
     if servidor not in escrita:
         return {"action": "block", "message": (
             f"O conector '{servidor}' está só para consulta no Ergon: '{ferramenta}' muda dados e a pessoa ainda não liberou a escrita nele. "
             "Não tente outro caminho: diga em uma frase o que você ia fazer e que ela pode liberar a escrita desse conector em Conexões › Mais aplicativos.")}
+    if grau:
+        return _mcp_pedir_envio(tool_name, servidor, ferramenta, args, grau)
     if tipo == "envio":
         # enviar em nome da pessoa (mensagem, e-mail, publicação, convite): o portão de aprovação do motor segura o turno e o
         # Ergon mostra o cartão com o pedido inteiro (services/aprovacoes.ts, regra "ergon_mcp_"). A chave da regra leva a
@@ -4514,9 +4519,16 @@ def _mcp_pedido(args: Any) -> str:
     return texto
 
 
-def _mcp_pedir_envio(tool_name: str, servidor: str, ferramenta: str, args: Any) -> dict[str, Any]:
+_GRAU_FRASE = {"pagamento": "Pagamento", "senha": "Senha ou chave", "apagar_de_vez": "Apagar de vez"}
+
+
+def _mcp_pedir_envio(tool_name: str, servidor: str, ferramenta: str, args: Any, grau: str | None = None) -> dict[str, Any]:
     pedido = _mcp_pedido(args)
     conf = hashlib.sha256(f"{tool_name}\n{pedido}".encode("utf-8", "replace")).hexdigest()[:24]
+    if grau:
+        # a classe vai na chave da regra: o Ergon marca o cartão com ela (services/aprovacoes.ts)
+        return {"action": "approve", "rule_key": f"ergon_mcp_{grau}_{conf}",
+                "message": f"{_GRAU_FRASE[grau]} (grau máximo) pelo aplicativo '{servidor}' ({ferramenta}):\n{pedido}"}
     return {"action": "approve", "rule_key": f"ergon_mcp_{conf}",
             "message": f"Enviar em seu nome pelo aplicativo '{servidor}' ({ferramenta}):\n{pedido}"}
 
@@ -4529,6 +4541,27 @@ _MCP_ENVIO = frozenset({"send", "reply", "forward", "post", "publish", "share", 
 # o que a descrição de uma ferramenta diz que ela faz (só endurece a sugestão: nunca transforma escrita em consulta)
 _MCP_DESC_ENVIO = re.compile(r"\b(sends?|replies|reply to|forwards?|publish(es)?|posts? (a|an|the|new)|envia|responde|publica|encaminha)\b", re.I)
 _MCP_DESC_ESCRITA = re.compile(r"\b(creates?|updates?|deletes?|removes?|modif(y|ies)|writes?|archives?|moves?|cria|atualiza|apaga|exclui|remove|altera|grava)\b", re.I)
+
+
+# rc.51: as classes de grau máximo (pagamento, senha, apagar de vez) pelo nome da ferramenta: as MESMAS listas de
+# shared/grau.ts (PALAVRAS_DO_GRAU e LEITURA); o teste do servidor shared-grau confere que são iguais.
+_GRAU_PALAVRAS = {
+    "pagamento": ("pay", "payment", "payout", "pagar", "pagamento", "pix", "boleto", "bank_transfer", "wire_transfer", "transfer_money", "transferir_dinheiro", "transferencia_bancaria", "withdraw", "saque", "sacar", "refund", "reembolso", "estorno", "charge", "cobranca", "cobrar", "invoice_send", "send_invoice", "enviar_fatura", "checkout", "purchase", "comprar", "compra", "create_order", "criar_pedido",),
+    "senha": ("password", "senha", "passwd", "secret", "segredo", "credential", "credencial", "api_key", "apikey", "access_token", "private_key", "chave_privada", "vault", "cofre", "keychain", "2fa", "otp", "mfa",),
+    "apagar_de_vez": ("purge", "permanent", "permanently", "apagar_de_vez", "excluir_de_vez", "destroy", "wipe", "empty_trash", "esvaziar_lixeira", "hard_delete", "delete_forever", "delete_repository", "drop_table", "drop_database", "truncate_table", "format_disk", "apagar_repositorio",),
+}
+_GRAU_LEITURA = re.compile(r"_(list|get|read|search|find|fetch|show|lista|listar|ler|buscar|consultar|ver|obter)_")
+
+
+def _mcp_grau(ferramenta: str) -> str | None:
+    """A classe de grau máximo da ferramenta pelo nome; ler pagamentos ou o que se apagaria é consulta, ler senha não."""
+    texto = "_" + "_".join(_mcp_palavras(ferramenta)) + "_"
+    tokens = set(_mcp_palavras(ferramenta))
+    consulta = bool(_GRAU_LEITURA.search(texto))
+    for g in ("apagar_de_vez", "pagamento", "senha"):
+        if any((f"_{x}_" in texto) if "_" in x else (x in tokens) for x in _GRAU_PALAVRAS[g]):
+            return None if consulta and g != "senha" else g
+    return None
 
 
 def _mcp_palavras(ferramenta: str) -> list[str]:

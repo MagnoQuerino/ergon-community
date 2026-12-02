@@ -3,6 +3,7 @@
  * a conexão está ligada e autorizada, aplica a regra (regra.ts), registra, evita repetir e guarda o que espera confirmação.
  * Credenciais nunca saem daqui; o motor recebe só o resultado.
  */
+import { NOME_DO_GRAU, type Grau } from '../../../../shared/grau.ts';
 import { lerNivel, type Nivel } from '../nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../../db/db.ts';
@@ -130,7 +131,7 @@ export class Conexoes {
    */
   canalExterno: ((conversationId: string | null, risco: Risco, nivel?: Nivel) => 'recusar' | 'confirmar' | null) | null = null;
   /** rc.50 (item 14): a empresa exige fluxo de aprovação para este tipo de ação: nem o Livre, nem "liberar tudo", nem a regra pessoal pulam o cartão */
-  exigeFluxo: ((ws: string, risco: Risco, conversationId: string | null) => boolean) | null = null;
+  exigeFluxo: ((ws: string, risco: Risco, conversationId: string | null, grau: Grau | null) => boolean) | null = null;
   /** a trava das Salas (services/salas): numa execução de sala, as conexões daqui são de quem pediu, ou cedidas a ele */
   salaGuarda: ((run: RunRow, risco: Risco, conexao: string, acao: string) => { recusar: string } | { seguir: true } | null) | null = null;
   constructor(d: ConexoesDeps) {
@@ -757,9 +758,9 @@ export class Conexoes {
     // que podem ter chamado (as que dividem a sessão)
     const regra = liberar ? null : this.regras.cobre(ws, [run, ...(run.juntas ?? [])], kind, acao.id, risco, codigo);
     const nivel = lerNivel(this.db, ws);
-    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida, nivel });
+    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida || !!acao.grau, nivel });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
-    if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
+    if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null, acao.grau ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
     const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;
     if (externo === 'recusar') return { ok: false, status: 'falhou', texto: 'Este pedido chegou por um canal externo de quem tem papel de leitura neste workspace: nada foi feito. Conte isso à pessoa; não tente outro caminho.', desligada: true, marca: { risco } };
     if (externo === 'confirmar') { decisao = 'confirmar'; obriga = obriga ?? 'o pedido chegou por um canal externo (celular): confirme aqui no Ergon'; }
@@ -923,11 +924,11 @@ export class Conexoes {
     const rowId = id('cxa');
     // o cartão guarda também a marca da credencial (o clique confere) e o alvo lido (o que a pessoa lê no resultado)
     const espera = status === 'pendente';
-    this.db.run(`INSERT INTO conexao_acoes (id, workspace_id, run_id, agent_id, user_id, conversation_id, task_id, conexao, conta, credencial, acao, risco, origem, leu_de_fora, decisao, status, args, resumo, alvo, resultado, erro, dedupe, ms, regra_id, created_at, integracao_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    this.db.run(`INSERT INTO conexao_acoes (id, workspace_id, run_id, agent_id, user_id, conversation_id, task_id, conexao, conta, credencial, acao, risco, origem, leu_de_fora, decisao, status, args, resumo, alvo, resultado, erro, dedupe, ms, regra_id, created_at, integracao_id, grau)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       rowId, ws, b.run?.id ?? null, b.run?.agent_id ?? null, b.userId, b.run?.conversation_id ?? null, b.run?.task_id ?? null, b.kind, this.db.seal(ws, this.contaDe(ws, b.kind, b.conta)),
       this.db.seal(ws, espera ? this.credencialDe(ws, b.kind, b.conta) : null), b.acao.id, b.risco, b.origem, b.leuDeFora ? 1 : 0, b.decisao, status,
-      this.db.seal(ws, JSON.stringify(b.args)), this.db.seal(ws, clip(b.acao.resumo(b.mostrar ?? b.args), 6000)), this.db.seal(ws, espera && b.alvo ? clip(b.alvo, 2000) : null), resultado, erro, dedupe, x.ms ?? null, espera ? null : b.regra?.id ?? null, now(), b.integracaoId ?? null);
+      this.db.seal(ws, JSON.stringify(b.args)), this.db.seal(ws, clip(b.acao.resumo(b.mostrar ?? b.args), 6000)), this.db.seal(ws, espera && b.alvo ? clip(b.alvo, 2000) : null), resultado, erro, dedupe, x.ms ?? null, espera ? null : b.regra?.id ?? null, now(), b.integracaoId ?? null, b.acao.grau ?? null);
     return rowId;
   }
 
@@ -944,7 +945,7 @@ export class Conexoes {
     const volta = b.run?.task_id ? 'quando ela decidir, o resultado entra no histórico deste card e o card volta para você continuar'
       : b.run?.conversation_id ? 'quando ela decidir, você recebe o resultado nesta conversa e continua'
       : 'o resultado não volta para você: termine o que puder sem esta ação e diga que ela ficou esperando a pessoa';
-    return { ok: true, status: 'aguardando_confirmacao', texto: `A ação espera o clique da pessoa num cartão com todos os detalhes. Diga isso em uma frase e não repita a ação: ${volta}.`,
+    return { ok: true, status: 'aguardando_confirmacao', texto: `${b.acao.grau ? `É grau máximo (${NOME_DO_GRAU[b.acao.grau]}): ` : ''}A ação espera o clique da pessoa num cartão com todos os detalhes. Diga isso em uma frase${b.acao.grau ? ', com a classe,' : ''} e não repita a ação: ${volta}.`,
       ...(cartao ? { cartao, resumo: clip(`${integrationDef(b.kind)!.name}${this.variasContas(b.ws, b.kind) ? ` (pela conta ${this.rotuloDaConta(b.ws, b.kind, b.conta) ?? 'principal'})` : ''}: ${b.acao.resumo(b.mostrar ?? b.args)}`, 900) } : {}) };
   }
 

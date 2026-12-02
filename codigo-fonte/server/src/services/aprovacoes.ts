@@ -16,6 +16,7 @@
  * depois, o comando fica aprovado para a mesma conversa (ou card) por PREVIA_VALE_MS e o agente recebe a continuação para
  * rodar de novo; o pedido seguinte do motor sai aprovado sem outro cartão. Nada do trabalho se perde.
  */
+import { NOME_DO_GRAU, ehGrau, grauDoComando, type Grau } from '../../../shared/grau.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../db/db.ts';
 import { HttpError, clip, id, notFound, now } from '../lib/util.ts';
@@ -37,7 +38,8 @@ const CARTAO_DO_ERGON = /^plugin_rule:ergon_(apr_[0-9a-f]{32})$/;
  * Enviar em nome da pessoa por um aplicativo conectado (MCP, rc.29): o plugin pede o portão do motor com esta regra, e o
  * pedido inteiro (aplicativo, ferramenta e parâmetros) vem na descrição. A conferência na regra = um envio, como está.
  */
-const ENVIO_POR_APLICATIVO = /^plugin_rule:ergon_mcp_[0-9a-f]{24}$/;
+// rc.51: com a classe de grau máximo na chave (ergon_mcp_pagamento_…), o cartão leva a classe
+const ENVIO_POR_APLICATIVO = /^plugin_rule:ergon_mcp_(?:(pagamento|senha|apagar_de_vez)_)?[0-9a-f]{24}$/;
 const ATIVA = (r: Pick<RunRow, 'status'> | null | undefined) => !!r && (r.status === 'running' || r.status === 'waiting_user');
 
 interface Linha {
@@ -48,7 +50,7 @@ interface Linha {
  * descricao: a regra de perigo do motor (em inglês, só para classificar: nunca aparece); contexto: a etapa ou o card em que
  * a execução estava (a frase do cartão diz para quê); resumo: a frase em linguagem simples, sem o comando (aprovacao-cartao.ts)
  */
-interface PedidoDeAprovacao { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true }
+interface PedidoDeAprovacao { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true; grau?: Grau | null }
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -79,9 +81,12 @@ export class Aprovacoes {
     const run = this.run(dele.id) ?? dele;
     const requestId = clip(e.requestId || `sem-id-${hash(`${e.patternKey ?? ''}|${e.command ?? ''}`).slice(0, 16)}`, 64);
     const cartao = CARTAO_DO_ERGON.exec(e.patternKey ?? '')?.[1] ?? null;
-    const envio = ENVIO_POR_APLICATIVO.test(e.patternKey ?? '');
+    const porApp = ENVIO_POR_APLICATIVO.exec(e.patternKey ?? '');
+    const envio = !!porApp;
     // no envio por aplicativo, o que a pessoa aprova é o pedido da descrição (o "comando" do motor é só o nome da ferramenta)
     const comando = clip((envio ? e.description : e.command) ?? '', 4000);
+    // rc.51: a classe de grau máximo, marcada pelo sistema: a do aplicativo (chave da regra) ou a do comando
+    const grau: Grau | null = porApp ? (ehGrau(porApp[1]) ? porApp[1] : null) : grauDoComando(comando);
     const ins = this.db.run(`INSERT OR IGNORE INTO aprovacoes_motor (run_id, request_id, workspace_id, proposal_id, tipo, comando, padrao, estado, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'esperando', ?)`, run.id, requestId, run.workspace_id, cartao, cartao ? 'cartao' : 'motor',
       this.db.seal(run.workspace_id, comando || null), clip(e.patternKey ?? '', 200) || null, new Date(this.agora()).toISOString());
@@ -117,15 +122,16 @@ export class Aprovacoes {
     const contexto = envio ? null : this.contexto(run);
     // o comando nunca vai no texto do cartão (nem nos canais): a frase diz o que é e para quê, e o comando fica nos detalhes
     const resumo = envio
-      ? `${agente} quer enviar algo em seu nome por um aplicativo conectado. Confira antes de aprovar (vale só para este envio):\n${clip(comando || '(sem o pedido)', 3000)}`
+      ? (grau ? `${agente} pede um ${NOME_DO_GRAU[grau]} (grau máximo) por um aplicativo conectado. Confira antes de aprovar (vale só para este pedido):\n${clip(comando || '(sem o pedido)', 3000)}`
+        : `${agente} quer enviar algo em seu nome por um aplicativo conectado. Confira antes de aprovar (vale só para este envio):\n${clip(comando || '(sem o pedido)', 3000)}`)
       : cartaoDeAprovacao({ agente, comando, descricao, contexto }).resumo;
-    const payload: PedidoDeAprovacao = { kind: 'aprovacao', pedido: requestId, agente, comando, descricao, resumo, ...(contexto ? { contexto } : {}), ...(envio ? { envio: true as const } : {}) };
+    const payload: PedidoDeAprovacao = { kind: 'aprovacao', pedido: requestId, agente, comando, descricao, resumo, ...(contexto ? { contexto } : {}), ...(envio ? { envio: true as const } : {}), ...(grau ? { grau } : {}) };
     // rc.50: o pedido de um card nascido de uma conversa aparece também nela (antes, só no card e em "Aguardando você", e passava batido)
     recordProposals(this.db, this.bus, run.workspace_id, { conversationId: this.conversaDeOrigem(run), runId: run.id }, [payload]);
     const pid = this.db.get<{ id: string }>("SELECT id FROM agent_proposals WHERE workspace_id = ? AND run_id = ? AND kind = 'aprovacao' ORDER BY created_at DESC, rowid DESC LIMIT 1", run.workspace_id, run.id)?.id ?? null;
     this.db.run('UPDATE aprovacoes_motor SET proposal_id = ? WHERE run_id = ? AND request_id = ?', pid, run.id, requestId);
     audit(this.db, this.bus, { workspaceId: run.workspace_id, actorType: 'agent', actorId: run.agent_id, action: 'aprovacao.motor.pedido', targetType: 'run', targetId: run.id,
-      evidence: { run: run.id, padrao: e.patternKey ?? null }, result: envio ? `${agente} pediu aprovação para um envio` : `pediu aprovação: ${resumo}` });
+      evidence: { run: run.id, padrao: e.patternKey ?? null, grau }, result: envio ? `${agente} pediu aprovação para um envio` : `pediu aprovação: ${resumo}` });
     this.avisar(run);
   }
 

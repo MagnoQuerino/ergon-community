@@ -380,7 +380,7 @@ function acoesCodigo(k: KindCodigo): Acao[] {
         const j = await ctx.http(`/projects/${encodeURIComponent(repo)}/pipeline`, { method: 'POST', kind: 'write', body: { ref: r } });
         return { texto: `Pipeline ${j.id} disparado no ramo ${r}.`, url: j.web_url ? String(j.web_url) : null };
       } },
-    { id: 'codigo.apagar_repositorio', risco: 'apagar', protegida: 'apagar um repositório não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"', rotulo: 'apaga o repositório inteiro (sempre pede a sua aprovação)',
+    { id: 'codigo.apagar_repositorio', grau: 'apagar_de_vez', risco: 'apagar', protegida: 'apagar um repositório não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"', rotulo: 'apaga o repositório inteiro (sempre pede a sua aprovação)',
       descricao: 'apaga o repositório inteiro, sem volta. Só quando a pessoa pediu com todas as letras', params: { repositorio: P_REPO },
       resumo: (a) => `APAGAR DE VEZ o repositório ${s(a, 'repositorio')} no ${app}, com todo o histórico, issues e ${pr}s`,
       async run(ctx, a) {

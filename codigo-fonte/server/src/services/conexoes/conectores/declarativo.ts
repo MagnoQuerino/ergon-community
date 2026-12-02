@@ -7,6 +7,7 @@
  * que é só "{nome}" mantém o tipo, e sem o parâmetro a chave some). Nas linhas de resposta, "{a.b}" lê do item e passa por
  * neutral(): texto de terceiros nunca vira linha de controle.
  */
+import type { Grau } from '../../../../../shared/grau.ts';
 import { clip } from '../../../lib/util.ts';
 import { ProviderError } from '../../mirror.ts';
 import { neutral } from '../../operations.ts';
@@ -39,6 +40,8 @@ export interface AcaoDecl {
   sempreConfirma?: string;
   /** ver Acao.protegida (rc.48: reembolso e movimento de dinheiro, pagamento registrado, voucher no Tally) */
   protegida?: string;
+  /** ver Acao.grau (rc.51): pagamento, senha ou apagar de vez */
+  grau?: Grau;
   params: Record<string, Param>;
   /** o que vai acontecer, por extenso, com destinatário e texto inteiro: é o que a pessoa lê no cartão de confirmação */
   resumo: string | ((a: Args) => string);
@@ -260,7 +263,7 @@ export function acaoDe(d: AcaoDecl): Acao {
     ? async (ctx, bruto) => { const p = d.preparar ? await d.preparar(ctx, bruto) : {}; normalizar(d.params, p.args ?? bruto, true); return p; }
     : d.preparar;
   return {
-    id: d.id, descricao: d.descricao, ...(d.rotulo ? { rotulo: d.rotulo } : {}), risco: d.risco, ...(d.sempreConfirma ? { sempreConfirma: d.sempreConfirma } : {}), ...(d.protegida ? { protegida: d.protegida } : {}),
+    id: d.id, descricao: d.descricao, ...(d.rotulo ? { rotulo: d.rotulo } : {}), risco: d.risco, ...(d.sempreConfirma ? { sempreConfirma: d.sempreConfirma } : {}), ...(d.protegida ? { protegida: d.protegida } : {}), ...(d.grau ? { grau: d.grau } : {}),
     params: d.proximo ? { ...d.params, cursor: P_CURSOR } : d.params,
     resumo: (a) => (typeof d.resumo === 'function' ? d.resumo(a) : String(molde(d.resumo, a) ?? d.id)),
     ...(preparar ? { preparar } : {}),

@@ -3,6 +3,8 @@ import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './s
 import { antesDaRota, historico as historicoDesfazer, marcar as marcarDesfazer, proximo as proximoDesfazer, registrar as registrarDesfazer, type Pendente } from './services/desfazer.ts';
 import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
 import { tipoDaGestao } from './services/cartao-modelo.ts';
+import { tipoDoGrau } from '../../shared/cartao-modelo.ts';
+import { GRAUS } from '../../shared/grau.ts';
 import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
 import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyStatic from '@fastify/static';
@@ -612,7 +614,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (!e) return null;
     return db.get<{ kind: string }>('SELECT kind FROM agent_proposals WHERE id = ?', pid)?.kind !== 'purge' && fluxos.podeDecidir(ws, u, e);
   };
-  conexoes.exigeFluxo = (ws, risco, conv) => fluxos.exige(ws, risco === 'enviar' ? 'envio' : risco === 'apagar' ? 'apagar' : 'conta', fluxos.pedidoPor(ws, conv));
+  conexoes.exigeFluxo = (ws, risco, conv, grau) => fluxos.exige(ws, grau ? tipoDoGrau(grau) : risco === 'enviar' ? 'envio' : risco === 'apagar' ? 'apagar' : 'conta', fluxos.pedidoPor(ws, conv), null, grau);
   conexoes.canalExterno = (conv, risco, nivel) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco, nivel) : null; };
   // Salas (rc.42, services/salas): conversa em grupo; quem vê é quem está nela, e o agente usa as conexões de quem pediu
   const salas = new Salas({ db, bus, executor, maxChars: cfg.maxInputChars, filesDir: cfg.filesDir, maxUploadBytes: cfg.maxUploadBytes });
@@ -1988,8 +1990,9 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     ciente: { type: 'array', maxItems: 20, items: S.id('usr') },
     prazo: { type: 'object', additionalProperties: false, properties: { lembrarHoras: { type: 'integer', minimum: 1, maximum: 720 }, subirHoras: { type: 'integer', minimum: 1, maximum: 720 }, substituto: S.id('usr') } } } };
   const escopoSchema = { type: 'object', additionalProperties: false, properties: {
-    tipos: { type: 'array', maxItems: 19, items: { enum: ['tarefa', 'rotina', 'regra', 'agente', 'setor', 'memoria', 'conta', 'envio', 'calculo', 'programa', 'acesso', 'chave', 'gasto', 'passar', 'pergunta', 'canal', 'apagar', 'lote', 'ajuste'] } },
-    pedidoPor: { type: 'array', maxItems: 50, items: S.id('usr') }, valorMin: { type: 'number', minimum: 0 } } };
+    tipos: { type: 'array', maxItems: 20, items: { enum: ['tarefa', 'rotina', 'regra', 'agente', 'setor', 'memoria', 'conta', 'envio', 'calculo', 'programa', 'acesso', 'chave', 'gasto', 'passar', 'pergunta', 'canal', 'apagar', 'lote', 'ajuste', 'pagamento'] } },
+    pedidoPor: { type: 'array', maxItems: 50, items: S.id('usr') }, valorMin: { type: 'number', minimum: 0 },
+    graus: { type: 'array', maxItems: 3, items: { enum: [...GRAUS] } } } };
   const dono = (req: FastifyRequest) => { const a = auth(req); if (a.role !== 'owner' && fluxos.papel(a.workspaceId, a.userId) !== 'admin') throw new HttpError(403, 'forbidden', 'Só quem é dono ou admin do workspace muda os fluxos de aprovação.'); return a; };
   app.get('/api/aprovacoes/pessoas', { config: { gestao: { id: 'aprovacoes.pessoas', area: 'equipe', rotulo: 'Ver as pessoas do workspace e o papel de cada uma (para escolher quem aprova um cartão)', aprova: false } } },
     async (req) => fluxos.pessoas(auth(req).workspaceId));
