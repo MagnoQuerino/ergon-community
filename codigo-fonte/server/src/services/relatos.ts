@@ -67,6 +67,9 @@ const CODIGO = /^[a-z0-9_.]{1,60}$/;
 export type Categoria = typeof CATEGORIAS[number];
 export type Sistema = typeof SISTEMAS[number];
 export interface PedidoRelato {
+  /** rc.51: sugestão ou denúncia de uma ponte do catálogo (sem tipo: problema, como antes) */
+  tipo?: 'problema' | 'sugestao' | 'ponte';
+  ponte?: string;
   categoria: Categoria; titulo: string; descricao: string; passos?: string; esperado?: string;
   /** "Incluir dados técnicos" (desligado por padrão) */
   dadosTecnicos?: boolean;
@@ -79,6 +82,7 @@ export interface Diagnostico { versaoMotor: string; motorAtivo: string; idioma: 
 export interface Relato {
   versao: string; distribuicao: 'community' | 'proprietary'; sistema: Sistema; categoria: Categoria;
   titulo: string; descricao: string; passos?: string; esperado?: string; diagnostico?: Diagnostico; instalacao: string;
+  tipo?: 'sugestao' | 'ponte'; ponte?: string;
 }
 export interface ContextoRelato { versao: string; distribuicao: Relato['distribuicao']; instalacao: string; diagnostico: () => Omit<Diagnostico, 'codigosErro'> }
 
@@ -98,6 +102,8 @@ export function montarRelato(p: PedidoRelato, c: ContextoRelato): Relato {
     categoria: p.categoria, titulo: campo('titulo', p.titulo)!, descricao: campo('descricao', p.descricao)!,
     instalacao: c.instalacao,
   };
+  if (p.tipo === 'sugestao') r.tipo = 'sugestao';
+  if (p.tipo === 'ponte' && typeof p.ponte === 'string' && /^[a-z0-9][a-z0-9-]{1,40}$/.test(p.ponte)) { r.tipo = 'ponte'; r.ponte = p.ponte; }
   const passos = campo('passos', p.passos); if (passos) r.passos = passos;
   const esperado = campo('esperado', p.esperado); if (esperado) r.esperado = esperado;
   if (p.dadosTecnicos === true) {
@@ -136,6 +142,7 @@ const corpo = {
     categoria: { enum: [...CATEGORIAS] }, titulo: txt(LIMITES.titulo[1]), descricao: txt(LIMITES.descricao[1]),
     passos: txt(LIMITES.passos[1]), esperado: txt(LIMITES.esperado[1]), dadosTecnicos: { type: 'boolean' },
     codigosErro: { type: 'array', maxItems: 20, items: { type: 'string', pattern: CODIGO.source } }, sistema: { enum: [...SISTEMAS] },
+    tipo: { enum: ['problema', 'sugestao', 'ponte'] }, ponte: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' },
   },
 };
 

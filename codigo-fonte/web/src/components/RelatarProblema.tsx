@@ -12,9 +12,11 @@ import {
  */
 type Fase = { f: 'form' } | { f: 'previa'; relato: unknown } | { f: 'enviado'; id: string };
 
-export function RelatarProblema({ categoria }: { categoria: Categoria | '' }) {
+/** tipo (rc.51): sugestão de ideia ou denúncia de uma ponte do catálogo (o mesmo envio, sem categoria a escolher). */
+export function RelatarProblema({ categoria, tipo, ponte }: { categoria: Categoria | ''; tipo?: 'sugestao' | 'ponte'; ponte?: string }) {
   const t = useT();
-  const [form, setForm] = useState<FormRelato>({ ...FORM_VAZIO, categoria });
+  const fixa: Categoria | '' = tipo === 'sugestao' ? 'sugestao' : tipo === 'ponte' ? 'outro' : '';
+  const [form, setForm] = useState<FormRelato>({ ...FORM_VAZIO, categoria: fixa || categoria });
   const [fase, setFase] = useState<Fase>({ f: 'form' });
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export function RelatarProblema({ categoria }: { categoria: Categoria | '' }) {
 
   const previa = async () => {
     if (falta || ocupado) return;
-    const c = pedidoDoRelato(form, sistema);
+    const c = { ...pedidoDoRelato(form, sistema), ...(tipo ? { tipo } : {}), ...(tipo === 'ponte' && ponte ? { ponte } : {}) };
     setOcupado(true); setErro(null); setCopia(null);
     try { const r = await api.post<{ relato: unknown }>('/api/relatos/previa', c); setCorpo(c); setFase({ f: 'previa', relato: r.relato }); }
     catch (e) { setErro(t(e instanceof ApiError && e.code === 'relato_curto' ? 'ajuda.relato.erro.curto' : 'ajuda.relato.erro.naoEnviado')); }
@@ -49,7 +51,7 @@ export function RelatarProblema({ categoria }: { categoria: Categoria | '' }) {
     // i18n-ok: estado interno da cópia, não texto de tela
     try { await navigator.clipboard.writeText(texto); setCopia('copiado'); } catch { setCopia('falhou'); }
   };
-  const recomecar = () => { setForm({ ...FORM_VAZIO }); setCorpo(null); setFase({ f: 'form' }); setErro(null); setCopia(null); };
+  const recomecar = () => { setForm({ ...FORM_VAZIO, categoria: fixa }); setCorpo(null); setFase({ f: 'form' }); setErro(null); setCopia(null); };
 
   if (fase.f === 'enviado') return (
     <div className="relato">
@@ -79,21 +81,27 @@ export function RelatarProblema({ categoria }: { categoria: Categoria | '' }) {
 
   return (
     <div className="relato">
-      <p className="muted">{t('ajuda.relato.intro')}</p>
-      <label className="field">{t('ajuda.relato.categoria')}
-        <select value={form.categoria} onChange={(e) => muda('categoria', e.target.value as Categoria | '')}>
-          <option value="" disabled>{t('ajuda.relato.escolha')}</option>
-          {CATEGORIAS.map((c) => <option key={c} value={c}>{t(ROTULO_CATEGORIA[c])}</option>)}
-        </select>
-      </label>
+      {tipo === 'ponte' ? <p className="muted">{t('ajuda.denuncia.intro', { ponte: ponte ?? '' })}</p> : !tipo && <p className="muted">{t('ajuda.relato.intro')}</p>}
+      {!tipo && (
+        <label className="field">{t('ajuda.relato.categoria')}
+          <select value={form.categoria} onChange={(e) => muda('categoria', e.target.value as Categoria | '')}>
+            <option value="" disabled>{t('ajuda.relato.escolha')}</option>
+            {CATEGORIAS.map((c) => <option key={c} value={c}>{t(ROTULO_CATEGORIA[c])}</option>)}
+          </select>
+        </label>
+      )}
       <label className="field">{t('ajuda.relato.campoTitulo')}<input value={form.titulo} maxLength={LIMITES.titulo[1]} onChange={(e) => muda('titulo', e.target.value)} /></label>
       <label className="field">{t('ajuda.relato.descricao')}<textarea rows={5} value={form.descricao} maxLength={LIMITES.descricao[1]} onChange={(e) => muda('descricao', e.target.value)} /></label>
-      <label className="field">{t('ajuda.relato.passos')}<textarea rows={3} value={form.passos} maxLength={LIMITES.passos[1]} onChange={(e) => muda('passos', e.target.value)} /></label>
-      <label className="field">{t('ajuda.relato.esperado')}<textarea rows={2} value={form.esperado} maxLength={LIMITES.esperado[1]} onChange={(e) => muda('esperado', e.target.value)} /></label>
-      <label className="check"><input type="checkbox" checked={form.dadosTecnicos} onChange={(e) => muda('dadosTecnicos', e.target.checked)} /> {t('ajuda.relato.dadosTecnicos')}</label>
-      <div className="hint">{t('ajuda.relato.dadosLista')}
-        <ul>{DADOS_TECNICOS.map((k) => <li key={k}>{t(k)}</li>)}</ul>
-      </div>
+      {tipo !== 'sugestao' && (
+        <>
+          <label className="field">{t('ajuda.relato.passos')}<textarea rows={3} value={form.passos} maxLength={LIMITES.passos[1]} onChange={(e) => muda('passos', e.target.value)} /></label>
+          <label className="field">{t('ajuda.relato.esperado')}<textarea rows={2} value={form.esperado} maxLength={LIMITES.esperado[1]} onChange={(e) => muda('esperado', e.target.value)} /></label>
+          <label className="check"><input type="checkbox" checked={form.dadosTecnicos} onChange={(e) => muda('dadosTecnicos', e.target.checked)} /> {t('ajuda.relato.dadosTecnicos')}</label>
+          <div className="hint">{t('ajuda.relato.dadosLista')}
+            <ul>{DADOS_TECNICOS.map((k) => <li key={k}>{t(k)}</li>)}</ul>
+          </div>
+        </>
+      )}
       <div className="row">
         <button className="btn btn--primary" onClick={() => void previa()} disabled={!!falta || ocupado}>{ocupado ? t('ajuda.relato.preparando') : t('ajuda.relato.verPrevia')}</button>
         {falta && <span className="hint">{t(falta)}</span>}

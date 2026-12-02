@@ -4,7 +4,6 @@ import { Icon } from './Icon.tsx';
 
 /** Loja › Pontes (rc.51): o catálogo de pontes da comunidade. Não verificadas; instalar é com o autor (o código dele). */
 interface PonteDaLoja { id: string; nome: string; autor: string; descricao: string; tipo: string; repositorio: string; escopos: string[]; versao: string }
-const DENUNCIAR = 'https://github.com/magnoquerino/ergon-community/issues/new';
 
 export function PontesDaLoja() {
   const t = useT();
@@ -26,7 +25,7 @@ export function PontesDaLoja() {
             <p className="muted small">{t('conexoes.pontes.pede')} {p.escopos.map((e) => t(`conexoes.pontes.escopo.${e.replace(':', '_') as 'estado_ler'}`)).join(', ')}</p>
             <div className="row row--wrap">
               <a className="btn btn--sm btn--ghost" href={p.repositorio} target="_blank" rel="noopener noreferrer"><Icon name="code" size={14} /> {t('conexoes.pontes.verCodigo')}</a>
-              <a className="btn btn--sm btn--ghost" href={`${DENUNCIAR}?title=${encodeURIComponent(`Ponte: ${p.id}`)}`} target="_blank" rel="noopener noreferrer"><Icon name="flag" size={14} /> {t('conexoes.pontes.denunciar')}</a>
+              <a className="btn btn--sm btn--ghost" href={`#ajuda?denunciar=${p.id}`}><Icon name="flag" size={14} /> {t('conexoes.pontes.denunciar')}</a>
             </div>
           </li>
         ))}

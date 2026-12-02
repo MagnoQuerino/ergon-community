@@ -26,6 +26,7 @@ import { normalizeJobs, type RemoteJobsRaw, type RemotePool, type RemoteUnavaila
 import { CARD_REF, CloudCards } from './cards.ts';
 import { registerLoja } from './loja.ts';
 import { registerEstado } from './estado.ts';
+import { registerSuporte } from './suporte.ts';
 
 /** O que o World responde nas contas, em frases curtas (a mensagem dele pode vir em outro idioma). */
 const ACCOUNT_ERRORS: Record<string, [number, string]> = {
@@ -482,6 +483,8 @@ export function createWorld(cfg: Config, env: NodeJS.ProcessEnv = process.env, f
       });
       // o Estado do Ergon, a etiqueta da barra e a Governança: consumo do mês, últimos resultados e registro (estado.ts)
       registerEstado({ app, db, client, auth: (r) => h.auth(r), worldWs, session: (userId) => links?.session(userId) ?? null });
+      // rc.51 (simbiose §4): Falar com o suporte e Meus chamados (o direito é conferido no World)
+      registerSuporte({ app, db, client, auth: (r) => h.auth(r), worldWs, session: (userId) => links?.session(userId) ?? null });
       app.post('/api/world/cards/summary/seen', async (req) => { const a = h.auth(req); cards.seen(a.userId, a.workspaceId); return { ok: true }; });
       // protocolo de recuperação do workspace World (vem ligado): quem administra o workspace lá muda; os outros só veem
       const roleIn = (userId: string, w: string): string | null => {
