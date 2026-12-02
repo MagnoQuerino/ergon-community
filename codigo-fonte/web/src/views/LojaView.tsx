@@ -6,9 +6,10 @@ import { BancaLoja, Estrelas } from '../arte/Cena.tsx';
 import { GuiaCriar, InstalarArquivo, Instalados, Vitrine, type PacoteInstalado, type PreviewAgent } from './PacotesPanel.tsx';
 import { MinhasPublicacoes, Publicar, type Rascunho } from './LojaPublicar.tsx';
 import { useT } from '../i18n/index.ts';
+import { PontesDaLoja } from '../components/PontesDaLoja.tsx';
 
-type Aba = 'explorar' | 'instalados' | 'publicar' | 'minhas';
-const ABAS: Array<{ k: Aba; icon: string }> = [{ k: 'explorar', icon: 'store' }, { k: 'instalados', icon: 'check' }, { k: 'publicar', icon: 'send' }, { k: 'minhas', icon: 'list' }];
+type Aba = 'explorar' | 'pontes' | 'instalados' | 'publicar' | 'minhas';
+const ABAS: Array<{ k: Aba; icon: string }> = [{ k: 'explorar', icon: 'store' }, { k: 'pontes', icon: 'plug' }, { k: 'instalados', icon: 'check' }, { k: 'publicar', icon: 'send' }, { k: 'minhas', icon: 'list' }];
 
 /**
  * A Loja, no menu da esquerda: colaborativa e grátis. Ninguém compra nem vende; qualquer pessoa publica de graça. A
@@ -29,7 +30,7 @@ export function LojaView({ agent = null }: { agent?: PreviewAgent | null }) {
     try { await api.del(`/api/packages/${p.id}`); setMsg({ kind: 'ok', text: t('documentos.pacotes.msg.desfeito', { titulo: p.title }) }); mudou(); }
     catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); } finally { setBusy(false); }
   };
-  const nomeAba: Record<Aba, string> = { explorar: t('documentos.loja.aba.explorar'), instalados: t('documentos.loja.aba.instalados'), publicar: t('documentos.loja.aba.publicar'), minhas: t('documentos.loja.aba.minhas') };
+  const nomeAba: Record<Aba, string> = { explorar: t('documentos.loja.aba.explorar'), pontes: t('conexoes.pontes.titulo'), instalados: t('documentos.loja.aba.instalados'), publicar: t('documentos.loja.aba.publicar'), minhas: t('documentos.loja.aba.minhas') };
   return (
     <div className="loja-pagina">
       <section className="cena-heroi" aria-labelledby="loja-titulo">
@@ -59,6 +60,7 @@ export function LojaView({ agent = null }: { agent?: PreviewAgent | null }) {
           catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); return false; } finally { setBusy(false); }
         }} />
       )}
+      {aba === 'pontes' && <PontesDaLoja />}
       {aba === 'instalados' && (
         <div className="loja-colunas">
           <Instalados lista={res.data ?? []} busy={busy} onUndo={(p) => void undo(p)} />

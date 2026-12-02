@@ -20,6 +20,7 @@ const NIVEIS: Nivel[] = ['total', 'livre', 'restrito'];
 interface Ponte {
   id: string; nome: string; tipo: 'jogo' | 'robo' | 'veiculo' | 'assistente' | 'outro'; nivel: Nivel; grau_maximo: 'pin' | 'sem_pin'; escopos: Escopo[]; teclado: boolean;
   sem_pin_confirmado: boolean; grau_trancado: boolean; faces: Face[]; created_at: string; ultimo_uso: string | null; ultimo_de: string | null;
+  corpo?: { agente: { id: string; nome: string } | null; ferramentas: Array<{ nome: string; descricao: string; fisico: boolean; sempre_perguntar: boolean }>; orcamento: { hora: number; dia: number } };
 }
 interface Webhook { id: string; url: string; ativo: boolean; falhas: number; ultimo_erro: string | null; ultima_entrega: string | null }
 interface Registro { id: string; tipo: string; resultado: string; created_at: string }
@@ -129,6 +130,7 @@ function PonteItem({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) 
           ))}
         </fieldset>
 
+        {p.corpo && (p.corpo.agente || p.corpo.ferramentas.length > 0) && <CorpoDaPonte p={p} fazer={fazer} />}
         {p.faces.includes('webhooks') && <WebhooksDaPonte ponte={p.id} />}
         <RegistroDaPonte ponte={p.id} />
       </details>
@@ -139,6 +141,35 @@ function PonteItem({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) 
         <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.del(`/api/pontes/${p.id}`))}>{t('conexoes.pontes.remover')}</button>
       </div>
     </li>
+  );
+}
+
+/** O corpo: quem está nele, as ferramentas ("Sempre perguntar" desligado por padrão) e o orçamento de despertares. */
+function CorpoDaPonte({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) => Promise<void> }) {
+  const t = useT();
+  const c = p.corpo!;
+  const [hora, setHora] = useState(String(c.orcamento.hora));
+  const [dia, setDia] = useState(String(c.orcamento.dia));
+  return (
+    <fieldset className="ponte-escopos">
+      <legend className="small">{t('conexoes.pontes.corpoTitulo')}</legend>
+      {c.agente && (
+        <p className="row small">{t('conexoes.pontes.noCorpo', { nome: c.agente.nome })}
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post(`/api/pontes/${p.id}/desencarnar`))}>{t('conexoes.pontes.tirarDoCorpo')}</button></p>
+      )}
+      {c.ferramentas.length === 0 ? <p className="muted small">{t('conexoes.pontes.semFerramentas')}</p> : c.ferramentas.map((f) => (
+        <label key={f.nome} className="row small" title={f.descricao}>
+          <input type="checkbox" checked={f.sempre_perguntar} onChange={(ev) => void fazer(() => api.patch(`/api/pontes/${p.id}/ferramentas/${f.nome}`, { sempre_perguntar: ev.target.checked }))} />
+          <code>{f.nome}</code>{f.fisico && <span className="badge">{t('conexoes.pontes.fisico')}</span>} <span className="muted">{t('conexoes.pontes.semperguntar')}</span>
+        </label>
+      ))}
+      <form className="row row--wrap small" onSubmit={(e) => { e.preventDefault(); void fazer(() => api.put(`/api/pontes/${p.id}/orcamento`, { hora: Number(hora), dia: Number(dia) })); }}>
+        <span>{t('conexoes.pontes.orcamento')}</span>
+        <input type="number" min={0} max={10000} value={hora} onChange={(e) => setHora(e.target.value)} aria-label={t('conexoes.pontes.porHora')} className="ponte-num" /> {t('conexoes.pontes.porHora')}
+        <input type="number" min={0} max={100000} value={dia} onChange={(e) => setDia(e.target.value)} aria-label={t('conexoes.pontes.porDia')} className="ponte-num" /> {t('conexoes.pontes.porDia')}
+        <button type="submit" className="btn btn--sm btn--ghost">{t('conexoes.pontes.salvar')}</button>
+      </form>
+    </fieldset>
   );
 }
 

@@ -4178,3 +4178,5 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 .ponte-webhooks { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
 .ponte-freio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .freio h4 { margin: 14px 0 4px; }
+.ponte-num { width: 6em; }
+.loja-pontes { display: grid; gap: 8px; }

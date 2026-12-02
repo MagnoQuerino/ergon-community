@@ -1,0 +1,24 @@
+{
+  "id": "corpo-simulado",
+  "nome": "Corpo simulado",
+  "autor": "Ergon (exemplo)",
+  "descricao": "Um bot num mapa de texto que segue, coleta e defende, com a mente no Ergon.",
+  "tipo": "jogo",
+  "plataformas": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "repositorio": "https://github.com/magnoquerino/ergon-community/tree/main/codigo-fonte/ponte/exemplos/corpo-simulado.mjs",
+  "escopos": [
+    "corpo",
+    "conversa",
+    "eventos:ler"
+  ],
+  "faces": [
+    "rest",
+    "eventos"
+  ],
+  "licenca": "PolyForm-Noncommercial-1.0.0",
+  "versao": "1.0.0"
+}

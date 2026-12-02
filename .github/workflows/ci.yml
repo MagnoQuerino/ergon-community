@@ -94,3 +94,7 @@ jobs:
           node-version: 24.18.1
       - name: Modelos da comunidade (mesma validação da instalação) e índice em dia
         run: node ../catalogo/conferir.mjs
+      - name: Catálogo de pontes da comunidade (esquema)
+        run: node ponte/conferir-catalogo.mjs
+      - name: SDK Python da Ponte contra o Ergon falso
+        run: python3 -I ponte/sdk/python/test_ergon_ponte.py

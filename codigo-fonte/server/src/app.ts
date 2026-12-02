@@ -169,7 +169,7 @@ export interface AppDeps {
 export interface ErgonApp {
   app: FastifyInstance;
   /** rc.51 (simbiose): a Ponte (o núcleo e o servidor da porta própria) */
-  ponte: { pontes: Pontes; app: FastifyInstance; webhooks: WebhooksDaPonte };
+  ponte: { pontes: Pontes; app: FastifyInstance; webhooks: WebhooksDaPonte; corpos: Corpos };
   executor: RunExecutor;
   /** Salas (rc.42): conversa em grupo com pessoas e agentes */
   salas: Salas;
@@ -1917,6 +1917,23 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (modoLimpo(db)) throw new HttpError(409, 'modo_limpo', 'Desligue o modo limpo (Ajuda) para parear uma ponte.');
     void ligarPonte();
     return { ...pontes.gerarCodigo(a.workspaceId, a.userId), endereco: `http://127.0.0.1:${cfg.pontePort}/ponte/v1` };
+  });
+  // Loja › Pontes (rc.51): o catálogo de pontes da comunidade (server/catalogo/pontes, conferido na CI). Não verificadas
+  const PASTA_PONTES = path.resolve(import.meta.dirname, '..', 'catalogo', 'pontes');
+  app.get('/api/loja/pontes', async (req) => {
+    auth(req);
+    let arqs: string[] = [];
+    try { arqs = fs.readdirSync(PASTA_PONTES).filter((f) => /^[a-z0-9][a-z0-9-]{1,40}\.json$/.test(f)).sort(); } catch { arqs = []; }
+    const pontesDaLoja = arqs.flatMap((f) => {
+      try {
+        const x = JSON.parse(fs.readFileSync(path.join(PASTA_PONTES, f), 'utf8')) as Record<string, unknown>;
+        if (typeof x.repositorio !== 'string' || !/^https:\/\//.test(x.repositorio)) return [];
+        const lista = (v: unknown) => (Array.isArray(v) ? v.filter((i): i is string => typeof i === 'string').slice(0, 20) : []);
+        return [{ id: String(x.id), nome: String(x.nome).slice(0, 60), autor: String(x.autor).slice(0, 60), descricao: String(x.descricao).slice(0, 160), tipo: String(x.tipo),
+          repositorio: x.repositorio, escopos: lista(x.escopos), faces: lista(x.faces), versao: String(x.versao ?? ''), verificada: false }];
+      } catch { return []; }
+    });
+    return { pontes: pontesDaLoja };
   });
   // abrir a porta da ponte sem parear (um conector OAuth, como o do claude.ai, chega antes de existir a ponte)
   app.post('/api/pontes/ligar', async (req) => {
@@ -4234,6 +4251,6 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     });
   }
 
-  return { app, ponte: { pontes, app: ponteApp, webhooks: webhooksDaPonte }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
+  return { app, ponte: { pontes, app: ponteApp, webhooks: webhooksDaPonte, corpos }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
 }
 

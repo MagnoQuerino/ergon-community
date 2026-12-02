@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ponte da comunidade (server/catalogo/pontes/<id>.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "nome", "autor", "descricao", "tipo", "repositorio", "escopos", "faces", "licenca", "versao"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,40}$", "description": "igual ao nome do arquivo" },
+    "nome": { "type": "string", "minLength": 2, "maxLength": 60 },
+    "autor": { "type": "string", "minLength": 2, "maxLength": 60 },
+    "descricao": { "type": "string", "minLength": 10, "maxLength": 160 },
+    "tipo": { "enum": ["jogo", "robo", "veiculo", "assistente", "outro"] },
+    "plataformas": { "type": "array", "maxItems": 10, "items": { "type": "string", "pattern": "^[a-z0-9-]{2,30}$" } },
+    "repositorio": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 300 },
+    "escopos": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["estado:ler", "eventos:ler", "conversa", "quadro", "aprovar", "rotinas", "desfazer", "corpo"] } },
+    "faces": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["rest", "eventos", "websocket", "mcp", "openai", "webhooks"] } },
+    "licenca": { "type": "string", "minLength": 2, "maxLength": 60 },
+    "versao": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.-]+)?$" }
+  }
+}

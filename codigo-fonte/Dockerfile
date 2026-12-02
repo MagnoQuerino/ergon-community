@@ -39,6 +39,10 @@ COPY desktop/ui desktop/ui
 COPY desktop/src-tauri/src desktop/src-tauri/src
 # as regras da varredura de segredos: o teste dos relatos confere que a limpeza cobre todas
 COPY scripts/scan-segredos.mjs scripts/scan-segredos.mjs
+# rc.51: o contrato da Ponte (os testes conferem as rotas contra o openapi.yaml), o SDK, o Ergon falso, o conferidor do
+# catálogo e o script do manifesto da build (o teste do selo gera um manifesto com ele)
+COPY ponte ponte
+COPY scripts/manifesto-build.mjs scripts/manifesto-build.mjs
 RUN npm test -w server && npm test -w web
 
 FROM ${NODE_IMAGE} AS runtime
