@@ -19,7 +19,10 @@ import path from 'node:path';
  * ERGON_BUILD_SIGNING_KEY do GitHub; gerar o par: `node scripts/chave-da-build.mjs` (docs/SUPORTE_E_INTEGRIDADE.md).
  * Sem chave aqui, toda build sai "sem verificação" (nunca "oficial").
  */
-export const BUILD_KEYS: Record<string, string> = {};
+export const BUILD_KEYS: Record<string, string> = {
+  // chave da release gerada em 02/12/2026 (a privada só no segredo ERGON_BUILD_SIGNING_KEY)
+  '8abaef50e150b271': 'MCowBQYDK2VwAyEAbvF/VwX4KZCL1ugqjfLZnSHid+ZJBe5JCudNPhMeocA=',
+};
 
 /** O que o manifesto cobre (relativo à raiz do app). */
 export const PASTAS_DA_BUILD = ['shared', 'server/src', 'server/catalogo', 'server/assets', 'web/dist'] as const;
