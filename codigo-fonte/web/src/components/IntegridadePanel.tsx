@@ -37,19 +37,17 @@ export function IntegridadePanel() {
           <Icon name={d.build.estado === 'oficial' ? 'shield-check' : d.build.estado === 'modificada' ? 'alert' : 'shield'} size={16} /> <b>{t(`ajuda.integridade.build.${d.build.estado}`)}</b>
           {d.build.versao && <span className="muted small"> · {d.build.versao}</span>}
         </p>
-        <p className="muted small">{t(`ajuda.integridade.buildTexto.${d.build.estado}`)}</p>
+        {d.build.estado !== 'oficial' && <p className="muted small">{t(`ajuda.integridade.buildTexto.${d.build.estado}`)}</p>}
         {d.build.diferentes.length > 0 && (
           <details className="small"><summary>{t('ajuda.integridade.diferentes', { n: d.build.diferentes.length })}</summary>
             <ul>{d.build.diferentes.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
           </details>
         )}
-        <p className="muted small">{t('ajuda.integridade.honesto')}</p>
       </section>
       <section className="integridade__bloco">
         <h4>{t('ajuda.integridade.limpoTitulo')}</h4>
         <p className="small">{limpo ? t('ajuda.integridade.limpoLigado') : t('ajuda.integridade.limpoTexto')}</p>
         <ul className="small">{d.modo_limpo.desliga.map((x) => <li key={x}>{t(`ajuda.integridade.desliga.${x}`)}</li>)}</ul>
-        <p className="muted small">{t('ajuda.integridade.semApagar')}</p>
         {d.modo_limpo.pela_partida ? <p className="hint">{t('ajuda.integridade.pelaPartida')}</p> : (
           <button type="button" className={`btn btn--sm ${limpo ? '' : 'btn--ghost'}`} disabled={ocupado} onClick={() => void mudar(!limpo)}>
             {limpo ? t('ajuda.integridade.desligar') : t('ajuda.integridade.ligar')}

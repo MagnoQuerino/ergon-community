@@ -51,7 +51,6 @@ export function PontesPanel() {
           <button type="button" className="btn btn--sm btn--danger" onClick={() => void fazer(async () => { await api.post('/api/seguranca/bloquear'); window.location.reload(); })}>
             <Icon name="lock" size={14} /> {t('conexoes.pontes.bloquearAgora')}
           </button>
-          <span className="muted small">{t('conexoes.pontes.bloquearTexto')}</span>
         </p>
       )}
       {err && <p className="error" role="alert">{err}</p>}
@@ -79,7 +78,6 @@ function PonteItem({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) 
           <button type="button" className="btn btn--sm" onClick={() => void fazer(() => api.post(`/api/pontes/${p.id}/destrancar`))}>{t('conexoes.pontes.destrancar')}</button>
         </p>
       )}
-      {p.grau_maximo === 'sem_pin' && !p.sem_pin_confirmado && <p className="hint warn">{t('conexoes.pontes.semPinConfirmar')}</p>}
 
       <details className="ponte-ajustes">
         <summary className="small">{t('conexoes.pontes.ajustes')}</summary>
@@ -88,20 +86,22 @@ function PonteItem({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) 
           {NIVEIS.map((n) => (
             <label key={n} className="row small">
               <input type="radio" name={`nivel-${p.id}`} checked={p.nivel === n} onChange={() => void mudar({ nivel: n })} />
-              <span><b>{t(`conexoes.pontes.nivel.${n}`)}</b> — {t(`conexoes.pontes.nivelTexto.${n}`)}</span>
+              {t(`conexoes.pontes.nivel.${n}`)}
             </label>
           ))}
         </fieldset>
 
         <fieldset className="ponte-escopos">
           <legend className="small">{t('conexoes.pontes.grauTitulo')}</legend>
-          <p className="muted small">{t('conexoes.pontes.grauTexto')}</p>
-          {p.grau_maximo === 'pin' || !p.sem_pin_confirmado ? (
-            semPin ? <ConfirmarSemPin ponte={p.id} fechar={() => setSemPin(false)} fazer={fazer} />
-              : <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSemPin(true)}>{p.grau_maximo === 'sem_pin' ? t('conexoes.pontes.confirmarSemPin') : t('conexoes.pontes.usarSemPin')}</button>
-          ) : null}
-          {p.grau_maximo === 'sem_pin' && (
-            <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post(`/api/pontes/${p.id}/grau`, { grau: 'pin' }))}>{t('conexoes.pontes.usarPin')}</button>
+          {semPin ? <ConfirmarSemPin ponte={p.id} fechar={() => setSemPin(false)} fazer={fazer} /> : (
+            <div className="row row--wrap">
+              {(p.grau_maximo === 'pin' || !p.sem_pin_confirmado) && (
+                <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSemPin(true)}>{p.grau_maximo === 'sem_pin' ? t('conexoes.pontes.confirmar') : t('conexoes.pontes.usarSemPin')}</button>
+              )}
+              {p.grau_maximo === 'sem_pin' && (
+                <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post(`/api/pontes/${p.id}/grau`, { grau: 'pin' }))}>{t('conexoes.pontes.usarPin')}</button>
+              )}
+            </div>
           )}
         </fieldset>
 
@@ -120,7 +120,7 @@ function PonteItem({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) 
           {FACES_LIGAVEIS.map((f) => (
             <label key={f} className="row small">
               <input type="checkbox" checked={p.faces.includes(f)} onChange={(ev) => void mudar({ faces: ev.target.checked ? [...p.faces, f] : p.faces.filter((x) => x !== f) })} />
-              <span><b>{t(`conexoes.pontes.face.${f}`)}</b> — {t(`conexoes.pontes.faceTexto.${f}`)}</span>
+              {t(`conexoes.pontes.face.${f}`)}
             </label>
           ))}
         </fieldset>
@@ -145,7 +145,7 @@ function ConfirmarSemPin({ ponte, fechar, fazer }: { ponte: string; fechar: () =
   const [senha, setSenha] = useState('');
   return (
     <form className="ponte-sem-pin" onSubmit={(e) => { e.preventDefault(); void fazer(async () => { await api.post(`/api/pontes/${ponte}/grau`, { grau: 'sem_pin', frase, senha }); fechar(); }); }}>
-      <p className="hint warn">{t('conexoes.pontes.semPinAviso')}</p>
+      <p className="small">{t('conexoes.pontes.semPinAviso')}</p>
       <label className="small">{t('conexoes.pontes.semPinFrase')} <input value={frase} onChange={(e) => setFrase(e.target.value)} autoComplete="off" maxLength={40} /></label>
       <label className="small">{t('conexoes.pontes.suaSenha')} <input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} autoComplete="current-password" maxLength={200} /></label>
       <div className="row">
@@ -166,7 +166,6 @@ function WebhooksDaPonte({ ponte }: { ponte: string }) {
   return (
     <fieldset className="ponte-escopos">
       <legend className="small">{t('conexoes.pontes.webhooksTitulo')}</legend>
-      <p className="muted small">{t('conexoes.pontes.webhooksTexto')}</p>
       <ul className="ponte-webhooks">
         {(r.data?.webhooks ?? []).map((w) => (
           <li key={w.id} className="small">
