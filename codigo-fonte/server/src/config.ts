@@ -43,6 +43,10 @@ export interface Config {
   relatosUrl?: string | null;
   relatosTimeoutMs?: number;
   host: string;
+  /** rc.51 (simbiose): a Ponte, na porta própria (padrão 8788), no mesmo endereço da interface; ERGON_PONTE_HOSTS acrescenta nomes (túnel) */
+  pontePort: number;
+  ponteHost: string;
+  ponteHosts: string[];
   port: number;
   dataDir: string;
   dbPath: string;
@@ -211,6 +215,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     updateUrl: env.ERGON_UPDATE_URL?.startsWith('https://') ? env.ERGON_UPDATE_URL : null,
     host: env.ERGON_HOST ?? '127.0.0.1',
     port,
+    pontePort: int(env.ERGON_PONTE_PORT, 8788, 1, 65535),
+    ponteHost: env.ERGON_PONTE_HOST ?? env.ERGON_HOST ?? '127.0.0.1',
+    ponteHosts: (env.ERGON_PONTE_HOSTS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]+(:\d+)?$/.test(x)),
     dataDir,
     dbPath: path.join(dataDir, 'db', 'ergon.sqlite'),
     filesDir: path.join(dataDir, 'files'),

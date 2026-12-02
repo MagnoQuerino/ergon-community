@@ -4155,3 +4155,12 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 
 /* rc.50 (item 9): a instrução ao devolver o navegador */
 .navv__instrucao { flex: 1 1 180px; min-width: 0; font-size: 13.5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+
+/* rc.51 (simbiose): Conexões › Pontes */
+.ponte-codigo { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; max-width: 420px; }
+.ponte-codigo__valor kbd { font-size: 24px; letter-spacing: .12em; padding: 6px 12px; }
+.ponte-lista { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.ponte-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
+.ponte-item__cab { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.ponte-escopos { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ponte-token { overflow-wrap: anywhere; font-size: 12.5px; }

@@ -1,0 +1,87 @@
+asyncapi: 3.0.0
+info:
+  title: Ponte do Ergon — eventos
+  version: "1.0.0"
+  description: |
+    Os eventos que uma ponte recebe (escopo eventos:ler), por `GET /ponte/v1/eventos?desde=<id>` (lista ou SSE). Cada
+    evento tem um id crescente: reconectar com `desde` não perde nem repete. Guardados por 24 horas. Campo desconhecido
+    é ignorado; tipos novos podem aparecer (ignore o que não conhece).
+servers:
+  local:
+    host: 127.0.0.1:8788
+    protocol: http
+    pathname: /ponte/v1/eventos
+channels:
+  eventos:
+    address: /ponte/v1/eventos
+    messages:
+      agenteDisse: { $ref: "#/components/messages/agenteDisse" }
+      tarefaMudou: { $ref: "#/components/messages/tarefaMudou" }
+      aguardandoMudou: { $ref: "#/components/messages/aguardandoMudou" }
+      aprovacaoPedida: { $ref: "#/components/messages/aprovacaoPedida" }
+      aprovacaoDecidida: { $ref: "#/components/messages/aprovacaoDecidida" }
+      rotinaMudou: { $ref: "#/components/messages/rotinaMudou" }
+operations:
+  receberEventos:
+    action: receive
+    channel: { $ref: "#/channels/eventos" }
+components:
+  schemas:
+    Envelope:
+      type: object
+      required: [id, tipo, dados, em]
+      properties:
+        id: { type: integer, description: "cursor: passe como desde para continuar daqui" }
+        tipo: { type: string }
+        dados: { type: object }
+        em: { type: string, format: date-time }
+  messages:
+    agenteDisse:
+      name: agente.disse
+      summary: Um agente respondeu numa conversa desta ponte (o texto já sem marcações internas).
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties:
+              dados: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, agente: { type: object, properties: { id: { type: string }, nome: { type: string } } }, texto: { type: string }, voz: { type: boolean } } }
+    tarefaMudou:
+      name: tarefa.mudou
+      summary: Um card do quadro da equipe mudou (o retrato traz como ficou).
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties: { dados: { type: object, properties: { card: { type: string } } } }
+    aguardandoMudou:
+      name: aguardando.mudou
+      summary: "Aguardando você" mudou (quantos esperam agora).
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties: { dados: { type: object, properties: { total: { type: integer } } } }
+    aprovacaoPedida:
+      name: aprovacao.pedida
+      summary: Um cartão novo espera a pessoa, com o modelo fixo e a classe de grau máximo, se houver.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties: { dados: { type: object, properties: { cartao: { type: string }, tipo: { type: string }, titulo: { type: string }, grau: { type: [string, "null"], enum: [pagamento, senha, apagar_de_vez, null] } } } }
+    aprovacaoDecidida:
+      name: aprovacao.decidida
+      summary: Um cartão foi decidido (aqui, no app ou num canal).
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties: { dados: { type: object, properties: { cartao: { type: string }, resultado: { type: string, enum: [aplicado, recusado, falhou] } } } }
+    rotinaMudou:
+      name: rotina.mudou
+      summary: Uma rotina mudou ou rodou.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties: { dados: { type: object, properties: { rotina: { type: [string, "null"] } } } }

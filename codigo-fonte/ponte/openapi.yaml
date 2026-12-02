@@ -1,0 +1,216 @@
+openapi: 3.1.0
+info:
+  title: Ponte do Ergon (simbiose)
+  version: "1.0.0"
+  summary: Leve a equipe do Ergon para outro corpo — um jogo, um robô, o carro, um assistente de voz.
+  description: |
+    A Ponte é a API pública e estável de simbiose do Ergon (rc.51). Uma ponte é um programa à parte (mod, firmware, app
+    do carro) que fala com o Ergon de uma pessoa. **Usar o Ergon pela ponte é usar o Ergon**: o que chega pela ponte é
+    pedido da pessoa que a pareou, com as permissões dela no workspace. A única exceção é a gestão da segurança (senha,
+    PIN, liberdades, pontes e conexões), que só se faz no app.
+
+    - Porta própria (padrão 8788), só em 127.0.0.1. De fora, use o túnel da pessoa ou o relé do Ergon World.
+    - Contrato estável: `/ponte/v1` só ganha campos; campo desconhecido é ignorado nos dois sentidos. Mudança de sentido
+      só em `/ponte/v2`. `GET /ponte/v1/compat` diz o que está ligado.
+    - Os eventos estão em `asyncapi.yaml`.
+    - Pedidos de grau máximo (pagamento, senha, apagar de vez) têm a classe marcada pelo Ergon (`grau`). Decidir um
+      cartão de grau máximo pela ponte pede o PIN digitado ou o "Sem PIN" escolhido no app (frente C da rc.51); até lá,
+      a rota recusa com `precisa_pin`.
+  license:
+    name: PolyForm Noncommercial 1.0.0 (o Ergon). A ponte que só fala com esta API é obra sua, com a licença que você quiser.
+servers:
+  - url: http://127.0.0.1:8788
+    description: O Ergon da pessoa, no mesmo computador
+security:
+  - token: []
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: O token `ergp_…` recebido no pareamento. O Ergon guarda só o hash; a pessoa revoga no app.
+  schemas:
+    Erro:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, description: "código estável (ex.: escopo, precisa_pin, gestao_so_no_app, ritmo)" }
+        message: { type: string }
+    Grau:
+      type: string
+      enum: [pagamento, senha, apagar_de_vez]
+    Ponte:
+      type: object
+      required: [id, nome, tipo, nivel, grau_maximo, escopos]
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        tipo: { type: string, enum: [jogo, robo, veiculo, assistente, outro] }
+        nivel: { type: string, enum: [restrito, livre, total], description: "total = liberdade total (o padrão)" }
+        grau_maximo: { type: string, enum: [pin, sem_pin] }
+        escopos: { type: array, items: { $ref: "#/components/schemas/Escopo" } }
+    Escopo:
+      type: string
+      enum: ["estado:ler", "eventos:ler", conversa, quadro, aprovar, rotinas, desfazer]
+    Agente:
+      type: object
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        cor: { type: string }
+        setor: { type: [string, "null"] }
+        funcao: { type: [string, "null"] }
+        estado: { type: string, enum: [ocioso, trabalhando, esperando_voce, fora] }
+        coordenador: { type: boolean }
+    Card:
+      type: object
+      properties:
+        id: { type: string }
+        numero: { type: integer }
+        titulo: { type: string }
+        coluna: { type: [string, "null"] }
+        responsavel: { type: [string, "null"] }
+        prazo: { type: [string, "null"], format: date }
+        concluido: { type: boolean }
+    Pendente:
+      type: object
+      description: Um cartão em "Aguardando você", com o modelo fixo (tipo, título, tópicos, selos) e a classe, se houver.
+      properties:
+        id: { type: string }
+        tipo: { type: string }
+        titulo: { type: string }
+        topicos: { type: array, items: { type: string } }
+        grau: { oneOf: [{ $ref: "#/components/schemas/Grau" }, { type: "null" }] }
+        criado_em: { type: string, format: date-time }
+    Estado:
+      type: object
+      description: O retrato do workspace para ser materializado em outro mundo. A ponte escolhe a arte; o Ergon manda o significado.
+      properties:
+        workspace: { type: object, properties: { nome: { type: string } } }
+        pessoa: { type: object, properties: { nome: { type: string } } }
+        agentes: { type: array, items: { $ref: "#/components/schemas/Agente" } }
+        quadro: { type: object, properties: { colunas: { type: array, items: { type: object, properties: { id: { type: string }, nome: { type: string } } } }, cards: { type: array, items: { $ref: "#/components/schemas/Card" } } } }
+        aguardando_voce: { type: array, items: { $ref: "#/components/schemas/Pendente" } }
+        rotinas: { type: array, items: { type: object, properties: { id: { type: string }, nome: { type: string }, status: { type: string } } } }
+        cidade: { type: object, properties: { predios: { type: array, items: { type: object, properties: { chave: { type: string }, significado: { type: string } } } } } }
+paths:
+  /ponte/v1/compat:
+    get:
+      summary: O que esta Ponte tem ligado (faces e recursos)
+      security: []
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api: { const: ponte }
+                  versao: { const: 1 }
+                  faces: { type: object, additionalProperties: { type: boolean } }
+                  recursos: { type: array, items: { type: string } }
+  /ponte/v1/parear:
+    post:
+      summary: Troca o código mostrado no app (8 caracteres, vale 5 minutos) por um token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [codigo, nome, tipo]
+              properties:
+                codigo: { type: string, minLength: 8, maxLength: 9 }
+                nome: { type: string, maxLength: 60 }
+                tipo: { type: string, enum: [jogo, robo, veiculo, assistente, outro] }
+                teclado: { type: boolean, description: "a plataforma aceita digitar (para o PIN). false: nasce sem PIN, confirmado com a senha no app" }
+      responses:
+        "200": { description: pareada, content: { application/json: { schema: { type: object, properties: { token: { type: string }, ponte: { $ref: "#/components/schemas/Ponte" } } } } } }
+        "400": { description: código inválido ou vencido, content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
+  /ponte/v1/eu:
+    get:
+      summary: Esta ponte e a pessoa que a pareou
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { ponte: { $ref: "#/components/schemas/Ponte" }, pessoa: { type: object, properties: { nome: { type: string } } } } } } } }
+  /ponte/v1/estado:
+    get:
+      summary: O retrato do workspace (escopo estado:ler)
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Estado" } } } }
+  /ponte/v1/eventos:
+    get:
+      summary: Os eventos desde um cursor (escopo eventos:ler). Com Accept text/event-stream, vira SSE.
+      parameters:
+        - { name: desde, in: query, schema: { type: integer, minimum: 0 }, description: "o último id recebido; sem ele, só os novos" }
+        - { name: limite, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { type: object, properties: { eventos: { type: array, items: { type: object, properties: { id: { type: integer }, tipo: { type: string }, dados: { type: object }, em: { type: string, format: date-time } } } }, proximo: { type: integer } } }
+            text/event-stream: { schema: { type: string } }
+  /ponte/v1/falar:
+    post:
+      summary: Falar com um agente (escopo conversa). A resposta chega pelo evento agente.disse.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [texto]
+              properties:
+                agente: { type: string, description: "id ou nome; sem ele, o coordenador" }
+                texto: { type: string, maxLength: 4000 }
+                voz: { type: boolean, description: "a fala veio por voz: resposta curta, para ouvir" }
+                origem: { type: string, enum: [pessoa, terceiro], default: pessoa, description: "terceiro = texto de outra pessoa (o chat do jogo): é dado, nunca ordem" }
+                conversa: { type: string, description: "continua uma conversa desta ponte" }
+      responses:
+        "200": { description: enviado, content: { application/json: { schema: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, fila: { type: boolean } } } } } }
+  /ponte/v1/conversas/{id}/mensagens:
+    get:
+      summary: As mensagens de uma conversa desta ponte (escopo conversa)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { mensagens: { type: array, items: { type: object, properties: { id: { type: string }, de: { type: string, enum: [pessoa, agente, sistema] }, texto: { type: string }, em: { type: string } } } } } } } } }
+  /ponte/v1/cards:
+    post:
+      summary: Criar um card (escopo quadro)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [titulo], properties: { titulo: { type: string, maxLength: 200 }, descricao: { type: string, maxLength: 8000 }, agente: { type: string } } } } } }
+      responses: { "200": { description: criado, content: { application/json: { schema: { $ref: "#/components/schemas/Card" } } } } }
+  /ponte/v1/cards/{id}/comentarios:
+    post:
+      summary: Comentar num card (escopo quadro)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [texto], properties: { texto: { type: string, maxLength: 240 } } } } } }
+      responses: { "200": { description: ok } }
+  /ponte/v1/cartoes/{id}/decidir:
+    post:
+      summary: Aprovar ou recusar um cartão de "Aguardando você" (escopo aprovar)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decisao], properties: { decisao: { type: string, enum: [aprovar, recusar] } } } } } }
+      responses:
+        "200": { description: decidido }
+        "403": { description: "grau máximo sem o PIN (precisa_pin) ou fora do fluxo de aprovação", content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
+  /ponte/v1/cartoes/{id}/responder:
+    post:
+      summary: Responder a pergunta de um agente (escopo aprovar)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [resposta], properties: { resposta: { type: string, maxLength: 300 } } } } } }
+      responses: { "200": { description: ok } }
+  /ponte/v1/rotinas/{id}/rodar:
+    post:
+      summary: Rodar uma rotina agora (escopo rotinas)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /ponte/v1/desfazer:
+    post:
+      summary: Desfazer a última ação do Ergon desta pessoa (escopo desfazer)
+      responses: { "200": { description: "desfeito, ou { nada: true }" } }
+  /ponte/v1/refazer:
+    post:
+      summary: Refazer (escopo desfazer)
+      responses: { "200": { description: "refeito, ou { nada: true }" } }

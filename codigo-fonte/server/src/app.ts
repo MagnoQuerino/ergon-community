@@ -2,6 +2,8 @@ import fastifyCookie from '@fastify/cookie';
 import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
 import { antesDaRota, historico as historicoDesfazer, marcar as marcarDesfazer, proximo as proximoDesfazer, registrar as registrarDesfazer, type Pendente } from './services/desfazer.ts';
 import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
+import { ESCOPOS as ESCOPOS_PONTE, Pontes, type EscopoPonte } from './services/ponte/nucleo.ts';
+import { servidorDaPonte } from './services/ponte/servidor.ts';
 import { tipoDaGestao } from './services/cartao-modelo.ts';
 import { tipoDoGrau } from '../../shared/cartao-modelo.ts';
 import { GRAUS } from '../../shared/grau.ts';
@@ -158,6 +160,8 @@ export interface AppDeps {
 
 export interface ErgonApp {
   app: FastifyInstance;
+  /** rc.51 (simbiose): a Ponte (o núcleo e o servidor da porta própria) */
+  ponte: { pontes: Pontes; app: FastifyInstance };
   executor: RunExecutor;
   /** Salas (rc.42): conversa em grupo com pessoas e agentes */
   salas: Salas;
@@ -614,6 +618,34 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (!e) return null;
     return db.get<{ kind: string }>('SELECT kind FROM agent_proposals WHERE id = ?', pid)?.kind !== 'purge' && fluxos.podeDecidir(ws, u, e);
   };
+  // rc.51 (simbiose, frente A): a Ponte. Usar pela ponte é usar o app: cada ação é a rota do app, com a sessão de quem pareou
+  const pendentesDaPonte = (ws: string) => pendingDecisions(db, ws).proposals.map((p) => {
+    const m = (p as { modelo?: { tipo: string; titulo: string; topicos: string[]; grau?: string | null } }).modelo;
+    return { id: p.id, tipo: m?.tipo ?? p.kind, titulo: m?.titulo ?? String(p.summary ?? '').split('\n')[0], topicos: m?.topicos ?? [], grau: m?.grau ?? null, criado_em: p.created_at };
+  });
+  const pontes = new Pontes({ db, bus, pendentes: pendentesDaPonte });
+  const ponteApp = servidorDaPonte({
+    db, pontes, pendentes: pendentesDaPonte,
+    hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
+    pessoa: (ws, userId) => gestao.pessoa({ workspace_id: ws, conversation_id: null }, userId),
+    executar: async (ctx, metodo, url, corpo) => {
+      const t = bilhetes.emitir(ctx);
+      try {
+        const r = await app.inject({ method: metodo, url, headers: { 'x-ergon-gestao': t, 'x-ergon-ponte': '1', ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}) }, payload: corpo === undefined ? undefined : JSON.stringify(corpo) });
+        let json: unknown = null;
+        try { json = r.body ? JSON.parse(r.body) : null; } catch { json = null; }
+        return { status: r.statusCode, json };
+      } finally { bilhetes.fechar(t); }
+    },
+    marcarTerceiro: (runId) => { const r = db.get<{ id: string; workspace_id: string; agent_id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, workspace_id, agent_id, conversation_id, task_id FROM runs WHERE id = ?', runId); if (r) conexoes.marcar(r, { privado: false, motivo: 'ponte/terceiro' }); },
+  });
+  let ponteOuvindo = false;
+  const ligarPonte = async () => {
+    if (ponteOuvindo) return;
+    ponteOuvindo = true;
+    try { await ponteApp.listen({ host: cfg.ponteHost, port: cfg.pontePort }); app.log.info({ porta: cfg.pontePort }, 'ponte: ouvindo'); }
+    catch (err) { ponteOuvindo = false; app.log.warn({ erro: err instanceof Error ? err.message.slice(0, 120) : 'erro', porta: cfg.pontePort }, 'ponte: a porta não abriu'); }
+  };
   conexoes.exigeFluxo = (ws, risco, conv, grau) => fluxos.exige(ws, grau ? tipoDoGrau(grau) : risco === 'enviar' ? 'envio' : risco === 'apagar' ? 'apagar' : 'conta', fluxos.pedidoPor(ws, conv), null, grau);
   conexoes.canalExterno = (conv, risco, nivel) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco, nivel) : null; };
   // Salas (rc.42, services/salas): conversa em grupo; quem vê é quem está nela, e o agente usa as conexões de quem pediu
@@ -905,6 +937,9 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     timers.push(setInterval(refreshAi, 60_000));
     timers.push(setInterval(() => { try { comandos.tick(); } catch { /* tenta na próxima volta */ } }, 30_000)); // repetir e checagem periódica
     timers.push(setInterval(() => { try { fluxos.verificarPrazos(); } catch { /* tenta na próxima volta */ } }, 5 * 60_000)); // lembrete e substituto dos fluxos de aprovação
+    // rc.51: a Ponte só escuta com alguma ponte pareada (ou quando a pessoa gera um código)
+    pontes.ligarTodos();
+    if (pontes.temPontes()) void ligarPonte();
     // um motor por pessoa: quem não usa há algum tempo tem o motor desligado (volta quando precisar)
     if (motors.perPerson) timers.push(setInterval(() => void motors.stopIdle(), 10 * 60_000));
     // a cada minuto: quem está "renovando" e ficou livre é renovado; motor reiniciado por fora recebe a chave de novo; e,
@@ -948,7 +983,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   };
   // a passada do espelho em andamento termina antes de desligar (o que saiu para o aplicativo fica gravado), com um teto
   const pararEspelho = () => new Promise<void>((ok) => { const t = setTimeout(ok, 10_000); espelhoEscrita.stop().catch(() => undefined).finally(() => { clearTimeout(t); ok(); }); });
-  const stopBackground = async () => { for (const t of timers.splice(0)) clearInterval(t); await pararEspelho(); teamwork.stop(); routines.stop(); hermesVault.stop(); await whatsapp.stopAll(); await teamsApp.stop(); canais.stop(); };
+  const stopBackground = async () => { pontes.desligarTodos(); if (ponteOuvindo) { ponteOuvindo = false; await ponteApp.close().catch(() => undefined); } for (const t of timers.splice(0)) clearInterval(t); await pararEspelho(); teamwork.stop(); routines.stop(); hermesVault.stop(); await whatsapp.stopAll(); await teamsApp.stop(); canais.stop(); };
   // nome do cookie inclui a porta: cookies não separam por porta, e instâncias locais (real/teste) não podem colidir
   const COOKIE = `${SESSION_COOKIE}_${cfg.port}`;
 
@@ -1838,6 +1873,26 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const lista = await aiOf(ws).skills();
     // da Loja, de terceiros: "não verificada" (só neste computador)
     return Array.isArray(lista) && terceiros.size ? lista.map((x) => (terceiros.has(x.name) ? { ...x, terceiro: true } : x)) : lista;
+  });
+
+  // rc.51 (simbiose): Conexões › Pontes. Parear, ver, ajustar e remover pontes é gestão da segurança: só pela tela do app
+  const soNoApp = (req: FastifyRequest) => {
+    if (req.headers['x-ergon-gestao']) throw new HttpError(403, 'gestao_so_no_app', 'Pontes se gerenciam só no app do Ergon, pela pessoa.');
+    return auth(req);
+  };
+  app.post('/api/pontes/codigo', async (req) => {
+    const a = soNoApp(req);
+    void ligarPonte();
+    return { ...pontes.gerarCodigo(a.workspaceId, a.userId), endereco: `http://127.0.0.1:${cfg.pontePort}/ponte/v1` };
+  });
+  app.get('/api/pontes', async (req) => { const a = soNoApp(req); return { pontes: pontes.listar(a.workspaceId, a.userId), porta: cfg.pontePort, ouvindo: ponteOuvindo }; });
+  app.patch('/api/pontes/:id', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(60, 1), escopos: { type: 'array', maxItems: 20, items: { enum: [...ESCOPOS_PONTE] } }, nivel: { enum: ['restrito', 'livre', 'total'] } } } },
+  }, async (req) => { const a = soNoApp(req); pontes.mudar(a.workspaceId, a.userId, (req.params as { id: string }).id, req.body as { nome?: string; escopos?: EscopoPonte[]; nivel?: 'restrito' | 'livre' | 'total' }); return { ok: true }; });
+  app.delete('/api/pontes/:id', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); pontes.revogar(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
+  app.post('/api/pontes/:id/token', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); return pontes.trocarToken(a.workspaceId, a.userId, (req.params as { id: string }).id); });
+  app.get('/api/pontes/registro', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { ponte: S.id('pnt') } } } }, async (req) => {
+    const a = soNoApp(req); return { registro: pontes.registro(a.workspaceId, a.userId, (req.query as { ponte?: string }).ponte) };
   });
 
   // rc.50 (item 8): desfazer e refazer (Ctrl+Z e Ctrl+Shift+Z fora de um campo; Alt+Z mostra a lista)
@@ -3987,6 +4042,6 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     });
   }
 
-  return { app, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
+  return { app, ponte: { pontes, app: ponteApp }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
 }
 

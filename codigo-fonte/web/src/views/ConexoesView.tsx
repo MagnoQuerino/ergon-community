@@ -1,4 +1,5 @@
 import { ConectoresProntos } from '../components/ConectoresProntos.tsx';
+import { PontesPanel } from '../components/PontesPanel.tsx';
 import { OutroAplicativo } from '../components/OutroAplicativo.tsx';
 import { CanalDaEquipeWhatsApp } from '../components/CanalDaEquipeWhatsApp.tsx';
 import { contasLigadas, mostraBotao, peloCodigo, telaDoBot, type EstadoBotOficial } from '../lib/botOficial.ts';
@@ -228,6 +229,7 @@ export function ConexoesView() {
       })}
       <ConectoresProntos dono />
       <OutroAplicativo dono />
+      <PontesPanel />
       {achadosNoDestaque.length > 0 && (
         <p className="muted">{tn('conexoes.busca.emDestaque', { lista: achadosNoDestaque.map((i, n) => <Fragment key={i.kind}>{n ? ', ' : ''}<button className="link link--inline" onClick={() => irAte(i.kind)}>{i.name}</button></Fragment>) })}</p>
       )}
