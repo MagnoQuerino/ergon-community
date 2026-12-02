@@ -50,6 +50,7 @@ export function PontesPanel() {
           {r.data?.ouvindo && <span className="muted small">{t('conexoes.pontes.oauth', { endereco: `http://127.0.0.1:${r.data.porta}/ponte/v1/mcp` })}</span>}
         </div>
       )}
+      <ReleDoWorld />
       {pontes.length > 0 && <ul className="ponte-lista">{pontes.map((p) => <PonteItem key={p.id} p={p} fazer={fazer} />)}</ul>}
       {pontes.length > 0 && (
         <p className="ponte-freio">
@@ -170,6 +171,26 @@ function CorpoDaPonte({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown
         <button type="submit" className="btn btn--sm btn--ghost">{t('conexoes.pontes.salvar')}</button>
       </form>
     </fieldset>
+  );
+}
+
+/** O relé do Ergon World (para quem tem plano): a ponte chega por ele, sem túnel. */
+function ReleDoWorld() {
+  const t = useT();
+  const r = useResource<{ disponivel: boolean; ligado: boolean; endereco: string | null }>('/api/pontes/rele', ['pontes.changed']);
+  const [err, setErr] = useState<string | null>(null);
+  if (!r.data?.disponivel) return null;
+  const mudar = async (ligar: boolean) => { setErr(null); try { await api.post('/api/pontes/rele', { ligar }); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  return (
+    <div className="ponte-rele">
+      <p className="row row--wrap small">
+        <b>{t('conexoes.pontes.rele')}</b>
+        {r.data.ligado && r.data.endereco && <code>{r.data.endereco}</code>}
+        <button type="button" className="btn btn--sm btn--ghost" onClick={() => void mudar(!r.data!.ligado)}>{r.data.ligado ? t('conexoes.pontes.desligar') : t('conexoes.pontes.ligar')}</button>
+      </p>
+      <p className="muted small">{t('conexoes.pontes.releAviso')}</p>
+      {err && <p className="error" role="alert">{err}</p>}
+    </div>
   );
 }
 

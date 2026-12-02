@@ -92,6 +92,10 @@ export class FakeWorld {
   idTokens = new Map<string, { accountId: string; exp: number }>();
   devices = new Map<string, Device>();
   workspaces = new Map<string, Workspace>();
+  /** rc.51: relé de pontes (world/src/ponte-rele.ts): o que a "ponte" pediu e o que o Ergon respondeu */
+  releFila: Array<{ id: string; metodo: string; caminho: string; cabecalhos: Record<string, string>; corpo: string | null }> = [];
+  releRespostas: Array<{ id: string; status: number; cabecalhos?: Record<string, string>; corpo?: string | null }> = [];
+  releLigado: string | null = null;
   /** rc.51: chamados de suporte (world/src/chamados.ts) */
   chamados = new Map<string, { id: string; ws: string; account: string; assunto: string; estado: string; diagnostico: unknown; mensagens: Array<{ id: string; autor: string; texto: string; em: string }> }>();
   bindings: Array<{ accountId: string; localPersonId: string }> = [];
@@ -543,6 +547,18 @@ export class FakeWorld {
       }
     }
     if (key === 'GET /v1/wallet') { const w = mine(u.searchParams.get('workspace')); if (!w) return { fail: [404, 'not_found'] }; return { json: { available: w.balance ?? (w.plan ? '1000.000000' : '0.000000'), reserved: '0.000000', lots: [] } }; }
+    // rc.51: relé de pontes (o tempo de espera é curto aqui)
+    if (key === 'POST /v1/ponte-rele') {
+      const w = mine(b.workspaceId); if (!w || !w.plan) return { fail: [403, 'rele_sem_plano'] };
+      this.releLigado = this.releLigado ?? `rel_${'a'.repeat(22)}`;
+      return { json: { releId: this.releLigado, endereco: `https://ponte.exemplo/ponte/${this.releLigado}` } };
+    }
+    if (key === 'POST /v1/ponte-rele/desligar') { this.releLigado = null; return { json: { ok: true } }; }
+    if (key === 'POST /v1/ponte-rele/esperar') {
+      if (!this.releLigado || b.releId !== this.releLigado) return { fail: [404, 'rele'] };
+      for (const r of (b.respostas ?? [])) this.releRespostas.push(r);
+      return { json: { pedidos: this.releFila.splice(0) } };
+    }
     // rc.51: chamados de suporte (só com plano; só os da própria conta)
     if (key === 'POST /v1/suporte/chamados') {
       const w = mine(b.workspaceId); if (!w) return { fail: [403, 'suporte_sem_plano'] };

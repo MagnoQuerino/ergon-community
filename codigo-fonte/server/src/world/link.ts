@@ -62,7 +62,7 @@ export class WorldClient {
    * Chamada ao World. Sem rede → 503 world_offline (nada foi alterado). Limite de pedidos (429): espera o Retry-After
    * (no máximo 10 min) sem chamar de novo com a mesma credencial; nunca insiste em seguida.
    */
-  async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, session?: string | null): Promise<T> {
+  async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, session?: string | null, timeoutMs = 10_000): Promise<T> {
     if (!this.cfg.url) throw new HttpError(503, 'world_unconfigured', 'O Ergon World não está configurado nesta instalação.');
     const cred = session ?? '';
     const wait = this.backoff.get(cred);
@@ -72,7 +72,7 @@ export class WorldClient {
     try {
       r = await this.fetchImpl(`${this.cfg.url}${p}`, {
         method, headers: { ...cabecalhoCliente(), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(session ? { authorization: `Bearer ${session}` } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new HttpError(503, 'world_offline', 'Sem conexão com o Ergon World agora. Tente de novo.'); }
     const j = await r.json().catch(() => ({})) as { error?: string; message?: string };

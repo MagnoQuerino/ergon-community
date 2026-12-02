@@ -21,9 +21,45 @@ export function provaDoPin(pin, desafio) {
   return crypto.createHmac('sha256', chave).update(desafio.desafio).digest('hex');
 }
 
+// ---------- o canal selado (pelo relé do Ergon World: o World só repassa bytes que não consegue ler)
+const SAL = 'ergon-ponte-selado-v1';
+const chaveDoCodigo = (codigo) => crypto.scryptSync(String(codigo).toUpperCase().replace(/[^A-Z0-9]/g, ''), SAL, 32, { N: 32768, r: 8, p: 1, maxmem: 256 * 32768 * 8 });
+function selar(chave, aad, dado) {
+  const n = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', chave, n); c.setAAD(Buffer.from(aad));
+  return { n: n.toString('base64'), c: Buffer.concat([c.update(Buffer.from(JSON.stringify(dado))), c.final(), c.getAuthTag()]).toString('base64') };
+}
+function abrir(chave, aad, e) {
+  const n = Buffer.from(String(e?.n ?? ''), 'base64'); const tudo = Buffer.from(String(e?.c ?? ''), 'base64');
+  const d = crypto.createDecipheriv('aes-256-gcm', chave, n); d.setAAD(Buffer.from(aad)); d.setAuthTag(tudo.subarray(tudo.length - 16));
+  return JSON.parse(Buffer.concat([d.update(tudo.subarray(0, tudo.length - 16)), d.final()]).toString('utf8'));
+}
+
 export class Ponte {
-  /** @param {string} endereco ex.: http://127.0.0.1:8788 @param {string} token ergp_… */
-  constructor(endereco, token) { this.endereco = endereco.replace(/\/+$/, ''); this.token = token; }
+  /**
+   * @param {string} endereco ex.: http://127.0.0.1:8788, ou o endereço do relé (https://ponte.ergonworld.com/ponte/rel_…)
+   * @param {string} token ergp_…
+   * @param {{ selado?: { kid: string, chave: string } }} [opcoes] o canal selado (de parearSelado): pelo relé, o World não lê
+   */
+  constructor(endereco, token, opcoes = {}) {
+    this.endereco = endereco.replace(/\/+$/, ''); this.token = token;
+    this.selado = opcoes.selado ? { kid: opcoes.selado.kid, chave: Buffer.from(opcoes.selado.chave, 'base64') } : null;
+  }
+
+  /**
+   * Parear pelo relé, selado de ponta a ponta: a chave nasce do código (que só aparece no app), então o World não lê
+   * nem o pareamento. Guarde `token` e `selado` (os dois juntos) e crie a ponte com `new Ponte(endereco, token, { selado })`.
+   */
+  static async parearSelado(endereco, codigo, { nome, tipo = 'outro', teclado = true }) {
+    const k = chaveDoCodigo(codigo);
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('x25519');
+    const env = selar(k, 'parear', { nome, tipo, teclado, chave: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') });
+    const r = await pedir(endereco, null, 'POST', '/ponte/v1/selado', { parear: env });
+    const x = abrir(k, 'parear:r', r);
+    const dele = crypto.createPublicKey({ key: Buffer.from(x.chave, 'base64'), format: 'der', type: 'spki' });
+    const chave = Buffer.from(crypto.hkdfSync('sha256', crypto.diffieHellman({ privateKey, publicKey: dele }), Buffer.from(x.kid), Buffer.from(SAL), 32));
+    const selado = { kid: x.kid, chave: chave.toString('base64') };
+    return { ponte: new Ponte(endereco, x.token, { selado }), token: x.token, selado, info: x.ponte };
+  }
 
   /** Troca o código mostrado no app (Conexões › Pontes, vale 5 min) por um token. */
   static async parear(endereco, codigo, { nome, tipo = 'outro', teclado = true }) {
@@ -32,7 +68,14 @@ export class Ponte {
   }
   static async compat(endereco) { return pedir(endereco, null, 'GET', '/ponte/v1/compat'); }
 
-  _ = (metodo, url, corpo) => pedir(this.endereco, this.token, metodo, url, corpo);
+  _ = async (metodo, url, corpo) => {
+    if (!this.selado) return pedir(this.endereco, this.token, metodo, url, corpo);
+    const { kid, chave } = this.selado;
+    const r = await pedir(this.endereco, null, 'POST', '/ponte/v1/selado', { k: kid, ...selar(chave, kid, { t: Date.now(), metodo, caminho: url, corpo, cabecalhos: { authorization: `Bearer ${this.token}` } }) });
+    const x = abrir(chave, `${kid}:r`, r);
+    if (x.status >= 400) throw new ErroDaPonte(x.status, x.corpo?.error ?? 'erro', x.corpo?.message ?? `HTTP ${x.status}`);
+    return x.corpo;
+  };
   eu() { return this._('GET', '/ponte/v1/eu'); }
   estado() { return this._('GET', '/ponte/v1/estado'); }
   /** Falar com um agente (sem agente: a coordenação). esperar: devolve a resposta junto (ou null se não chegou a tempo). */
@@ -67,6 +110,13 @@ export class Ponte {
    */
   async *eventos({ desde, sinal } = {}) {
     let cursor = desde ?? (await this._('GET', '/ponte/v1/eventos')).proximo;
+    // pelo canal selado não há fluxo contínuo: busca a lista a cada segundo, do cursor
+    while (this.selado && !sinal?.aborted) {
+      let r;
+      try { r = await this._('GET', `/ponte/v1/eventos?desde=${cursor}`); } catch (e) { if (e instanceof ErroDaPonte && (e.status === 401 || e.status === 423)) throw e; await espera(2000); continue; }
+      for (const e of r.eventos) { cursor = e.id; yield e; }
+      if (!r.eventos.length) await espera(1000);
+    }
     while (!sinal?.aborted) {
       let res;
       try {

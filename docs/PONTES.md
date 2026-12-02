@@ -31,8 +31,13 @@ const { ponte, token } = await Ponte.parear('http://127.0.0.1:8788', 'ABCD-2345'
 console.log((await ponte.falar('Quem está trabalhando agora?', { esperar: true })).resposta);
 ```
 
-A porta da ponte (8788) só escuta em `127.0.0.1`. Para chegar de fora, use o seu túnel (Tailscale, Cloudflare Tunnel) e
-ponha o nome dele em `ERGON_PONTE_HOSTS`.
+A porta da ponte (8788) só escuta em `127.0.0.1`. Para chegar de fora:
+
+- **Relé do Ergon World** (quem tem plano): ligue em Conexões › Pontes; o endereço é `https://ponte.ergonworld.com/ponte/rel_…`.
+  Com o SDK JavaScript, use `Ponte.parearSelado(endereco, codigo, …)`: tudo vai cifrado de ponta a ponta e o World não lê,
+  nem o pareamento. MCP e OpenAI pelo relé passam em claro (o World vê). Sem fluxo contínuo pelo relé: eventos por `?desde=`.
+  O SDK Python fala com o relé em claro (a biblioteca padrão não tem X25519 nem AES-GCM).
+- **O seu túnel** (Tailscale, Cloudflare Tunnel): ponha o nome dele em `ERGON_PONTE_HOSTS`.
 
 ## Jeitos de conectar
 

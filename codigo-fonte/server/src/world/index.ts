@@ -27,6 +27,7 @@ import { CARD_REF, CloudCards } from './cards.ts';
 import { registerLoja } from './loja.ts';
 import { registerEstado } from './estado.ts';
 import { registerSuporte } from './suporte.ts';
+import { registerReleDePontes } from './ponte-rele.ts';
 
 /** O que o World responde nas contas, em frases curtas (a mensagem dele pode vir em outro idioma). */
 const ACCOUNT_ERRORS: Record<string, [number, string]> = {
@@ -485,6 +486,8 @@ export function createWorld(cfg: Config, env: NodeJS.ProcessEnv = process.env, f
       registerEstado({ app, db, client, auth: (r) => h.auth(r), worldWs, session: (userId) => links?.session(userId) ?? null });
       // rc.51 (simbiose §4): Falar com o suporte e Meus chamados (o direito é conferido no World)
       registerSuporte({ app, db, client, auth: (r) => h.auth(r), worldWs, session: (userId) => links?.session(userId) ?? null });
+      // rc.51: o relé de pontes (a ponte chega a este Ergon pelo World, sem túnel)
+      if (h.ponte) registerReleDePontes({ app, db, client, auth: (r) => h.auth(r), worldWs, session: (userId) => links?.session(userId) ?? null, ponte: h.ponte });
       app.post('/api/world/cards/summary/seen', async (req) => { const a = h.auth(req); cards.seen(a.userId, a.workspaceId); return { ok: true }; });
       // protocolo de recuperação do workspace World (vem ligado): quem administra o workspace lá muda; os outros só veem
       const roleIn = (userId: string, w: string): string | null => {

@@ -260,6 +260,18 @@ paths:
     post:
       summary: O agente deixa o corpo (escopo corpo)
       responses: { "200": { description: ok } }
+  /ponte/v1/selado:
+    post:
+      summary: O canal selado (pelo relé do Ergon World, com o SDK) — o World só repassa bytes
+      description: |
+        Pareamento: `{ parear: { n, c } }` com `{ nome, tipo, teclado, chave }` (a X25519 da ponte, SPKI em base64) cifrado em
+        AES-256-GCM com `scrypt(código, "ergon-ponte-selado-v1", N=32768, r=8, p=1, 32)`, AAD `parear`; a resposta vem com a
+        mesma chave (AAD `parear:r`): `{ token, ponte, chave (X25519 do app), kid }`. Chave da ponte:
+        HKDF-SHA256(X25519, sal = kid, info = "ergon-ponte-selado-v1").
+        Pedido: `{ k: kid, n, c }` com `{ t (ms), metodo, caminho (/ponte/v1/…), corpo?, cabecalhos: { authorization } }`
+        (AAD = kid); resposta `{ n, c }` com `{ status, corpo }` (AAD = kid + ":r"). Carimbo de até 2 minutos; envelope
+        repetido ou mexido: 401. Sem fluxo contínuo: eventos por `?desde=`. O SDK JavaScript faz tudo isso (`parearSelado`).
+      responses: { "200": { description: envelope }, "400": { description: código inválido }, "401": { description: envelope que não abre, repetido ou fora da hora } }
   /ponte/v1/mcp:
     post:
       summary: Servidor MCP (HTTP "streamable", JSON-RPC 2.0; face mcp)

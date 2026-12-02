@@ -12,6 +12,7 @@ import type { Db } from '../../db/db.ts';
 import { HttpError, id, now } from '../../lib/util.ts';
 import { audit, type Bus, type BusEvent } from '../bus.ts';
 import { estaBloqueado } from '../freio.ts';
+import { abrir, chaveCombinada, chaveDoCodigo } from './selado.ts';
 import { readLang } from '../prefs.ts';
 import { trechoParaFalar } from '../../../../shared/voz-curta.ts';
 
@@ -25,7 +26,7 @@ export interface PonteRow {
   nivel: 'restrito' | 'livre' | 'total'; grau_maximo: 'pin' | 'sem_pin'; escopos: string; created_at: string;
   revogada_em: string | null; ultimo_uso: string | null; ultimo_de: string | null;
   pin_erros: number; grau_trancado_em: string | null; sem_pin_confirmado_em: string | null; faces: string;
-  corpo_agente: string | null; orcamento_hora: number; orcamento_dia: number;
+  corpo_agente: string | null; orcamento_hora: number; orcamento_dia: number; e2e_chave: string | null;
 }
 /** As faces de uma ponte (rest e eventos vêm ligadas; as outras ligam no app). */
 export const FACES = ['rest', 'eventos', 'websocket', 'mcp', 'openai', 'webhooks'] as const;
@@ -83,6 +84,8 @@ export class Pontes {
   private readonly ditas = new Map<string, Set<string>>();
   /** as conversas em que a pessoa falou por voz pela ponte (a resposta leva o trecho para falar) */
   private readonly porVoz = new Set<string>();
+  /** os códigos vivos (5 min) com a chave derivada: o pareamento selado pelo relé acha o que abre o envelope */
+  private readonly codigosVivos = new Map<string, { chave: Buffer; expira: number }>();
   marcarVoz(conversa: string, voz: boolean): void { if (voz) this.porVoz.add(conversa); else this.porVoz.delete(conversa); if (this.porVoz.size > 2000) this.porVoz.clear(); }
   constructor(d: DepsPontes) { this.d = d; }
   get db(): Db { return this.d.db; }
@@ -98,6 +101,9 @@ export class Pontes {
     const expira = new Date(Date.now() + CODIGO_MS).toISOString();
     this.d.db.run('DELETE FROM ponte_pareamentos WHERE expira_em < ?', now());
     this.d.db.run('INSERT INTO ponte_pareamentos (codigo_hash, workspace_id, user_id, expira_em) VALUES (?, ?, ?, ?)', sha(c), ws, userId, expira);
+    const agora = Date.now();
+    for (const [k, v] of this.codigosVivos) if (v.expira < agora) this.codigosVivos.delete(k);
+    this.codigosVivos.set(c, { chave: chaveDoCodigo(c), expira: agora + CODIGO_MS });
     return { codigo: `${c.slice(0, 4)}-${c.slice(4)}`, expira_em: expira };
   }
 
@@ -132,6 +138,28 @@ export class Pontes {
     this.ligar(ws);
     this.d.bus.publish(ws, 'pontes.changed', {});
     return { token, ponte: publica(this.ponte(pid)!) };
+  }
+  /** Pareamento selado: o código vivo que abre o envelope (e o que veio dentro), ou null. */
+  abrirPareamento<T>(env: { n?: string; c?: string }): { codigo: string; chave: Buffer; dado: T } | null {
+    const agora = Date.now();
+    for (const [codigo, v] of this.codigosVivos) {
+      if (v.expira < agora) { this.codigosVivos.delete(codigo); continue; }
+      const dado = abrir<T>(v.chave, 'parear', env);
+      if (dado) return { codigo, chave: v.chave, dado };
+    }
+    return null;
+  }
+  /** Guarda a chave combinada da ponte (X25519 + HKDF) e devolve a pública do app para a ponte. */
+  combinarChave(pid: string, publicaDaPonte: string): string {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('x25519');
+    const chave = chaveCombinada(privateKey, publicaDaPonte, pid);
+    const p = this.ponte(pid)!;
+    this.d.db.run('UPDATE pontes SET e2e_chave = ? WHERE id = ?', this.d.db.seal(p.workspace_id, chave.toString('base64')), pid);
+    return publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  }
+  chaveSelada(pid: string): Buffer | null {
+    const p = this.ponte(pid);
+    return p && !p.revogada_em && p.e2e_chave ? Buffer.from(p.e2e_chave, 'base64') : null;
   }
   /** Um token novo para a ponte, sem registro de troca (a renovação do OAuth); o anterior para na hora. */
   renovarToken(pid: string): string {

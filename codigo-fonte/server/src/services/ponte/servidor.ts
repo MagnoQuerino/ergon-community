@@ -16,7 +16,8 @@ import type { AuthContext } from '../auth.ts';
 import { ESCOPOS, Pontes, TIPOS_DE_PONTE, publica, semPinValendo, type PonteRow } from './nucleo.ts';
 import type { PinsDaPonte } from './pin.ts';
 import type { Corpos } from './corpos.ts';
-import { registrarOAuth } from './oauth.ts';
+import { baseDaPonte, registrarOAuth } from './oauth.ts';
+import { Vistos, abrir, dentroDaJanela, selar } from './selado.ts';
 import { exigirFace, ligarWebSocket, registrarFaces } from './faces.ts';
 import { retrato, type Pendente } from './estado.ts';
 
@@ -64,7 +65,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   app.setErrorHandler((err, req, reply) => {
     // MCP sem token: o cliente descobre o OAuth pelos metadados (RFC 9728)
     if (err instanceof HttpError && err.status === 401 && req.url.startsWith('/ponte/v1/mcp')) {
-      reply.header('www-authenticate', `Bearer resource_metadata="${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${String(req.headers.host)}/.well-known/oauth-protected-resource"`);
+      reply.header('www-authenticate', `Bearer resource_metadata="${baseDaPonte(req)}/.well-known/oauth-protected-resource"`);
     }
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
     const e = err as { statusCode?: number; validation?: unknown; message: string };
@@ -75,7 +76,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
 
   /** A ponte do token e a sessão de quem pareou. */
   const quem = (req: FastifyRequest): { p: PonteRow; ctx: AuthContext } => {
-    const p = d.pontes.autenticar(req.headers.authorization, 'local');
+    const p = d.pontes.autenticar(req.headers.authorization, req.headers['x-ergon-via'] === 'rele' ? 'rele' : 'local');
     const ctx = d.pessoa(p.workspace_id, p.user_id);
     if (!ctx) throw new HttpError(401, 'token', 'Quem pareou esta ponte não está mais no workspace.');
     return { p, ctx };
@@ -317,6 +318,37 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     return { ok: true, agente: { id: ag.id, nome: ag.name } };
   });
   app.post('/ponte/v1/corpo/desencarnar', async (req) => { const { p } = quem(req); d.pontes.exigir(p, 'corpo'); d.corpos.desencarnar(p); return { ok: true }; });
+
+  // ---------- o canal selado (pelo relé do Ergon World, com o SDK): o World só repassa bytes
+  const vistos = new Vistos();
+  app.post('/ponte/v1/selado', { bodyLimit: 256 * 1024 }, async (req, reply) => {
+    const b = (req.body ?? {}) as { parear?: { n?: string; c?: string }; k?: string; n?: string; c?: string };
+    const via = req.headers['x-ergon-via'] === 'rele' ? 'rele' : 'local';
+    if (b.parear) {
+      const aberto = d.pontes.abrirPareamento<{ nome?: string; tipo?: string; teclado?: boolean; chave?: string }>(b.parear);
+      if (!aberto) throw new HttpError(400, 'codigo', 'Código inválido ou vencido: gere outro no Ergon (Conexões › Pontes).');
+      const x = aberto.dado;
+      if (typeof x.chave !== 'string' || typeof x.nome !== 'string' || !(TIPOS_DE_PONTE as readonly string[]).includes(String(x.tipo))) throw new HttpError(400, 'validacao', 'Pareamento selado incompleto.');
+      const r = d.pontes.parear({ codigo: aberto.codigo, nome: x.nome.slice(0, 60), tipo: x.tipo as PonteRow['tipo'], teclado: x.teclado !== false }, via);
+      const minha = d.pontes.combinarChave(r.ponte.id, x.chave);
+      return selar(aberto.chave, 'parear:r', { token: r.token, ponte: r.ponte, chave: minha, kid: r.ponte.id });
+    }
+    const chave = typeof b.k === 'string' ? d.pontes.chaveSelada(b.k) : null;
+    const dentro = chave ? abrir<{ t?: number; metodo?: string; caminho?: string; corpo?: unknown; cabecalhos?: Record<string, string> }>(chave, b.k!, b) : null;
+    if (!chave || !dentro) throw new HttpError(401, 'selado', 'Envelope que não abre: pareie de novo.');
+    if (!dentroDaJanela(dentro.t) || !vistos.novo(String(b.n))) throw new HttpError(401, 'selado', 'Envelope repetido ou fora da hora.');
+    const caminho = String(dentro.caminho ?? '');
+    const metodo = String(dentro.metodo ?? 'GET').toUpperCase();
+    if (!caminho.startsWith('/ponte/v1/') || caminho.startsWith('/ponte/v1/selado') || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo)) throw new HttpError(400, 'caminho', 'Caminho fora da Ponte.');
+    const cab = dentro.cabecalhos ?? {};
+    if (String(cab.accept ?? '').includes('text/event-stream')) throw new HttpError(400, 'fluxo', 'Pelo canal selado, busque os eventos com ?desde= (lista).');
+    const r = await app.inject({ method: metodo as 'GET', url: caminho, payload: dentro.corpo === undefined ? undefined : JSON.stringify(dentro.corpo),
+      headers: { host: d.hosts[0], 'x-ergon-via': via, ...(typeof cab.authorization === 'string' ? { authorization: cab.authorization } : {}), ...(dentro.corpo !== undefined ? { 'content-type': 'application/json' } : {}) } });
+    let corpo: unknown = null;
+    try { corpo = r.body ? JSON.parse(r.body) : null; } catch { corpo = r.body; }
+    reply.header('cache-control', 'no-store');
+    return selar(chave, `${b.k}:r`, { status: r.statusCode, corpo });
+  });
 
   registrarOAuth(app, { db: d.db, pontes: d.pontes, conferir: d.conferir, hosts: d.hosts });
   registrarFaces(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' }, quem);

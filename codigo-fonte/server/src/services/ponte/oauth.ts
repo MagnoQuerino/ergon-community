@@ -40,8 +40,15 @@ const TEXTOS = {
   en: { titulo: 'Authorize app', pede: '{app} wants to use your Ergon team.', usuario: 'Username', senha: 'Password', autorizar: 'Authorize', recusar: 'Deny', erro: 'Wrong username or password.' },
 } as const;
 
+/** O endereço que a ponte vê: o público do relé do World (quando o pedido veio por ele) ou o do Host. */
+export function baseDaPonte(req: FastifyRequest): string {
+  const rele = req.headers['x-ergon-base'];
+  if (req.headers['x-ergon-via'] === 'rele' && typeof rele === 'string' && /^https:\/\/[^\s"]+$/.test(rele)) return rele.replace(/\/+$/, '');
+  return `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${String(req.headers.host)}`;
+}
+
 export function registrarOAuth(app: FastifyInstance, d: DepsOAuth): void {
-  const base = (req: FastifyRequest) => `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${String(req.headers.host)}`;
+  const base = (req: FastifyRequest) => baseDaPonte(req);
   const lingua = (req: FastifyRequest) => (/^pt/i.test(String(req.headers['accept-language'] ?? 'pt')) ? 'pt' : 'en');
 
   // formulários (a tela de autorizar e o /oauth/token, que a especificação manda em x-www-form-urlencoded)

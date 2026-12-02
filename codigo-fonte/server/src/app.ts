@@ -4218,6 +4218,16 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     // o papel de cada membro no World vale para o que ele pede pelos canais externos (canais/externo.ts)
     canais: { ligar: (f) => { canais.externos.buscarMembros = f; }, membros: (ws, m) => canais.externos.membrosDoWorld(ws, m), saiu: (ws, acc) => canais.externos.membroSaiu(ws, acc), atualizar: (ws) => { void canais.externos.atualizarPapeis(ws); } },
     packages: { keys: officialKeys, preview: (ws, buf) => packages.preview(ws, buf), install: (ws, userId, buf) => packages.install(ws, userId, buf) },
+    // relé de pontes (rc.51): o pedido que chegou pelo World roda na Ponte local, como se tivesse vindo pela porta dela
+    ponte: {
+      executar: async (p, base) => {
+        const r = await ponteApp.inject({ method: p.metodo as 'GET', url: p.caminho, payload: p.corpo ? Buffer.from(p.corpo, 'base64') : undefined,
+          headers: { ...p.cabecalhos, host: `127.0.0.1:${cfg.pontePort}`, 'x-ergon-via': 'rele', 'x-ergon-base': base } });
+        const cab: Record<string, string> = {};
+        for (const [k, v] of Object.entries(r.headers)) if (typeof v === 'string') cab[k] = v;
+        return { status: r.statusCode, cabecalhos: cab, corpo: r.rawPayload.toString('base64') };
+      },
+    },
     ergonAi: {
       modelos: (ws) => aiOf(ws).modelosErgonAi(),
       ehPadrao: (ws) => aiOf(ws).ergonAiEhPadrao(),
