@@ -35,7 +35,7 @@ describe('a Ponte', () => {
     assert.equal(r.statusCode, 200, r.body);
     const { token, ponte: p } = r.json();
     assert.match(token, /^ergp_/);
-    assert.deepEqual({ nivel: p.nivel, grau: p.grau_maximo, teclado: p.teclado }, { nivel: 'total', grau: 'pin', teclado: false }, 'liberdade total por padrão; sem PIN só confirmado no app (frente C)');
+    assert.deepEqual({ nivel: p.nivel, grau: p.grau_maximo, confirmado: p.sem_pin_confirmado, teclado: p.teclado }, { nivel: 'total', grau: 'sem_pin', confirmado: false, teclado: false }, 'liberdade total por padrão; sem teclado nasce "Sem PIN", que só vale confirmado no app');
     assert.equal((await ponte('POST', '/ponte/v1/parear', null, { codigo: c.codigo, nome: 'De novo', tipo: 'outro' })).statusCode, 400, 'código de uso único');
     assert.ok(!JSON.stringify(h.db.all('SELECT * FROM ponte_tokens')).includes(token), 'só o hash');
     assert.equal((await ponte('GET', '/ponte/v1/eu', token)).json().pessoa.nome, 'Alexandre');
@@ -99,7 +99,7 @@ describe('a Ponte', () => {
     const r = await ponte('POST', `/ponte/v1/cartoes/${pagar}/decidir`, token, { decisao: 'aprovar' });
     assert.equal(r.statusCode, 403);
     assert.equal(r.json().error, 'precisa_pin');
-    h.db.run("UPDATE pontes SET grau_maximo = 'sem_pin' WHERE id = ?", id);
+    h.db.run("UPDATE pontes SET grau_maximo = 'sem_pin', sem_pin_confirmado_em = ? WHERE id = ?", new Date().toISOString(), id);
     assert.notEqual((await ponte('POST', `/ponte/v1/cartoes/${pagar}/decidir`, token, { decisao: 'aprovar' })).json().error, 'precisa_pin', 'sem PIN: o pedido vale');
   });
 

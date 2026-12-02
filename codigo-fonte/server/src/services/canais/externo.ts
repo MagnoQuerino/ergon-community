@@ -7,7 +7,7 @@
  *
  *   const r = externos.externalRequest({ channel: 'telegram', workspaceId, memberId, text, conversationId });
  *   if (!r.ok) → NÃO entregue à equipe. Responda r.resposta no canal (pode vir vazia: fique em silêncio).
- *                r.motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app'.
+ *                r.motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app' | 'bloqueado'.
  *                Em 'aprovar_no_app', o pedido ficou num cartão no app (r.proposalId); aprovado lá, o Ergon chama
  *                `entregarAprovado` (quem registrou o canal entrega o texto na conversa).
  *   if (r.ok)  → entregue como pedido do membro: r.papel, r.categoria e r.nota (a nota de sistema para o agente).
@@ -45,6 +45,7 @@ import { HttpError, clip, fold, id as novoId, now } from '../../lib/util.ts';
 import { audit, type Bus } from '../bus.ts';
 import { msg, type CodigoServidor } from '../../lib/i18n.ts';
 import { readLang } from '../prefs.ts';
+import { freio } from '../freio.ts';
 
 export type Papel = 'owner' | 'admin' | 'editor' | 'viewer';
 export type Categoria = 'comum' | 'exportar' | 'terceiros' | 'apagar' | 'config' | 'segredo';
@@ -85,7 +86,7 @@ export function classificar(texto: string): Categoria {
 export interface PedidoExterno { channel: string; workspaceId: string; memberId: string; text: string; conversationId?: string | null }
 export type RespostaExterna =
   | { ok: true; papel: Papel; categoria: Categoria; nota: string }
-  | { ok: false; motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app'; resposta: string; proposalId?: string };
+  | { ok: false; motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app' | 'bloqueado'; resposta: string; proposalId?: string };
 
 interface Deps { db: Db; bus: Bus; papelWorld?: ((userId: string, ws: string) => string | null) | null }
 /** Ajustes (os testes encurtam): o volume que pausa o canal de um membro. */
@@ -228,6 +229,9 @@ export class CanaisExternos {
     const categoria = classificar(p.text);
     // a resposta no idioma da pessoa (rc.44); sem escolha, o português de sempre
     const lang = readLang(this.d.db, p.memberId);
+    // rc.51: o freio ("Ergon, bloquear sistema"), antes de qualquer agente ler; bloqueado, nada passa até ela entrar no app
+    const f = freio(this.d.db, this.d.bus, p.workspaceId, p.memberId, p.text, 'canal', nomeDoCanal(canal));
+    if (f) { registrar(categoria, f === 'bloqueou' ? 'bloqueou o sistema' : 'pessoa bloqueada'); return { ok: false, motivo: 'bloqueado', resposta: msg(lang, f === 'bloqueou' ? 'canal.bloqueou' : 'canal.bloqueado') }; }
     const pausa = this.d.db.get<{ avisado: number }>('SELECT avisado FROM canais_externo_pausas WHERE workspace_id = ? AND user_id = ? AND canal = ?', p.workspaceId, p.memberId, canal);
     if (pausa) {
       registrar(categoria, 'canal pausado');

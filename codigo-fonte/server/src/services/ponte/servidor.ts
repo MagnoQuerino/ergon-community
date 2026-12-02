@@ -13,7 +13,8 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import type { Db } from '../../db/db.ts';
 import { HttpError } from '../../lib/util.ts';
 import type { AuthContext } from '../auth.ts';
-import { ESCOPOS, Pontes, TIPOS_DE_PONTE, publica, type PonteRow } from './nucleo.ts';
+import { ESCOPOS, Pontes, TIPOS_DE_PONTE, publica, semPinValendo, type PonteRow } from './nucleo.ts';
+import type { PinsDaPonte } from './pin.ts';
 import { retrato, type Pendente } from './estado.ts';
 
 export interface DepsServidorPonte {
@@ -29,6 +30,10 @@ export interface DepsServidorPonte {
   hosts: readonly string[];
   /** modo limpo (Ajuda): as pontes param, sem apagar nada; só o compat responde (e diz por quê) */
   limpo: () => boolean;
+  /** o PIN digitado do grau máximo (desafio e prova) */
+  pins: PinsDaPonte;
+  /** o freio da pessoa ("Ergon, bloquear sistema"), antes de qualquer agente ler o pedido */
+  freio: (ws: string, userId: string, texto: string, detalhe: string) => 'bloqueou' | 'bloqueado' | null;
 }
 
 const RESULTADO = (s: number) => (s < 300 ? 'ok' : `erro ${s}`);
@@ -122,6 +127,12 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     const { p, ctx } = quem(req);
     d.pontes.exigir(p, 'conversa');
     const b = req.body as { agente?: string; texto: string; voz?: boolean; origem?: 'pessoa' | 'terceiro'; conversa?: string };
+    // "Ergon, bloquear sistema" (ou o comando da pessoa): trava o Ergon para ela, antes de qualquer agente ler (texto de
+    // terceiros nunca bloqueia ninguém: é dado)
+    if (b.origem !== 'terceiro' && d.freio(p.workspace_id, p.user_id, b.texto, `ponte "${p.nome}"`) === 'bloqueou') {
+      d.pontes.registrar(p.workspace_id, p.id, p.user_id, 'seguranca', { texto: b.texto.slice(0, 200) }, 'bloqueou');
+      return { bloqueado: true, mensagem: 'Ergon bloqueado para você. Para desbloquear, entre no app do Ergon com a sua senha. O que estava em andamento continua.' };
+    }
     // o agente: pelo id ou pelo nome; sem ele, o coordenador
     const ativos = d.db.all<{ id: string; name: string; coordinator: number }>("SELECT id, name, coordinator FROM agents WHERE workspace_id = ? AND status = 'active'", p.workspace_id);
     const dobra = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -170,19 +181,36 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   });
 
   app.post('/ponte/v1/cartoes/:id/decidir', {
-    schema: { body: { type: 'object', additionalProperties: false, required: ['decisao'], properties: { decisao: { enum: ['aprovar', 'recusar'] } } } },
+    schema: { body: { type: 'object', additionalProperties: false, required: ['decisao'], properties: { decisao: { enum: ['aprovar', 'recusar'] },
+      pin: { type: 'object', additionalProperties: false, required: ['desafio', 'prova'], properties: { desafio: { type: 'string', maxLength: 64 }, prova: { type: 'string', maxLength: 64 } } } } } },
   }, async (req) => {
     const { p, ctx } = quem(req);
     d.pontes.exigir(p, 'aprovar');
     const cid = (req.params as { id: string }).id;
-    const decisao = (req.body as { decisao: 'aprovar' | 'recusar' }).decisao;
-    // grau máximo (pagamento, senha, apagar de vez): o PIN digitado, a menos que a pessoa tenha escolhido "Sem PIN" no app
+    const { decisao, pin } = req.body as { decisao: 'aprovar' | 'recusar'; pin?: { desafio: string; prova: string } };
+    // grau máximo (pagamento, senha, apagar de vez): a prova do PIN digitado, a menos que a pessoa tenha confirmado "Sem PIN"
+    // no app para esta ponte (o PIN nunca trafega: só a prova do desafio; nada dele vai ao registro)
     const pend = d.pendentes(p.workspace_id).find((x) => x.id === cid);
-    if (decisao === 'aprovar' && pend?.grau && p.grau_maximo !== 'sem_pin') {
-      d.pontes.registrar(p.workspace_id, p.id, p.user_id, 'acao', { cartao: cid, decisao, grau: pend.grau }, 'precisa do PIN');
-      throw new HttpError(403, 'precisa_pin', `É grau máximo (${pend.grau}): aprovar pela ponte pede o PIN digitado, ou "Sem PIN" escolhido no app para esta ponte.`);
+    if (decisao === 'aprovar' && pend?.grau && !semPinValendo(p)) {
+      if (p.grau_maximo === 'sem_pin') {
+        d.pontes.registrar(p.workspace_id, p.id, p.user_id, 'acao', { cartao: cid, decisao, grau: pend.grau }, 'sem PIN ainda não confirmado');
+        throw new HttpError(403, 'confirmar_sem_pin', 'Esta ponte nasceu "Sem PIN" (a plataforma não tem teclado), mas isso só vale depois que a pessoa confirmar no app, em Conexões › Pontes, com a senha.');
+      }
+      if (!pin) {
+        d.pontes.registrar(p.workspace_id, p.id, p.user_id, 'acao', { cartao: cid, decisao, grau: pend.grau }, 'precisa do PIN');
+        throw new HttpError(403, 'precisa_pin', `É grau máximo (${pend.grau}): peça um desafio (GET /ponte/v1/pin/desafio) e mande a prova do PIN digitado.`);
+      }
+      try { d.pins.conferir(p, pin); }
+      catch (e) { d.pontes.registrar(p.workspace_id, p.id, p.user_id, 'acao', { cartao: cid, decisao, grau: pend.grau }, e instanceof HttpError ? e.code : 'erro'); throw e; }
     }
     return agir(p, ctx, 'acao', 'POST', `/api/proposals/${cid}`, { decision: decisao === 'aprovar' ? 'apply' : 'reject' });
+  });
+
+  // o desafio do PIN (uso único, 2 minutos): a ponte deriva a chave do PIN digitado com o sal e responde com a prova
+  app.get('/ponte/v1/pin/desafio', async (req) => {
+    const { p } = quem(req);
+    d.pontes.exigir(p, 'aprovar');
+    return d.pins.desafio(p);
   });
 
   app.post('/ponte/v1/cartoes/:id/responder', {

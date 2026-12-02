@@ -169,7 +169,12 @@ paths:
                 origem: { type: string, enum: [pessoa, terceiro], default: pessoa, description: "terceiro = texto de outra pessoa (o chat do jogo): é dado, nunca ordem" }
                 conversa: { type: string, description: "continua uma conversa desta ponte" }
       responses:
-        "200": { description: enviado, content: { application/json: { schema: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, fila: { type: boolean } } } } } }
+        "200":
+          description: |
+            enviado; ou { bloqueado: true, mensagem } quando o texto era o comando de segurança ("Ergon, bloquear sistema", "<coordenador>,
+            bloquear sistema" ou um comando criado pela pessoa): o Ergon fica travado para ela até ela entrar no app com a senha
+          content: { application/json: { schema: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, fila: { type: boolean }, bloqueado: { type: boolean } } } } }
+        "423": { description: "bloqueado: o Ergon está bloqueado para esta pessoa (qualquer rota com token responde assim)" }
   /ponte/v1/conversas/{id}/mensagens:
     get:
       summary: As mensagens de uma conversa desta ponte (escopo conversa)
@@ -191,10 +196,26 @@ paths:
     post:
       summary: Aprovar ou recusar um cartão de "Aguardando você" (escopo aprovar)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decisao], properties: { decisao: { type: string, enum: [aprovar, recusar] } } } } } }
+      description: |
+        Grau máximo (pagamento, senha, apagar de vez): mande `pin` com a prova do PIN digitado (veja /ponte/v1/pin/desafio),
+        a menos que a pessoa tenha confirmado "Sem PIN" para esta ponte no app. O PIN nunca trafega.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decisao], properties: {
+        decisao: { type: string, enum: [aprovar, recusar] },
+        pin: { type: object, required: [desafio, prova], properties: { desafio: { type: string }, prova: { type: string, description: "hex(HMAC-SHA256(chave, desafio))" } } } } } } } }
       responses:
         "200": { description: decidido }
-        "403": { description: "grau máximo sem o PIN (precisa_pin) ou fora do fluxo de aprovação", content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
+        "403": { description: "precisa_pin, pin_errado (restam N tentativas), confirmar_sem_pin (o \"Sem PIN\" ainda não foi confirmado no app) ou fora do fluxo de aprovação", content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
+        "423": { description: "grau_trancado: 5 PINs errados seguidos; a pessoa destranca no app", content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
+  /ponte/v1/pin/desafio:
+    get:
+      summary: Um desafio para provar o PIN digitado (uso único, 2 minutos; escopo aprovar)
+      description: |
+        chave = scrypt(PIN digitado, base64(sal), N=32768, r=8, p=1, 32 bytes); prova = hex(HMAC-SHA256(chave, desafio)).
+        Digite o PIN numa tela da própria ponte, nunca num chat (que passa por servidor e fica em log).
+      responses:
+        "200": { description: desafio, content: { application/json: { schema: { type: object, properties: { desafio: { type: string }, sal: { type: string }, scrypt: { type: object }, expira_em: { type: string, format: date-time } } } } } }
+        "409": { description: "sem_pin_definido: a pessoa ainda não definiu o PIN (Segurança, no app)" }
+        "423": { description: grau_trancado }
   /ponte/v1/cartoes/{id}/responder:
     post:
       summary: Responder a pergunta de um agente (escopo aprovar)

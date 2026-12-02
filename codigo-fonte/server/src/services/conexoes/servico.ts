@@ -4,7 +4,7 @@
  * Credenciais nunca saem daqui; o motor recebe só o resultado.
  */
 import { NOME_DO_GRAU, type Grau } from '../../../../shared/grau.ts';
-import { lerNivel, type Nivel } from '../nivel-aprovacoes.ts';
+import { efeitoDaPonte, lerNivel, type Nivel, type NivelDaPonte } from '../nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../../db/db.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../../lib/util.ts';
@@ -132,6 +132,8 @@ export class Conexoes {
   canalExterno: ((conversationId: string | null, risco: Risco, nivel?: Nivel) => 'recusar' | 'confirmar' | null) | null = null;
   /** rc.50 (item 14): a empresa exige fluxo de aprovação para este tipo de ação: nem o Livre, nem "liberar tudo", nem a regra pessoal pulam o cartão */
   exigeFluxo: ((ws: string, risco: Risco, conversationId: string | null, grau: Grau | null) => boolean) | null = null;
+  /** rc.51 (simbiose): a ponte de onde veio o pedido (a conversa dela), para o nível da ponte (nivel-aprovacoes.ts) */
+  ponteDaConversa: ((conversationId: string | null) => { nivel: NivelDaPonte; grau_maximo: 'pin' | 'sem_pin' } | null) | null = null;
   /** a trava das Salas (services/salas): numa execução de sala, as conexões daqui são de quem pediu, ou cedidas a ele */
   salaGuarda: ((run: RunRow, risco: Risco, conexao: string, acao: string) => { recusar: string } | { seguir: true } | null) | null = null;
   constructor(d: ConexoesDeps) {
@@ -751,14 +753,18 @@ export class Conexoes {
       }
     }
     const risco = riscoDe(acao, args);
-    const liberar = this.liberarTudo(ws, this.conexaoEfetiva(run).userId);
+    // rc.51: pedido que chegou por uma ponte segue o nível dela (a tabela de nivel-aprovacoes.ts)
+    const efeito = efeitoDaPonte(lerNivel(this.db, ws), this.liberarTudo(ws, this.conexaoEfetiva(run).userId), this.liberarTudoProibido(ws), this.ponteDaConversa?.(run.conversation_id ?? null) ?? null);
+    const liberar = efeito.liberarTudo;
     const confirmarOrganizar = this.confirmarOrganizar(ws);
     const codigo = this.d.codigoLigado(ws);
     // a regra que ela aprovou (regras.ts): o tipo, a conexão e o alcance; "só neste pedido" vale para todas as execuções
     // que podem ter chamado (as que dividem a sessão)
     const regra = liberar ? null : this.regras.cobre(ws, [run, ...(run.juntas ?? [])], kind, acao.id, risco, codigo);
-    const nivel = lerNivel(this.db, ws);
-    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida || !!acao.grau, nivel });
+    const nivel = efeito.nivel;
+    // grau máximo numa ponte "Sem PIN" com liberdade total: sai só com o pedido da própria pessoa, sem nada de fora lido
+    const grauLivre = !!acao.grau && efeito.grauSoComPedido && origem === 'pessoa' && !leuDeFora;
+    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: grauLivre ? false : !!acao.protegida || !!acao.grau, nivel });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
     if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null, acao.grau ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
     const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;

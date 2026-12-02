@@ -25,6 +25,18 @@ export const MENSAGENS = {
     'zh-CN': '此渠道已对你暂停。需要工作区管理员在 Ergon 中恢复。',
     hi: 'यह चैनल आपके लिए रुका हुआ है। वर्कस्पेस के एडमिन को इसे Ergon में फिर से शुरू करना होगा।',
   },
+  'canal.bloqueou': {
+    'pt-BR': 'Ergon bloqueado para você. Para desbloquear, entre no app do Ergon com a sua senha. O que estava em andamento continua.',
+    en: 'Ergon is locked for you. To unlock it, sign in to the Ergon app with your password. Work in progress keeps going.',
+    'zh-CN': 'Ergon 已为你锁定。要解锁，请用你的密码登录 Ergon 应用。正在进行的工作会继续。',
+    hi: 'Ergon आपके लिए लॉक कर दिया गया है। अनलॉक करने के लिए अपने पासवर्ड से Ergon ऐप में साइन इन करें। चल रहा काम जारी रहेगा।',
+  },
+  'canal.bloqueado': {
+    'pt-BR': 'O Ergon está bloqueado para você. Entre no app do Ergon com a sua senha para desbloquear.',
+    en: 'Ergon is locked for you. Sign in to the Ergon app with your password to unlock it.',
+    'zh-CN': 'Ergon 已为你锁定。请用你的密码登录 Ergon 应用来解锁。',
+    hi: 'Ergon आपके लिए लॉक है। अनलॉक करने के लिए अपने पासवर्ड से Ergon ऐप में साइन इन करें।',
+  },
   'canal.volume': {
     'pt-BR': 'Muitos pedidos em pouco tempo: este canal foi pausado para você, e o dono do workspace foi avisado no Ergon.',
     en: 'Too many requests in a short time: this channel was paused for you, and the workspace owner was told in Ergon.',

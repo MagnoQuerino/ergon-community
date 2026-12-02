@@ -2,8 +2,11 @@ import fastifyCookie from '@fastify/cookie';
 import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
 import { antesDaRota, historico as historicoDesfazer, marcar as marcarDesfazer, proximo as proximoDesfazer, registrar as registrarDesfazer, type Pendente } from './services/desfazer.ts';
 import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
-import { ESCOPOS as ESCOPOS_PONTE, Pontes, type EscopoPonte } from './services/ponte/nucleo.ts';
+import { ESCOPOS as ESCOPOS_PONTE, FACES as FACES_PONTE, Pontes, type EscopoPonte, type Face as FacePonte } from './services/ponte/nucleo.ts';
 import { servidorDaPonte } from './services/ponte/servidor.ts';
+import { PinsDaPonte } from './services/ponte/pin.ts';
+import { bloquear, comandosDe, criarComando, desbloquear, estaBloqueado, freio, nomesDoFreio, removerComando } from './services/freio.ts';
+import { checkPassword } from './security/password.ts';
 import { tipoDaGestao } from './services/cartao-modelo.ts';
 import { tipoDoGrau } from '../../shared/cartao-modelo.ts';
 import { GRAUS } from '../../shared/grau.ts';
@@ -627,6 +630,9 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return { id: p.id, tipo: m?.tipo ?? p.kind, titulo: m?.titulo ?? String(p.summary ?? '').split('\n')[0], topicos: m?.topicos ?? [], grau: m?.grau ?? null, criado_em: p.created_at };
   });
   const pontes = new Pontes({ db, bus, pendentes: pendentesDaPonte });
+  const pinsDaPonte = new PinsDaPonte(db, bus);
+  // o nível da ponte vale para as ações pedidas na conversa dela (nivel-aprovacoes.ts, a tabela da ponte)
+  conexoes.ponteDaConversa = (conv) => { const p = pontes.daConversa(conv); return p ? { nivel: p.nivel, grau_maximo: p.grau_maximo === 'sem_pin' && p.sem_pin_confirmado_em ? 'sem_pin' : 'pin' } : null; };
   const ponteApp = servidorDaPonte({
     db, pontes, pendentes: pendentesDaPonte,
     hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
@@ -641,6 +647,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       } finally { bilhetes.fechar(t); }
     },
     limpo: () => modoLimpo(db),
+    pins: pinsDaPonte,
+    freio: (ws, userId, texto, detalhe) => freio(db, bus, ws, userId, texto, 'ponte', detalhe),
     marcarTerceiro: (runId) => { const r = db.get<{ id: string; workspace_id: string; agent_id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, workspace_id, agent_id, conversation_id, task_id FROM runs WHERE id = ?', runId); if (r) conexoes.marcar(r, { privado: false, motivo: 'ponte/terceiro' }); },
   });
   // o cabeçalho informativo Ergon-Client nas chamadas ao World (só estatística e suporte; o World não muda por ele)
@@ -1186,6 +1194,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       throw new HttpError(409, 'person_key', 'A senha confere, mas não abriu os dados desta conta. Use "Esqueci a senha" com a sua frase de recuperação.');
     }
     personOpened(who.userId);
+    // rc.51: entrar no app com a senha é o "desbloquear" do "bloquear sistema"
+    desbloquear(db, bus, who.userId);
     return finishPasswordLogin(sec, req, reply, who);
   });
 
@@ -1897,10 +1907,66 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   });
   app.get('/api/pontes', async (req) => { const a = soNoApp(req); return { pontes: pontes.listar(a.workspaceId, a.userId), porta: cfg.pontePort, ouvindo: ponteOuvindo }; });
   app.patch('/api/pontes/:id', {
-    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(60, 1), escopos: { type: 'array', maxItems: 20, items: { enum: [...ESCOPOS_PONTE] } }, nivel: { enum: ['restrito', 'livre', 'total'] } } } },
-  }, async (req) => { const a = soNoApp(req); pontes.mudar(a.workspaceId, a.userId, (req.params as { id: string }).id, req.body as { nome?: string; escopos?: EscopoPonte[]; nivel?: 'restrito' | 'livre' | 'total' }); return { ok: true }; });
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(60, 1), escopos: { type: 'array', maxItems: 20, items: { enum: [...ESCOPOS_PONTE] } }, nivel: { enum: ['restrito', 'livre', 'total'] },
+      faces: { type: 'array', maxItems: 10, items: { enum: [...FACES_PONTE] } } } } },
+  }, async (req) => { const a = soNoApp(req); pontes.mudar(a.workspaceId, a.userId, (req.params as { id: string }).id, req.body as { nome?: string; escopos?: EscopoPonte[]; nivel?: 'restrito' | 'livre' | 'total'; faces?: FacePonte[] }); return { ok: true }; });
   app.delete('/api/pontes/:id', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); pontes.revogar(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
   app.post('/api/pontes/:id/token', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); return pontes.trocarToken(a.workspaceId, a.userId, (req.params as { id: string }).id); });
+  /** A senha da pessoa, conferida de novo (gestão da segurança), com o freio de tentativas do login. */
+  const confirmarSenha = async (userId: string, senha: string) => {
+    throttle.check(`senha:${userId}`);
+    const u = db.get<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', userId);
+    if (!u || !(await checkPassword(senha, u.password_hash, cfg.kdf)).ok) { throttle.fail(`senha:${userId}`); throw new HttpError(403, 'senha', 'Senha incorreta.'); }
+    throttle.ok(`senha:${userId}`);
+  };
+  // PIN digitado ou "Sem PIN" (pede a senha e a frase de consentimento: "SEM PIN" ou "NO PIN")
+  app.post('/api/pontes/:id/grau', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, required: ['grau'], properties: { grau: { enum: ['pin', 'sem_pin'] }, senha: S.str(200), frase: S.str(40) } } },
+  }, async (req) => {
+    const a = soNoApp(req);
+    const b = req.body as { grau: 'pin' | 'sem_pin'; senha?: string; frase?: string };
+    const pid = (req.params as { id: string }).id;
+    pontes.dela(a.workspaceId, a.userId, pid);
+    if (b.grau === 'sem_pin') {
+      if (!/^(sem pin|no pin)$/i.test(String(b.frase ?? '').trim().replace(/\s+/g, ' '))) throw new HttpError(400, 'frase', 'Digite SEM PIN para confirmar.');
+      await confirmarSenha(a.userId, b.senha ?? '');
+    }
+    pontes.mudarGrau(a.workspaceId, a.userId, pid, b.grau);
+    return { ok: true };
+  });
+  app.post('/api/pontes/:id/destrancar', { schema: { params: idParams('pnt') } }, async (req) => {
+    const a = soNoApp(req);
+    pinsDaPonte.destrancar(a.workspaceId, a.userId, pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id));
+    return { ok: true };
+  });
+  // Segurança › PIN das pontes e comandos de segurança (só no app; o PIN pede a senha)
+  app.get('/api/seguranca/pontes', async (req) => {
+    const a = soNoApp(req);
+    return { pin: pinsDaPonte.tem(a.workspaceId, a.userId), comandos: comandosDe(db, a.userId), padrao: nomesDoFreio(db, a.workspaceId).map((n) => `${n}, bloquear sistema`) };
+  });
+  app.put('/api/seguranca/pin', { schema: { body: { type: 'object', additionalProperties: false, required: ['pin', 'senha'], properties: { pin: S.str(12, 4), senha: S.str(200) } } } }, async (req) => {
+    const a = soNoApp(req);
+    const b = req.body as { pin: string; senha: string };
+    await confirmarSenha(a.userId, b.senha);
+    pinsDaPonte.definir(a.workspaceId, a.userId, b.pin);
+    bus.publish(a.workspaceId, 'pontes.changed', {});
+    return { ok: true };
+  });
+  app.delete('/api/seguranca/pin', async (req) => { const a = soNoApp(req); pinsDaPonte.tirar(a.workspaceId, a.userId); bus.publish(a.workspaceId, 'pontes.changed', {}); return { ok: true }; });
+  app.post('/api/seguranca/comandos', { schema: { body: { type: 'object', additionalProperties: false, required: ['frase'], properties: { frase: S.str(80, 2) } } } }, async (req) => {
+    const a = soNoApp(req); return criarComando(db, bus, a.workspaceId, a.userId, (req.body as { frase: string }).frase);
+  });
+  app.delete('/api/seguranca/comandos/:id', { schema: { params: idParams('cmd') } }, async (req) => {
+    const a = soNoApp(req); removerComando(db, bus, a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true };
+  });
+  // "Bloquear sistema agora" (o botão do app): o mesmo freio da frase
+  app.post('/api/seguranca/bloquear', async (req, reply) => {
+    const a = soNoApp(req);
+    bloquear(db, bus, a.workspaceId, a.userId, 'app: botão');
+    reply.clearCookie(COOKIE, { path: '/' });
+    return { ok: true, bloqueado: estaBloqueado(db, a.userId) };
+  });
+
   app.get('/api/pontes/registro', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { ponte: S.id('pnt') } } } }, async (req) => {
     const a = soNoApp(req); return { registro: pontes.registro(a.workspaceId, a.userId, (req.query as { ponte?: string }).ponte) };
   });
@@ -2910,6 +2976,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   }, async (req, reply) => {
     const a = auth(req);
     const b = req.body as { text: string; clientRequestId: string; queue?: boolean; attachments?: string[]; replyTo?: string; voz?: boolean };
+    // rc.51: "Ergon, bloquear sistema" escrito ou falado no app trava o Ergon para a pessoa (a ponte confere antes, na dela)
+    if (!req.headers['x-ergon-ponte'] && !req.headers['x-ergon-gestao'] && freio(db, bus, a.workspaceId, a.userId, b.text, 'app') === 'bloqueou') {
+      reply.clearCookie(COOKIE, { path: '/' });
+      return reply.status(200).send({ messageId: null, runId: null, summary: null, replayed: false, queued: false, bloqueado: true });
+    }
     // na conversa de preparo de uma rotina, a coordenação recebe o contexto do preparo (e a mensagem não vira tarefa)
     const convId = (req.params as { id: string }).id;
     // sala (rc.42): tem a rota dela (menções e cessões que a tela formou); por aqui, nem comando nem mensagem

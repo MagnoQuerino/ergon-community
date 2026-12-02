@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import type { Db } from '../../db/db.ts';
 import { HttpError, id, now } from '../../lib/util.ts';
 import { audit, type Bus, type BusEvent } from '../bus.ts';
+import { estaBloqueado } from '../freio.ts';
 
 export const TIPOS_DE_PONTE = ['jogo', 'robo', 'veiculo', 'assistente', 'outro'] as const;
 export type TipoPonte = (typeof TIPOS_DE_PONTE)[number];
@@ -21,8 +22,16 @@ export interface PonteRow {
   id: string; workspace_id: string; user_id: string; nome: string; tipo: TipoPonte; teclado: number;
   nivel: 'restrito' | 'livre' | 'total'; grau_maximo: 'pin' | 'sem_pin'; escopos: string; created_at: string;
   revogada_em: string | null; ultimo_uso: string | null; ultimo_de: string | null;
+  pin_erros: number; grau_trancado_em: string | null; sem_pin_confirmado_em: string | null; faces: string;
 }
-export interface PontePublica { id: string; nome: string; tipo: TipoPonte; nivel: PonteRow['nivel']; grau_maximo: PonteRow['grau_maximo']; escopos: EscopoPonte[]; teclado: boolean }
+/** As faces de uma ponte (rest e eventos vêm ligadas; as outras ligam no app). */
+export const FACES = ['rest', 'eventos', 'websocket', 'mcp', 'openai', 'webhooks'] as const;
+export type Face = (typeof FACES)[number];
+export interface PontePublica {
+  id: string; nome: string; tipo: TipoPonte; nivel: PonteRow['nivel']; grau_maximo: PonteRow['grau_maximo']; escopos: EscopoPonte[]; teclado: boolean;
+  /** "Sem PIN" só vale depois de confirmado no app com a senha e a frase; antes disso, o grau máximo espera */
+  sem_pin_confirmado: boolean; grau_trancado: boolean; faces: Face[];
+}
 
 const CODIGO_MS = 5 * 60_000;
 const EVENTOS_MS = 24 * 3600_000;
@@ -35,7 +44,11 @@ const normalizarCodigo = (c: string) => String(c ?? '').toUpperCase().replace(/[
 export const publica = (p: PonteRow): PontePublica => ({
   id: p.id, nome: p.nome, tipo: p.tipo, nivel: p.nivel, grau_maximo: p.grau_maximo, teclado: !!p.teclado,
   escopos: (JSON.parse(p.escopos) as string[]).filter((e): e is EscopoPonte => (ESCOPOS as readonly string[]).includes(e)),
+  sem_pin_confirmado: !!p.sem_pin_confirmado_em, grau_trancado: !!p.grau_trancado_em,
+  faces: (() => { try { return (JSON.parse(p.faces) as string[]).filter((f): f is Face => (FACES as readonly string[]).includes(f)); } catch { return ['rest', 'eventos'] as Face[]; } })(),
 });
+/** O grau máximo desta ponte sai só com o pedido? ("Sem PIN" confirmado no app) */
+export const semPinValendo = (p: PonteRow) => p.grau_maximo === 'sem_pin' && !!p.sem_pin_confirmado_em;
 
 /** Ritmo por token: protege o Ergon de um mod com defeito em laço (não é limite de uso: um jogo manda bastante). */
 class Ritmo {
@@ -83,10 +96,11 @@ export class Pontes {
     const teclado = x.teclado !== false;
     this.d.db.tx(() => {
       this.d.db.run('UPDATE ponte_pareamentos SET usado_em = ? WHERE codigo_hash = ?', now(), sha(c));
-      // ponte nova: liberdade total; o grau máximo pede o PIN digitado; sem teclado, "sem PIN" (a pessoa confirma no app, frente C)
+      // ponte nova: liberdade total; o grau máximo pede o PIN digitado; sem teclado (Alexa, carro), nasce "Sem PIN" — que só
+      // vale depois que a pessoa confirmar no app, com a senha e a frase (até lá, o grau máximo espera)
       this.d.db.run(`INSERT INTO pontes (id, workspace_id, user_id, nome, tipo, teclado, nivel, grau_maximo, escopos, created_at, ultimo_uso, ultimo_de)
-        VALUES (?, ?, ?, ?, ?, ?, 'total', 'pin', ?, ?, ?, ?)`, pid, p.workspace_id, p.user_id, x.nome.trim().slice(0, 60) || 'Ponte', x.tipo, teclado ? 1 : 0,
-      JSON.stringify(ESCOPOS), now(), now(), de);
+        VALUES (?, ?, ?, ?, ?, ?, 'total', ?, ?, ?, ?, ?)`, pid, p.workspace_id, p.user_id, x.nome.trim().slice(0, 60) || 'Ponte', x.tipo, teclado ? 1 : 0,
+      teclado ? 'pin' : 'sem_pin', JSON.stringify(ESCOPOS), now(), now(), de);
       this.d.db.run('INSERT INTO ponte_tokens (token_hash, ponte_id, created_at) VALUES (?, ?, ?)', sha(token), pid, now());
     });
     audit(this.d.db, this.d.bus, { workspaceId: p.workspace_id, actorType: 'user', actorId: p.user_id, action: 'ponte.pareada', targetType: 'ponte', targetId: pid,
@@ -107,6 +121,7 @@ export class Pontes {
     const p = t && !t.revogado_em ? this.ponte(t.ponte_id) : undefined;
     if (!p || p.revogada_em) throw new HttpError(401, 'token', 'Token desconhecido ou revogado: pareie de novo pelo Ergon.');
     if (!this.d.db.get('SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?', p.workspace_id, p.user_id)) throw new HttpError(401, 'token', 'Quem pareou esta ponte não está mais no workspace.');
+    if (estaBloqueado(this.d.db, p.user_id)) throw new HttpError(423, 'bloqueado', 'O Ergon está bloqueado para esta pessoa (bloquear sistema). Ela desbloqueia entrando no app, com a senha.');
     if (!this.ritmo.passa(p.id)) throw new HttpError(429, 'ritmo', 'Muitos pedidos seguidos: espere alguns segundos.');
     this.d.db.run('UPDATE pontes SET ultimo_uso = ?, ultimo_de = ? WHERE id = ?', now(), de, p.id);
     return p;
@@ -140,12 +155,31 @@ export class Pontes {
     audit(this.d.db, this.d.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: 'ponte.token', targetType: 'ponte', targetId: pid, result: `token da ponte "${p.nome}" trocado` });
     return { token };
   }
-  mudar(ws: string, userId: string, pid: string, x: { nome?: string; escopos?: EscopoPonte[]; nivel?: PonteRow['nivel'] }): void {
+  /** A ponte desta pessoa, viva (no app). */
+  dela(ws: string, userId: string, pid: string): PonteRow {
     const p = this.ponte(pid);
     if (!p || p.workspace_id !== ws || p.user_id !== userId || p.revogada_em) throw new HttpError(404, 'not_found', 'ponte não encontrada');
-    this.d.db.run('UPDATE pontes SET nome = ?, escopos = ?, nivel = ? WHERE id = ?', (x.nome ?? p.nome).trim().slice(0, 60), JSON.stringify(x.escopos ?? publica(p).escopos), x.nivel ?? p.nivel, pid);
-    audit(this.d.db, this.d.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: 'ponte.mudou', targetType: 'ponte', targetId: pid, evidence: { escopos: x.escopos ?? null, nivel: x.nivel ?? null }, result: `ponte "${x.nome ?? p.nome}" ajustada` });
+    return p;
+  }
+  mudar(ws: string, userId: string, pid: string, x: { nome?: string; escopos?: EscopoPonte[]; nivel?: PonteRow['nivel']; faces?: Face[] }): void {
+    const p = this.dela(ws, userId, pid);
+    const faces = x.faces ? [...new Set(x.faces)] : publica(p).faces;
+    this.d.db.run('UPDATE pontes SET nome = ?, escopos = ?, nivel = ?, faces = ? WHERE id = ?', (x.nome ?? p.nome).trim().slice(0, 60), JSON.stringify(x.escopos ?? publica(p).escopos), x.nivel ?? p.nivel, JSON.stringify(faces), pid);
+    audit(this.d.db, this.d.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: 'ponte.mudou', targetType: 'ponte', targetId: pid, evidence: { escopos: x.escopos ?? null, nivel: x.nivel ?? null, faces: x.faces ?? null }, result: `ponte "${x.nome ?? p.nome}" ajustada` });
     this.d.bus.publish(ws, 'pontes.changed', {});
+  }
+  /** PIN digitado ou "Sem PIN" (a rota confere a senha e a frase antes de ligar o "Sem PIN"). */
+  mudarGrau(ws: string, userId: string, pid: string, grau: PonteRow['grau_maximo']): void {
+    const p = this.dela(ws, userId, pid);
+    this.d.db.run('UPDATE pontes SET grau_maximo = ?, sem_pin_confirmado_em = ? WHERE id = ?', grau, grau === 'sem_pin' ? now() : null, pid);
+    audit(this.d.db, this.d.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: 'ponte.grau', targetType: 'ponte', targetId: pid, evidence: { grau },
+      result: grau === 'sem_pin' ? `ponte "${p.nome}": pagar, usar senhas e apagar de vez saem só com o pedido (Sem PIN, confirmado com a senha)` : `ponte "${p.nome}": grau máximo com o PIN digitado` });
+    this.d.bus.publish(ws, 'pontes.changed', {});
+  }
+  /** A ponte de uma conversa (o nível dela vale para as ações pedidas ali). */
+  daConversa(conversationId: string | null): PonteRow | null {
+    if (!conversationId) return null;
+    return this.d.db.get<PonteRow>('SELECT p.* FROM ponte_conversas pc JOIN pontes p ON p.id = pc.ponte_id WHERE pc.conversation_id = ? AND p.revogada_em IS NULL', conversationId) ?? null;
   }
   temPontes(): boolean { return !!this.d.db.get('SELECT 1 AS x FROM pontes WHERE revogada_em IS NULL LIMIT 1'); }
   /** quantas pontes ativas (o cabeçalho Ergon-Client e o relato levam o número) */
