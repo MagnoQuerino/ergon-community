@@ -4171,3 +4171,10 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 .selo-build--oficial { color: var(--ok); background: var(--ok-bg); }
 .selo-build--modificada { color: var(--warn); background: var(--warn-bg); }
 .selo-build--sem_verificacao { color: var(--ink); border: 1px solid var(--line); }
+/* rc.51 (simbiose, onda 2): ajustes de cada ponte e o freio */
+.ponte-ajustes { margin: 6px 0; }
+.ponte-ajustes > summary { cursor: pointer; }
+.ponte-sem-pin { display: grid; gap: 6px; max-width: 420px; margin: 6px 0; }
+.ponte-webhooks { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
+.ponte-freio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.freio h4 { margin: 14px 0 4px; }

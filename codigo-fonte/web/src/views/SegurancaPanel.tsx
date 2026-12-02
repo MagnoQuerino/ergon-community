@@ -13,6 +13,7 @@ import { ConfirmPopup } from '../components/ConfirmPopup.tsx';
 import { TEXTO_ANTES_DE_EXCLUIR, TEXTO_EXCLUIR_CONTA } from '../lib/textos-tela.ts';
 import { fmtDataHora, t as tr, tn, useT } from '../i18n/index.ts';
 import { EscolherAprovadores } from '../components/FluxoAprovacao.tsx';
+import { FreioPontes } from '../components/FreioPontes.tsx';
 import type { PessoaAprova, TipoCartao } from '../lib/cartao-tipo.ts';
 
 const when = (iso: string | null) => (iso ? fmtDataHora(iso) : '—');
@@ -245,6 +246,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
       <ChavesDaEquipe />
       <Liberacoes />
       <FluxosAprovacao souDono={me.role === 'owner'} />
+      <FreioPontes />
 
       {s.mode === 'local' && (s.lock.enabled || isolated) && (
         <section className="card">

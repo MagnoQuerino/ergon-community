@@ -6,18 +6,28 @@ import { Icon } from './Icon.tsx';
 
 /**
  * Conexões › Pontes (rc.51, simbiose): levar a equipe para outro corpo — um jogo, um robô, o carro, um assistente de voz.
- * Parear (código de 8 caracteres, vale 5 minutos), ver cada ponte (tipo, último uso e de onde), ajustar o que ela pode
- * (escopos), trocar o token num clique e remover. É gestão da segurança: só aqui, nunca pela ponte nem pelo agente.
+ * Parear (código de 8 caracteres, vale 5 minutos), ver cada ponte (tipo, último uso e de onde), o nível (liberdade total,
+ * livre, restrito), o grau máximo (PIN digitado ou "Sem PIN", este com a senha e a frase), destrancar depois de 5 PINs
+ * errados, as faces (eventos, WebSocket, MCP, OpenAI, webhooks), os webhooks, o registro, trocar o token e remover.
+ * É gestão da segurança: só aqui, nunca pela ponte nem pelo agente.
  */
 type Escopo = 'estado:ler' | 'eventos:ler' | 'conversa' | 'quadro' | 'aprovar' | 'rotinas' | 'desfazer';
 const ESCOPOS: Escopo[] = ['estado:ler', 'eventos:ler', 'conversa', 'quadro', 'aprovar', 'rotinas', 'desfazer'];
-interface Ponte { id: string; nome: string; tipo: 'jogo' | 'robo' | 'veiculo' | 'assistente' | 'outro'; nivel: string; grau_maximo: 'pin' | 'sem_pin'; escopos: Escopo[]; teclado: boolean; created_at: string; ultimo_uso: string | null; ultimo_de: string | null }
+type Face = 'rest' | 'eventos' | 'websocket' | 'mcp' | 'openai' | 'webhooks';
+const FACES_LIGAVEIS: Exclude<Face, 'rest'>[] = ['eventos', 'websocket', 'mcp', 'openai', 'webhooks'];
+type Nivel = 'total' | 'livre' | 'restrito';
+const NIVEIS: Nivel[] = ['total', 'livre', 'restrito'];
+interface Ponte {
+  id: string; nome: string; tipo: 'jogo' | 'robo' | 'veiculo' | 'assistente' | 'outro'; nivel: Nivel; grau_maximo: 'pin' | 'sem_pin'; escopos: Escopo[]; teclado: boolean;
+  sem_pin_confirmado: boolean; grau_trancado: boolean; faces: Face[]; created_at: string; ultimo_uso: string | null; ultimo_de: string | null;
+}
+interface Webhook { id: string; url: string; ativo: boolean; falhas: number; ultimo_erro: string | null; ultima_entrega: string | null }
+interface Registro { id: string; tipo: string; resultado: string; created_at: string }
 
 export function PontesPanel() {
   const t = useT();
   const r = useResource<{ pontes: Ponte[]; porta: number; ouvindo: boolean }>('/api/pontes', ['pontes.changed']);
   const [codigo, setCodigo] = useState<{ codigo: string; expira_em: string; endereco: string } | null>(null);
-  const [token, setToken] = useState<{ id: string; token: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const fazer = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); r.reload(); } catch (e) { setErr(errMsg(e)); } };
   const pontes = r.data?.pontes ?? [];
@@ -35,34 +45,158 @@ export function PontesPanel() {
       ) : (
         <button type="button" className="btn btn--sm" onClick={() => void fazer(async () => setCodigo(await api.post('/api/pontes/codigo')))}>{t('conexoes.pontes.parear')}</button>
       )}
+      {pontes.length > 0 && <ul className="ponte-lista">{pontes.map((p) => <PonteItem key={p.id} p={p} fazer={fazer} />)}</ul>}
       {pontes.length > 0 && (
-        <ul className="ponte-lista">
-          {pontes.map((p) => (
-            <li key={p.id} className="ponte-item">
-              <div className="ponte-item__cab">
-                <b>{p.nome}</b> <span className="muted small">{t(`conexoes.pontes.tipo.${p.tipo}`)}</span>
-                <span className="badge">{p.grau_maximo === 'sem_pin' ? t('conexoes.pontes.semPin') : t('conexoes.pontes.comPin')}</span>
-              </div>
-              <p className="muted small">{p.ultimo_uso ? t('conexoes.pontes.ultimoUso', { quando: new Date(p.ultimo_uso).toLocaleString(), de: p.ultimo_de ?? '' }) : t('conexoes.pontes.nuncaUsada')}</p>
-              <fieldset className="ponte-escopos">
-                <legend className="small">{t('conexoes.pontes.podeFazer')}</legend>
-                {ESCOPOS.map((e) => (
-                  <label key={e} className="row small">
-                    <input type="checkbox" checked={p.escopos.includes(e)} onChange={(ev) => void fazer(() => api.patch(`/api/pontes/${p.id}`, { escopos: ev.target.checked ? [...p.escopos, e] : p.escopos.filter((x) => x !== e) }))} />
-                    {t(`conexoes.pontes.escopo.${e.replace(':', '_') as 'estado_ler'}`)}
-                  </label>
-                ))}
-              </fieldset>
-              {token?.id === p.id && <p className="small" role="status">{t('conexoes.pontes.tokenNovo')} <code className="ponte-token">{token.token}</code></p>}
-              <div className="row row--wrap">
-                <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(async () => setToken({ id: p.id, token: (await api.post<{ token: string }>(`/api/pontes/${p.id}/token`)).token }))}>{t('conexoes.pontes.trocarToken')}</button>
-                <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.del(`/api/pontes/${p.id}`))}>{t('conexoes.pontes.remover')}</button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <p className="ponte-freio">
+          <button type="button" className="btn btn--sm btn--danger" onClick={() => void fazer(async () => { await api.post('/api/seguranca/bloquear'); window.location.reload(); })}>
+            <Icon name="lock" size={14} /> {t('conexoes.pontes.bloquearAgora')}
+          </button>
+          <span className="muted small">{t('conexoes.pontes.bloquearTexto')}</span>
+        </p>
       )}
       {err && <p className="error" role="alert">{err}</p>}
     </section>
+  );
+}
+
+function PonteItem({ p, fazer }: { p: Ponte; fazer: (f: () => Promise<unknown>) => Promise<void> }) {
+  const t = useT();
+  const [token, setToken] = useState<string | null>(null);
+  const [semPin, setSemPin] = useState(false);
+  const mudar = (corpo: Record<string, unknown>) => fazer(() => api.patch(`/api/pontes/${p.id}`, corpo));
+  const grauTexto = p.grau_maximo === 'pin' ? t('conexoes.pontes.comPin') : p.sem_pin_confirmado ? t('conexoes.pontes.semPin') : t('conexoes.pontes.semPinPendente');
+  return (
+    <li className="ponte-item">
+      <div className="ponte-item__cab">
+        <b>{p.nome}</b> <span className="muted small">{t(`conexoes.pontes.tipo.${p.tipo}`)}</span>
+        <span className="badge">{t(`conexoes.pontes.nivel.${p.nivel}`)}</span>
+        <span className="badge">{grauTexto}</span>
+      </div>
+      <p className="muted small">{p.ultimo_uso ? t('conexoes.pontes.ultimoUso', { quando: new Date(p.ultimo_uso).toLocaleString(), de: p.ultimo_de ?? '' }) : t('conexoes.pontes.nuncaUsada')}</p>
+      {p.grau_trancado && (
+        <p className="hint warn" role="alert">
+          {t('conexoes.pontes.trancado')}{' '}
+          <button type="button" className="btn btn--sm" onClick={() => void fazer(() => api.post(`/api/pontes/${p.id}/destrancar`))}>{t('conexoes.pontes.destrancar')}</button>
+        </p>
+      )}
+      {p.grau_maximo === 'sem_pin' && !p.sem_pin_confirmado && <p className="hint warn">{t('conexoes.pontes.semPinConfirmar')}</p>}
+
+      <details className="ponte-ajustes">
+        <summary className="small">{t('conexoes.pontes.ajustes')}</summary>
+        <fieldset className="ponte-escopos">
+          <legend className="small">{t('conexoes.pontes.nivelTitulo')}</legend>
+          {NIVEIS.map((n) => (
+            <label key={n} className="row small">
+              <input type="radio" name={`nivel-${p.id}`} checked={p.nivel === n} onChange={() => void mudar({ nivel: n })} />
+              <span><b>{t(`conexoes.pontes.nivel.${n}`)}</b> — {t(`conexoes.pontes.nivelTexto.${n}`)}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        <fieldset className="ponte-escopos">
+          <legend className="small">{t('conexoes.pontes.grauTitulo')}</legend>
+          <p className="muted small">{t('conexoes.pontes.grauTexto')}</p>
+          {p.grau_maximo === 'pin' || !p.sem_pin_confirmado ? (
+            semPin ? <ConfirmarSemPin ponte={p.id} fechar={() => setSemPin(false)} fazer={fazer} />
+              : <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSemPin(true)}>{p.grau_maximo === 'sem_pin' ? t('conexoes.pontes.confirmarSemPin') : t('conexoes.pontes.usarSemPin')}</button>
+          ) : null}
+          {p.grau_maximo === 'sem_pin' && (
+            <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post(`/api/pontes/${p.id}/grau`, { grau: 'pin' }))}>{t('conexoes.pontes.usarPin')}</button>
+          )}
+        </fieldset>
+
+        <fieldset className="ponte-escopos">
+          <legend className="small">{t('conexoes.pontes.podeFazer')}</legend>
+          {ESCOPOS.map((e) => (
+            <label key={e} className="row small">
+              <input type="checkbox" checked={p.escopos.includes(e)} onChange={(ev) => void mudar({ escopos: ev.target.checked ? [...p.escopos, e] : p.escopos.filter((x) => x !== e) })} />
+              {t(`conexoes.pontes.escopo.${e.replace(':', '_') as 'estado_ler'}`)}
+            </label>
+          ))}
+        </fieldset>
+
+        <fieldset className="ponte-escopos">
+          <legend className="small">{t('conexoes.pontes.facesTitulo')}</legend>
+          {FACES_LIGAVEIS.map((f) => (
+            <label key={f} className="row small">
+              <input type="checkbox" checked={p.faces.includes(f)} onChange={(ev) => void mudar({ faces: ev.target.checked ? [...p.faces, f] : p.faces.filter((x) => x !== f) })} />
+              <span><b>{t(`conexoes.pontes.face.${f}`)}</b> — {t(`conexoes.pontes.faceTexto.${f}`)}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        {p.faces.includes('webhooks') && <WebhooksDaPonte ponte={p.id} />}
+        <RegistroDaPonte ponte={p.id} />
+      </details>
+
+      {token && <p className="small" role="status">{t('conexoes.pontes.tokenNovo')} <code className="ponte-token">{token}</code></p>}
+      <div className="row row--wrap">
+        <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(async () => setToken((await api.post<{ token: string }>(`/api/pontes/${p.id}/token`)).token))}>{t('conexoes.pontes.trocarToken')}</button>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.del(`/api/pontes/${p.id}`))}>{t('conexoes.pontes.remover')}</button>
+      </div>
+    </li>
+  );
+}
+
+/** "Sem PIN": a pessoa lê o que muda, digita SEM PIN e a senha. */
+function ConfirmarSemPin({ ponte, fechar, fazer }: { ponte: string; fechar: () => void; fazer: (f: () => Promise<unknown>) => Promise<void> }) {
+  const t = useT();
+  const [frase, setFrase] = useState('');
+  const [senha, setSenha] = useState('');
+  return (
+    <form className="ponte-sem-pin" onSubmit={(e) => { e.preventDefault(); void fazer(async () => { await api.post(`/api/pontes/${ponte}/grau`, { grau: 'sem_pin', frase, senha }); fechar(); }); }}>
+      <p className="hint warn">{t('conexoes.pontes.semPinAviso')}</p>
+      <label className="small">{t('conexoes.pontes.semPinFrase')} <input value={frase} onChange={(e) => setFrase(e.target.value)} autoComplete="off" maxLength={40} /></label>
+      <label className="small">{t('conexoes.pontes.suaSenha')} <input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} autoComplete="current-password" maxLength={200} /></label>
+      <div className="row">
+        <button type="submit" className="btn btn--sm" disabled={!frase.trim() || !senha}>{t('conexoes.pontes.confirmar')}</button>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={fechar}>{t('conexoes.pontes.fechar')}</button>
+      </div>
+    </form>
+  );
+}
+
+function WebhooksDaPonte({ ponte }: { ponte: string }) {
+  const t = useT();
+  const r = useResource<{ webhooks: Webhook[] }>(`/api/pontes/${ponte}/webhooks`, ['pontes.changed']);
+  const [url, setUrl] = useState('');
+  const [segredo, setSegredo] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const fazer = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  return (
+    <fieldset className="ponte-escopos">
+      <legend className="small">{t('conexoes.pontes.webhooksTitulo')}</legend>
+      <p className="muted small">{t('conexoes.pontes.webhooksTexto')}</p>
+      <ul className="ponte-webhooks">
+        {(r.data?.webhooks ?? []).map((w) => (
+          <li key={w.id} className="small">
+            <code>{w.url}</code>{' '}
+            {w.ativo ? <span className="muted">{w.ultima_entrega ? t('conexoes.pontes.webhookEntregue', { quando: new Date(w.ultima_entrega).toLocaleString() }) : t('conexoes.pontes.webhookNovo')}</span>
+              : <span className="warn">{t('conexoes.pontes.webhookDesligado', { erro: w.ultimo_erro ?? '' })}</span>}
+            {!w.ativo && <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post(`/api/pontes/${ponte}/webhooks/${w.id}/religar`))}>{t('conexoes.pontes.religar')}</button>}
+            <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.del(`/api/pontes/${ponte}/webhooks/${w.id}`))}>{t('conexoes.pontes.remover')}</button>
+          </li>
+        ))}
+      </ul>
+      <form className="row row--wrap" onSubmit={(e) => { e.preventDefault(); void fazer(async () => { setSegredo((await api.post<{ segredo: string }>(`/api/pontes/${ponte}/webhooks`, { url })).segredo); setUrl(''); }); }}>
+        <input type="url" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t('conexoes.pontes.webhookEndereco')} maxLength={500} />
+        <button type="submit" className="btn btn--sm" disabled={url.length < 8}>{t('conexoes.pontes.webhookAdicionar')}</button>
+      </form>
+      {segredo && <p className="small" role="status">{t('conexoes.pontes.webhookSegredo')} <code className="ponte-token">{segredo}</code></p>}
+      {err && <p className="error" role="alert">{err}</p>}
+    </fieldset>
+  );
+}
+
+function RegistroDaPonte({ ponte }: { ponte: string }) {
+  const t = useT();
+  const [lista, setLista] = useState<Registro[] | null>(null);
+  return (
+    <details className="ponte-registro" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !lista) void api.get<{ registro: Registro[] }>(`/api/pontes/registro?ponte=${ponte}`).then((r) => setLista(r.registro)).catch(() => setLista([])); }}>
+      <summary className="small">{t('conexoes.pontes.registro')}</summary>
+      {lista === null ? <p className="muted small">{t('geral.comum.carregando')}</p> : lista.length === 0 ? <p className="muted small">{t('conexoes.pontes.registroVazio')}</p> : (
+        <ul className="small">{lista.slice(0, 30).map((x) => <li key={x.id}>{new Date(x.created_at).toLocaleString()} · {x.tipo} · {x.resultado}</li>)}</ul>
+      )}
+    </details>
   );
 }
