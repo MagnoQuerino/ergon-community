@@ -640,7 +640,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     ['POST', new RegExp(`^/api/routines/${IDP}/run$`)], ['POST', /^\/api\/desfazer$/], ['POST', /^\/api\/refazer$/],
   ];
   const pinsDaPonte = new PinsDaPonte(db, bus);
-  const webhooksDaPonte = new WebhooksDaPonte({ db, bus, limpo: () => modoLimpo(db),
+  const webhooksDaPonte = new WebhooksDaPonte({ db, bus, limpo: () => modoLimpo(db), nuvem: cfg.mode === 'cloud',
     eventos: (ws, userId, desde, limite) => pontes.eventos(ws, userId, desde, limite), ultimo: (ws, userId) => pontes.eventos(ws, userId, null).proximo });
   // o nível da ponte vale para as ações pedidas na conversa dela (nivel-aprovacoes.ts, a tabela da ponte)
   conexoes.ponteDaConversa = (conv) => { const p = pontes.daConversa(conv); return p ? { nivel: p.nivel, grau_maximo: p.grau_maximo === 'sem_pin' && p.sem_pin_confirmado_em ? 'sem_pin' : 'pin' } : null; };
@@ -3938,7 +3938,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (b.op === 'listar') return { ok: true, corpo: p.nome, ferramentas: fs.map((f) => ({ nome: f.nome, descricao: f.descricao, parametros: f.parametros, classe: f.classe })) };
     const f = fs.find((x) => x.nome === b.ferramenta);
     if (b.op === 'perguntar') return { ok: true, perguntar: !!f?.sempre_perguntar, corpo: p.nome, fisico: !!f?.fisico };
-    return corpos.chamar(p, found.agent_id, String(b.ferramenta ?? ''), b.argumentos ?? {});
+    // revisão de segurança (onda 4): o corpo é de quem pareou a ponte; outra pessoa não usa, e depois de ler conteúdo
+    // de fora nesta execução o corpo só lê ("sempre perguntar" fica no portão do motor, antes desta chamada)
+    if (!f) return corpos.chamar(p, found.agent_id, String(b.ferramenta ?? ''), b.argumentos ?? {});
+    const quem = conexoes.quemPediu(found);
+    if (quem && quem !== p.user_id) return { ok: false, status: 'falhou', texto: `O corpo "${p.nome}" é de outra pessoa: só ela o usa. Siga sem ele.` };
+    if (f.classe !== 'leitura' && conexoes.leu(found).deFora) return { ok: false, status: 'falhou', texto: `Depois de ler conteúdo de fora, o corpo "${p.nome}" só lê. Diga à pessoa o que faria e pare.` };
+    return corpos.chamar(p, found.agent_id, f.nome, b.argumentos ?? {});
   });
 
   app.post('/internal/bridge/v1/navegador', {

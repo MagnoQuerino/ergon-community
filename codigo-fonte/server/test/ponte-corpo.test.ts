@@ -85,6 +85,20 @@ describe('corpos', () => {
     assert.equal((await req(h, 'GET', '/api/pontes', s)).json.pontes.find((p: { id: string }) => p.id === id).corpo.ferramentas[0].sempre_perguntar, true);
   });
 
+  test('revisão de segurança: corpo de outra pessoa não se usa; depois de conteúdo de fora, só lê', async () => {
+    const { token, id } = await parear('Robô');
+    await ponte('PUT', '/ponte/v1/corpo/ferramentas', token, { ferramentas: [{ nome: 'acenar', classe: 'escrita' }] });
+    await ponte('POST', '/ponte/v1/corpo/encarnar', token, { agente: 'Hipátia' });
+    const run = h.db.get('SELECT * FROM runs WHERE hermes_session_id = ?', sessao);
+    h.conexoes.marcar(run as never, { privado: true, motivo: 'teste/email' });
+    const depois = (await motor({ op: 'usar', session_id: sessao, ferramenta: 'acenar' })).json;
+    assert.equal(depois.status, 'falhou'); assert.match(depois.texto, /só lê/);
+    h.db.run('UPDATE pontes SET user_id = ? WHERE id = ?', 'usr_outra_pessoa', id);
+    const outra = (await motor({ op: 'usar', session_id: sessao, ferramenta: 'acenar' })).json;
+    assert.equal(outra.status, 'falhou'); assert.match(outra.texto, /outra pessoa/);
+    h.db.run('UPDATE pontes SET user_id = ? WHERE id = ?', s.userId, id);
+  });
+
   test('eventos do corpo: só o relevante acorda, dentro do orçamento; e marcado como dado', async () => {
     const { token, id } = await parear('Robô');
     await ponte('POST', '/ponte/v1/corpo/encarnar', token, { agente: 'Hipátia' });

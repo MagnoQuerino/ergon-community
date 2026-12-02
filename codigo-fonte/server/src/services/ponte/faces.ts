@@ -196,12 +196,13 @@ export function ligarWebSocket(app: FastifyInstance, d: DepsFaces): void {
     try { p = d.pontes.autenticar(req.headers.authorization, 'local'); d.pontes.exigir(p, 'eventos:ler'); exigirFace(p, 'websocket'); }
     catch (e) { return recusar(socket, e instanceof HttpError ? e.status : 401, 'Unauthorized'); }
     const desde = Number.parseInt(url.searchParams.get('desde') ?? '', 10);
+    let fechar: () => void;
+    try { fechar = d.pontes.abrirFluxo(p.id); } catch { return recusar(socket, 429, 'Too Many Requests'); }
     wss.handleUpgrade(req, socket, head, (ws) => {
       let cursor = Number.isFinite(desde) && desde >= 0 ? desde : d.pontes.eventos(p.workspace_id, p.user_id, null).proximo;
       const tick = () => {
-        const agora = d.pontes.ponte(p.id);
-        if (!agora || agora.revogada_em) return ws.close(4401, 'revogada');
-        if (estaBloqueado(d.pontes.db, p.user_id)) return ws.close(4423, 'bloqueado');
+        const agora = d.pontes.aindaVale(req.headers.authorization);
+        if (!agora) return ws.close(4401, estaBloqueado(d.pontes.db, p.user_id) ? 'bloqueado' : 'revogada');
         if (d.limpo()) return ws.close(4503, 'modo limpo');
         if (!publica(agora).faces.includes('websocket')) return ws.close(4403, 'face desligada');
         const r = d.pontes.eventos(p.workspace_id, p.user_id, cursor, 200);
@@ -213,8 +214,8 @@ export function ligarWebSocket(app: FastifyInstance, d: DepsFaces): void {
       tick();
       const t = setInterval(() => { try { tick(); } catch { ws.close(1011, 'erro'); } }, 500);
       ws.on('message', (raw) => { if (String(raw) === 'ping') ws.send('pong'); });
-      ws.on('close', () => { clearInterval(t); abertas.delete(ws); });
-      ws.on('error', () => clearInterval(t));
+      ws.on('close', () => { clearInterval(t); abertas.delete(ws); fechar(); });
+      ws.on('error', () => { clearInterval(t); fechar(); });
     });
   });
 }

@@ -168,18 +168,24 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     const q = req.query as { desde?: number; limite?: number };
     if (!String(req.headers.accept ?? '').includes('text/event-stream')) return d.pontes.eventos(p.workspace_id, p.user_id, q.desde ?? null, q.limite);
     // SSE: manda o que houver desde o cursor e segue mandando; o id de cada evento é o cursor de reconexão
+    const fechar = d.pontes.abrirFluxo(p.id);
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
     let cursor = q.desde ?? d.pontes.eventos(p.workspace_id, p.user_id, null).proximo;
+    // revisão de segurança: a cada pulso confere se ainda vale (token, bloqueio, modo limpo, face); se não, fecha
+    const valendo = () => { const a = d.pontes.aindaVale(req.headers.authorization); return !!a && !d.limpo() && publica(a).faces.includes('eventos'); };
     const mandar = () => {
       const r = d.pontes.eventos(p.workspace_id, p.user_id, cursor, 200);
       for (const e of r.eventos) res.write(`id: ${e.id}\nevent: ${e.tipo}\ndata: ${JSON.stringify(e)}\n\n`);
       cursor = r.proximo;
     };
+    const fim = () => { clearInterval(t); fechar(); };
     mandar();
-    const t = setInterval(() => { try { mandar(); res.write(': pulso\n\n'); } catch { clearInterval(t); } }, 1000);
-    req.raw.on('close', () => clearInterval(t));
+    const t = setInterval(() => {
+      try { if (!valendo()) { fim(); res.end(); return; } mandar(); res.write(': pulso\n\n'); } catch { fim(); }
+    }, 1000);
+    req.raw.on('close', fim);
   });
 
   app.post('/ponte/v1/falar', {

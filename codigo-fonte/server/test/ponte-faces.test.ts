@@ -5,10 +5,11 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { after, before, describe, test } from 'node:test';
 import WebSocket from 'ws';
 import { throttle } from '../src/security/factors.ts';
-import { assinarWebhook, WEBHOOK_FALHAS_MAX } from '../src/services/ponte/webhooks.ts';
+import { assinarWebhook, WebhooksDaPonte, WEBHOOK_FALHAS_MAX } from '../src/services/ponte/webhooks.ts';
 import { harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
 let h: Harness; let s: Session; let host: string; let porta: number;
@@ -92,6 +93,21 @@ describe('as faces da Ponte', () => {
     assert.match(lento.choices[0].message.content, /trabalhando/);
   });
 
+  test('revisão de segurança: o fluxo SSE fecha quando a ponte é revogada; no máximo 4 abertos por ponte', async () => {
+    const { token, id } = await parear(['rest', 'eventos']);
+    for (let i = 0; i < 50 && !h.ponte.app.server.listening; i++) await new Promise((ok) => setTimeout(ok, 50));
+    const abrirSse = () => new Promise<http.IncomingMessage>((ok, erro) => {
+      http.get({ host: '127.0.0.1', port: porta, path: '/ponte/v1/eventos', headers: { host, accept: 'text/event-stream', authorization: `Bearer ${token}` } }, ok).on('error', erro);
+    });
+    const abertos = await Promise.all([abrirSse(), abrirSse(), abrirSse(), abrirSse()]);
+    assert.ok(abertos.every((r) => r.statusCode === 200));
+    const quinto = await abrirSse(); quinto.resume();
+    assert.equal(quinto.statusCode, 429);
+    const fins = abertos.map((r) => new Promise<void>((ok) => { r.on('end', () => ok()); r.on('close', () => ok()); r.resume(); }));
+    assert.equal((await req(h, 'DELETE', `/api/pontes/${id}`, s)).status < 300, true);
+    await Promise.race([Promise.all(fins), new Promise((_, erro) => setTimeout(() => erro(new Error('o fluxo seguiu aberto')), 4000))]);
+  });
+
   test('WebSocket: eventos com cursor; sem token, Host errado ou face desligada, nada feito', async () => {
     const { token, id } = await parear(['rest', 'eventos', 'websocket']);
     for (let i = 0; i < 50 && !h.ponte.app.server.listening; i++) await new Promise((ok) => setTimeout(ok, 50));
@@ -111,6 +127,14 @@ describe('as faces da Ponte', () => {
     const fechou = new Promise<number>((ok) => ws.on('close', (c) => ok(c)));
     await req(h, 'PATCH', `/api/pontes/${id}`, s, { faces: ['rest'] });
     assert.equal(await fechou, 4403, 'desligar a face fecha a conexão');
+  });
+
+  test('revisão de segurança: na nuvem, webhook só para endereço público', async () => {
+    const wh = new WebhooksDaPonte({ db: h.db, bus: h.bus, limpo: () => false, nuvem: true, eventos: () => ({ eventos: [], proximo: 0 }), ultimo: () => 0 });
+    const p = { id: 'pon_teste', nome: 'x', user_id: s.userId } as never;
+    for (const url of ['http://127.0.0.1/x', 'http://169.254.169.254/latest', 'https://n8n.local/hook', 'https://exemplo.com:8080/x', 'http://[::1]/x']) {
+      assert.throws(() => wh.criar(s.workspaceId, s.userId, p, url), /público/, url);
+    }
   });
 
   test('webhooks: assinados, em ordem, com reenvio; 10 falhas seguidas desligam e avisam', async () => {

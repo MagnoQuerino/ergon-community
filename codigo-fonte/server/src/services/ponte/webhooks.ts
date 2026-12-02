@@ -8,6 +8,7 @@
  * Só sai com a face "webhooks" ligada na ponte, com a pessoa desbloqueada e fora do modo limpo.
  */
 import crypto from 'node:crypto';
+import { Recusado, conferirUrl, postarSeguro } from '../visuais/rede.ts';
 import type { Db } from '../../db/db.ts';
 import { HttpError, id, now } from '../../lib/util.ts';
 import { audit, type Bus } from '../bus.ts';
@@ -31,6 +32,8 @@ export interface DepsWebhooks {
   ultimo: (ws: string, userId: string) => number;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** na nuvem: só endereço público, conferido a cada entrega (revisão de segurança: sem SSRF) */
+  nuvem?: boolean;
 }
 
 export class WebhooksDaPonte {
@@ -48,6 +51,7 @@ export class WebhooksDaPonte {
     try { u = new URL(url); } catch { throw new HttpError(400, 'url', 'Endereço inválido.'); }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new HttpError(400, 'url', 'Use um endereço http ou https.');
     if (u.username || u.password) throw new HttpError(400, 'url', 'Não ponha usuário e senha no endereço: confira a assinatura do Ergon.');
+    if (this.d.nuvem) { try { conferirUrl(u.toString()); } catch { throw new HttpError(400, 'url', 'Na nuvem, só endereço público (portas 80 e 443).'); } }
     if (this.d.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ponte_webhooks WHERE ponte_id = ?', p.id)!.n >= 5) throw new HttpError(400, 'limite', 'No máximo 5 webhooks por ponte.');
     const wid = id('pwh');
     const segredo = `ergw_${crypto.randomBytes(24).toString('base64url')}`;
@@ -98,12 +102,15 @@ export class WebhooksDaPonte {
       const t = Math.floor(Date.now() / 1000);
       let erro: string | null = null;
       try {
-        const res = await (this.d.fetch ?? fetch)(w.url, {
-          method: 'POST', body: corpo, redirect: 'manual', signal: AbortSignal.timeout(this.d.timeoutMs ?? 10_000),
-          headers: { 'content-type': 'application/json', 'user-agent': 'Ergon-Ponte/1', 'ergon-evento': e.tipo, 'ergon-entrega': String(e.id), 'ergon-assinatura': `t=${t},v1=${assinarWebhook(w.segredo, t, corpo)}` },
-        });
-        if (res.status < 200 || res.status >= 300) erro = `HTTP ${res.status}`;
-      } catch (x) { erro = x instanceof Error ? x.message.slice(0, 120) : 'falhou'; }
+        const cab = { 'content-type': 'application/json', 'user-agent': 'Ergon-Ponte/1', 'ergon-evento': e.tipo, 'ergon-entrega': String(e.id), 'ergon-assinatura': `t=${t},v1=${assinarWebhook(w.segredo, t, corpo)}` };
+        const status = this.d.nuvem && !this.d.fetch
+          ? (await postarSeguro(w.url, corpo, cab, { tempoMs: this.d.timeoutMs ?? 10_000 })).status
+          : (await (this.d.fetch ?? fetch)(w.url, { method: 'POST', body: corpo, redirect: 'manual', signal: AbortSignal.timeout(this.d.timeoutMs ?? 10_000), headers: cab })).status;
+        if (status < 200 || status >= 300) erro = `HTTP ${status}`;
+      } catch (x) {
+        // o erro cru (rede, nomes, portas) não volta à tela: só o tipo
+        erro = x instanceof Recusado ? 'endereço recusado' : 'não respondeu';
+      }
       if (erro) { this.falhou(w, erro); return n; }
       this.d.db.run('UPDATE ponte_webhooks SET cursor = ?, falhas = 0, proxima_em = NULL, ultimo_erro = NULL, ultima_entrega = ? WHERE id = ?', e.id, now(), w.id);
       n++;

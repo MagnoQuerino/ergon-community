@@ -186,6 +186,24 @@ export class Pontes {
     this.d.db.run('UPDATE pontes SET ultimo_uso = ?, ultimo_de = ? WHERE id = ?', now(), de, p.id);
     return p;
   }
+  /** Fluxo aberto (SSE, WebSocket): o token ainda vale? Sem ritmo e sem gravar uso; revogado, renovado, fora do
+   * workspace ou bloqueado: não. */
+  aindaVale(header: string | undefined): PonteRow | null {
+    const m = /^Bearer\s+(ergp_[A-Za-z0-9_-]{20,80})$/.exec(String(header ?? ''));
+    const t = m ? this.d.db.get<{ ponte_id: string; revogado_em: string | null }>('SELECT ponte_id, revogado_em FROM ponte_tokens WHERE token_hash = ?', sha(m[1]!)) : undefined;
+    const p = t && !t.revogado_em ? this.ponte(t.ponte_id) : undefined;
+    if (!p || p.revogada_em || estaBloqueado(this.d.db, p.user_id)) return null;
+    return this.d.db.get('SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?', p.workspace_id, p.user_id) ? p : null;
+  }
+  /** Fluxos abertos por ponte (revisão de segurança: um token não segura conexões sem fim). */
+  private fluxos = new Map<string, number>();
+  abrirFluxo(pid: string, max = 4): () => void {
+    const n = this.fluxos.get(pid) ?? 0;
+    if (n >= max) throw new HttpError(429, 'fluxos', 'Conexões abertas demais para esta ponte.');
+    this.fluxos.set(pid, n + 1);
+    let fechado = false;
+    return () => { if (fechado) return; fechado = true; const k = (this.fluxos.get(pid) ?? 1) - 1; if (k > 0) this.fluxos.set(pid, k); else this.fluxos.delete(pid); };
+  }
   exigir(p: PonteRow, escopo: EscopoPonte): void {
     if (!publica(p).escopos.includes(escopo)) throw new HttpError(403, 'escopo', `Esta ponte não tem o escopo "${escopo}". Quem pareou muda no Ergon (Conexões › Pontes).`);
   }
