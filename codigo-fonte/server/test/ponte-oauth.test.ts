@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
-import { throttle } from '../src/security/factors.ts';
+import { throttle, totpAt } from '../src/security/factors.ts';
 import { harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
 let h: Harness; let s: Session; let host: string;
@@ -76,5 +76,31 @@ describe('OAuth da ponte', () => {
     await req(h, 'DELETE', `/api/pontes/${p.id}`, s);
     assert.equal((await mcp(nov.access_token)).statusCode, 401);
     assert.equal((await na('POST', '/oauth/token', form({ grant_type: 'refresh_token', refresh_token: nov.refresh_token, client_id: cli.client_id }))).json().error, 'invalid_grant', 'revogada no app, acabou');
+  });
+
+  test('revisão de segurança: com autenticador, a tela pede o código; só passkey não autoriza aqui', async () => {
+    const cli = (await na('POST', '/oauth/registrar', { client_name: 'Claude', redirect_uris: [RETORNO] })).json();
+    const pedido = { response_type: 'code', client_id: cli.client_id, redirect_uri: RETORNO, code_challenge: desafio, code_challenge_method: 'S256', state: 'xyz' };
+    const o = { origin: `http://${host}` };
+    await req(h, 'POST', '/api/session/unlock', s, { password: 'senha-local-123' });
+    const st = (await req(h, 'POST', '/api/security/totp/start', s)).json;
+    const t = Math.floor(Date.now() / 30_000);
+    assert.equal((await req(h, 'POST', '/api/security/totp/confirm', s, { code: totpAt(st.secret, t) })).status, 200);
+
+    const senha = await na('POST', '/oauth/autorizar', form({ ...pedido, usuario: 'alexandre', senha: 'senha-local-123', decisao: 'autorizar' }), o);
+    assert.equal(senha.statusCode, 200, 'senha sozinha não basta');
+    assert.equal(senha.headers.location, undefined);
+    const etapa = /name="etapa" value="([^"]+)"/.exec(senha.body)![1]!;
+    const errado = await na('POST', '/oauth/autorizar', form({ ...pedido, etapa, codigo: '000000', decisao: 'autorizar' }), o);
+    assert.equal(errado.statusCode, 401);
+    const certo = await na('POST', '/oauth/autorizar', form({ ...pedido, etapa, codigo: totpAt(st.secret, t + 1), decisao: 'autorizar' }), o);
+    assert.match(String(certo.headers.location), /code=/);
+    assert.equal((await na('POST', '/oauth/autorizar', form({ ...pedido, etapa, codigo: totpAt(st.secret, t + 1), decisao: 'autorizar' }), o)).statusCode, 401, 'a etapa vale uma vez');
+
+    h.db.run('UPDATE users SET totp_enabled = 0');
+    h.db.run("INSERT INTO passkeys (id, user_id, credential_id, public_key, counter, transports, name, created_at) SELECT 'pk_teste', id, 'cred', 'x', 0, '[]', 'teste', datetime('now') FROM users LIMIT 1");
+    const pk = await na('POST', '/oauth/autorizar', form({ ...pedido, usuario: 'alexandre', senha: 'senha-local-123', decisao: 'autorizar' }), o);
+    assert.equal(pk.statusCode, 403);
+    h.db.run("DELETE FROM passkeys WHERE id = 'pk_teste'");
   });
 });

@@ -16,7 +16,7 @@ import type { AuthContext } from '../auth.ts';
 import { ESCOPOS, Pontes, TIPOS_DE_PONTE, publica, semPinValendo, type PonteRow } from './nucleo.ts';
 import type { PinsDaPonte } from './pin.ts';
 import type { Corpos } from './corpos.ts';
-import { baseDaPonte, registrarOAuth } from './oauth.ts';
+import { baseDaPonte, type DepsOAuth, registrarOAuth } from './oauth.ts';
 import { Vistos, abrir, dentroDaJanela, selar } from './selado.ts';
 import { exigirFace, ligarWebSocket, registrarFaces } from './faces.ts';
 import { retrato, type Pendente } from './estado.ts';
@@ -41,6 +41,8 @@ export interface DepsServidorPonte {
   corpos: Corpos;
   /** OAuth (claude.ai, ChatGPT): confere usuário e senha do Ergon na tela "Autorizar" */
   conferir: (usuario: string, senha: string) => Promise<{ userId: string; workspaceId: string }>;
+  /** o 2º fator do OAuth (revisão de segurança): quais a pessoa tem e se o código do autenticador confere */
+  segundoFator: DepsOAuth['segundoFator'];
   /** quanto esperar pela resposta do agente quando a ponte pede (falar com esperar, MCP, OpenAI); padrão 90 s */
   esperaMs?: number;
   versao?: string;
@@ -359,7 +361,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     return selar(chave, `${b.k}:r`, { status: r.statusCode, corpo });
   });
 
-  registrarOAuth(app, { db: d.db, pontes: d.pontes, conferir: d.conferir, hosts: d.hosts });
+  registrarOAuth(app, { db: d.db, pontes: d.pontes, conferir: d.conferir, segundoFator: d.segundoFator, hosts: d.hosts });
   registrarFaces(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' }, quem);
   ligarWebSocket(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' });
 

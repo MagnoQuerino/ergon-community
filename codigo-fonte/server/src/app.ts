@@ -66,7 +66,7 @@ import { registerRelatosRoutes } from './services/relatos.ts';
 import { McpProprios } from './services/mcp-proprio.ts';
 import { Recursos } from './services/recursos.ts';
 import { TETO_TEXTO, Transcricoes, ehAudio, foraDoTeto } from './services/transcricoes.ts';
-import { throttle } from './security/factors.ts';
+import { throttle, verifyTotp } from './security/factors.ts';
 import { BUILD, UpdateCheck, VERSION, anterioresParaVoltar, newer } from './version.ts';
 import { HermesVaultKeeper, type WorldRecoveryHooks, SESSION_DAYS_LOCKED, SESSION_DAYS_OPEN, applyLockChoice, canonicalHostHook, finishPasswordLogin, idleMinutes, protectInstance, registerSecurityRoutes, rpConfig, sessionDays } from './services/security.ts';
 import { Bus, audit } from './services/bus.ts';
@@ -650,6 +650,10 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   const ponteApp = servidorDaPonte({
     corpos,
     conferir: (usuario, senha) => checkCredentials(db, usuario, senha, cfg.kdf),
+    segundoFator: {
+      fatores: (userId) => userFactors(db, userId), nuvem: cfg.mode === 'cloud',
+      codigo: (userId, codigo) => { const u = db.get<{ totp_secret: string | null; totp_enabled: number }>('SELECT totp_secret, totp_enabled FROM users WHERE id = ?', userId); return !!u?.totp_enabled && !!u.totp_secret && verifyTotp(userId, u.totp_secret, codigo); },
+    },
     db, pontes, pendentes: pendentesDaPonte,
     hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
     pessoa: (ws, userId) => gestao.pessoa({ workspace_id: ws, conversation_id: null }, userId),
