@@ -59,7 +59,8 @@ export function limparTexto(t: string): string {
 export const CATEGORIAS = ['erro', 'lento', 'aparencia', 'conexao', 'agentes', 'instalacao', 'sugestao', 'outro'] as const;
 export const SISTEMAS = ['windows', 'linux', 'macos', 'outro'] as const;
 /** As únicas chaves dos dados técnicos (as mesmas que o receptor aceita). */
-export const CHAVES_DIAGNOSTICO = ['versaoMotor', 'motorAtivo', 'idioma', 'codigosErro', 'memoriaMb', 'arquitetura'] as const;
+// rc.51 (simbiose §3): build (oficial, modificada ou sem verificação), pontesAtivas e modoLimpo, para a triagem do suporte
+export const CHAVES_DIAGNOSTICO = ['versaoMotor', 'motorAtivo', 'idioma', 'codigosErro', 'memoriaMb', 'arquitetura', 'build', 'pontesAtivas', 'modoLimpo'] as const;
 const LIMITES = { titulo: [5, 120], descricao: [10, 4000], passos: [0, 2000], esperado: [0, 1000] } as const;
 const CODIGO = /^[a-z0-9_.]{1,60}$/;
 
@@ -74,7 +75,7 @@ export interface PedidoRelato {
   /** o sistema de quem está na tela (o servidor pode rodar num Linux dentro do Windows) */
   sistema?: Sistema;
 }
-export interface Diagnostico { versaoMotor: string; motorAtivo: string; idioma: string; codigosErro: string[]; memoriaMb: number; arquitetura: string }
+export interface Diagnostico { versaoMotor: string; motorAtivo: string; idioma: string; codigosErro: string[]; memoriaMb: number; arquitetura: string; build: 'oficial' | 'modificada' | 'sem_verificacao'; pontesAtivas: number; modoLimpo: boolean }
 export interface Relato {
   versao: string; distribuicao: 'community' | 'proprietary'; sistema: Sistema; categoria: Categoria;
   titulo: string; descricao: string; passos?: string; esperado?: string; diagnostico?: Diagnostico; instalacao: string;
@@ -102,7 +103,8 @@ export function montarRelato(p: PedidoRelato, c: ContextoRelato): Relato {
   if (p.dadosTecnicos === true) {
     const d = c.diagnostico();
     r.diagnostico = { versaoMotor: d.versaoMotor, motorAtivo: d.motorAtivo, idioma: d.idioma,
-      codigosErro: [...new Set((p.codigosErro ?? []).filter((x) => typeof x === 'string' && CODIGO.test(x)))].slice(-20), memoriaMb: d.memoriaMb, arquitetura: d.arquitetura };
+      codigosErro: [...new Set((p.codigosErro ?? []).filter((x) => typeof x === 'string' && CODIGO.test(x)))].slice(-20), memoriaMb: d.memoriaMb, arquitetura: d.arquitetura,
+      build: d.build, pontesAtivas: d.pontesAtivas, modoLimpo: d.modoLimpo };
   }
   return r;
 }
@@ -142,6 +144,8 @@ interface RelatosDeps {
   auth: (req: FastifyRequest) => AuthContext;
   /** testes: outro endereço e outro tempo máximo */
   url?: string | null; timeoutMs?: number;
+  /** rc.51: o selo da build, quantas pontes ativas e o modo limpo (os dados técnicos levam) */
+  integridade?: () => { build: Diagnostico['build']; pontesAtivas: number; modoLimpo: boolean };
 }
 
 export function registerRelatosRoutes(app: FastifyInstance, d: RelatosDeps): void {
@@ -152,7 +156,8 @@ export function registerRelatosRoutes(app: FastifyInstance, d: RelatosDeps): voi
     return montarRelato(req.body as PedidoRelato, {
       versao: VERSION, distribuicao: d.cfg.distribution, instalacao: instalacaoDoRelato(d.db),
       diagnostico: () => ({ versaoMotor: VERSION, motorAtivo: d.cfg.executor === 'hermes' ? 'ia' : 'simulado', idioma: readLang(d.db, a.userId) ?? 'pt-BR',
-        memoriaMb: Math.round(os.totalmem() / 1048576), arquitetura: process.arch }),
+        memoriaMb: Math.round(os.totalmem() / 1048576), arquitetura: process.arch,
+        ...(d.integridade?.() ?? { build: 'sem_verificacao' as const, pontesAtivas: 0, modoLimpo: false }) }),
     });
   };
 

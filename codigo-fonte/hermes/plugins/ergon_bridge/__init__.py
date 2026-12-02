@@ -285,8 +285,11 @@ def _policy(session_id: str, task_id: str) -> dict[str, Any]:
             mc = data.get("conectores")
             if isinstance(mc, dict):
                 esc = mc.get("escrita")
+                fora = mc.get("fora")
                 pol["mcp"] = {"ligado": mc.get("ligado") is True, "escrita": [str(x)[:60] for x in esc[:100]] if isinstance(esc, list) else [],
-                              "tipos": _mcp_tipos_da_politica(mc.get("tipos"))}
+                              "tipos": _mcp_tipos_da_politica(mc.get("tipos")),
+                              # rc.51: modo limpo do Ergon (os aplicativos conectados pela pessoa ficam de fora)
+                              "fora": [str(x)[:60] for x in fora[:100]] if isinstance(fora, list) else []}
             tr = data.get("training")
             if isinstance(tr, dict) and isinstance(tr.get("skill"), str) and tr["skill"]:
                 urls = tr.get("urls") if isinstance(tr.get("urls"), list) else []
@@ -4479,6 +4482,10 @@ def _mcp_gate(tool_name: str, pol: dict[str, Any], args: Any = None) -> dict[str
     if not isinstance(mcp, dict) or not mcp.get("ligado"):
         return {"action": "block", "message": f"Os conectores prontos não estão liberados para {quem} no Ergon. Continue sem '{tool_name}' e diga ao usuário o que ficou faltando."}
     servidor, ferramenta = _mcp_partes(tool_name)
+    if servidor in {re.sub(r"[^A-Za-z0-9_]", "_", str(x)) for x in (mcp.get("fora") or [])}:
+        return {"action": "block", "message": (
+            f"O Ergon está no modo limpo (para testar sem pontes e mods): o aplicativo '{servidor}', conectado pela pessoa, fica de fora até ela "
+            "desligar o modo limpo em Ajuda. Continue sem ele e diga em uma frase o que ficou faltando.")}
     # a classe que a pessoa escolheu no Ergon (aplicativos conectados por ela, rc.29); sem escolha, a sugestão pelo nome
     tipos = mcp.get("tipos") if isinstance(mcp.get("tipos"), dict) else {}
     tipo = tipos.get(tool_name) or _mcp_tipo(ferramenta)

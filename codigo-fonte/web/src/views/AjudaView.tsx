@@ -5,6 +5,7 @@ import { coordLabel, examplesOf } from '../lib/team.ts';
 import type { AppState, View } from '../lib/types.ts';
 import { Icon } from '../components/Icon.tsx';
 import { RelatarProblema } from '../components/RelatarProblema.tsx';
+import { IntegridadePanel } from '../components/IntegridadePanel.tsx';
 import { categoriaDoEndereco } from '../lib/relato.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
 
@@ -250,9 +251,15 @@ export function AjudaView({ state, onGo, onTour, onRedo }: { state: AppState; on
           ))}
           <button className={`help__item ${open === 'problemas' ? 'is-on' : ''}`} onClick={() => pick('problemas')}><Icon name="help" size={16} /> {t('ajuda.pagina.problemas', { n: probs.length })}</button>
           <button className={`help__item ${open === 'relatar' ? 'is-on' : ''}`} onClick={() => pick('relatar')}><Icon name="flag" size={16} /> {t('ajuda.relato.titulo')}</button>
+          <button className={`help__item ${open === 'integridade' ? 'is-on' : ''}`} onClick={() => pick('integridade')}><Icon name="shield-check" size={16} /> {t('ajuda.integridade.titulo')}</button>
         </nav>
         <article className="help__body card">
-          {open === 'relatar' ? (
+          {open === 'integridade' ? (
+            <>
+              <h3><Icon name="shield-check" size={18} /> {t('ajuda.integridade.titulo')}</h3>
+              <IntegridadePanel />
+            </>
+          ) : open === 'relatar' ? (
             <>
               <h3><Icon name="flag" size={18} /> {t('ajuda.relato.titulo')}</h3>
               <RelatarProblema categoria={categoriaDoEndereco(location.hash)} />

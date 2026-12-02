@@ -13,7 +13,8 @@ import { nomeDoPerfil } from './perfis.ts';
 import { audit, type Bus } from './bus.ts';
 import { HermesError, friendly, mapRemoteStatus, type HermesClient, type RunEvent } from './hermes.ts';
 import { interpretRules } from './interpret.ts';
-import { BENEFICIOS_NOVOS, COM_CUSTO, CONEXOES_FORA_ATE_A_PROXIMA, TOOLS, acessoTotalDaEquipe, ferramentasEfetivas, toolStatus, type ToolDef } from './characters.ts';
+import { BENEFICIOS_NOVOS, COMPETENCIAS_PRONTAS, COM_CUSTO, CONEXOES_FORA_ATE_A_PROXIMA, TOOLS, acessoTotalDaEquipe, ferramentasEfetivas, toolStatus, type ToolDef } from './characters.ts';
+import { modoLimpo } from './modo-limpo.ts';
 import { neutral } from './operations.ts';
 import { routineContextFor, routineHowFor } from './routine-proposals.ts';
 import { COORDINATION_PROTOCOL, activeTeam, coordinatorFocus, coordinatorOf, routeTo } from './team.ts';
@@ -1441,7 +1442,8 @@ export function instructionsFor(db: Db, workspaceId: string, agentId: string, ch
   // em preparo, que agora todo agente tem) e a equipe não tem (sem a chave, sem o
   // aplicativo, desligadas pela pessoa) não entram: o agente não as tem, e a lista só cresceria em toda chamada
   const missing = tools.filter((t) => !ok(t.status) && t.status !== 'atualizando' && !BENEFICIOS_NOVOS.includes(t.id) && !COM_CUSTO.includes(t.id) && !(t.kind === 'ergon' && t.status === 'preparado')).map((t) => `${t.label} (${whyMissing(t)})`);
-  const skills = parseList(a.hermes_skills);
+  // rc.51: no modo limpo, só as competências de fábrica (o mesmo filtro da política da sessão)
+  const skills = parseList(a.hermes_skills).filter((s) => !modoLimpo(db) || COMPETENCIAS_PRONTAS.includes(s));
   // competências ensinadas pelo Treinar (ativas): só deste agente
   const learned = db.all<{ name: string; title: string; description: string }>("SELECT name, title, description FROM agent_skills WHERE agent_id = ? AND workspace_id = ? AND status = 'ativa' ORDER BY title", agentId, workspaceId);
   const canSkills = tools.some((t) => t.id === 'habilidades' && t.status === 'disponível');

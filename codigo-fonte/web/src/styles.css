@@ -4164,3 +4164,10 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 .ponte-item__cab { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .ponte-escopos { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; }
 .ponte-token { overflow-wrap: anywhere; font-size: 12.5px; }
+/* rc.51 (simbiose §3): Ajuda › Esta instalação — o selo da build e o modo limpo */
+.integridade { display: grid; gap: 18px; }
+.integridade__bloco ul { margin: 4px 0 8px; padding-left: 20px; }
+.selo-build { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; margin: 4px 0; }
+.selo-build--oficial { color: var(--ok); background: var(--ok-bg); }
+.selo-build--modificada { color: var(--warn); background: var(--warn-bg); }
+.selo-build--sem_verificacao { color: var(--ink); border: 1px solid var(--line); }

@@ -6,6 +6,7 @@
  * cada execução; a bio é só para a interface.
  */
 import type { Db } from '../db/db.ts';
+import { modoLimpo } from './modo-limpo.ts';
 import { id, now } from '../lib/util.ts';
 import { audit, type Bus } from './bus.ts';
 
@@ -113,6 +114,7 @@ export const PRAZOS_ACESSO = { '24h': 24 * 3600_000, '7d': 7 * 24 * 3600_000, se
 export type PrazoAcesso = keyof typeof PRAZOS_ACESSO;
 /** O acesso total da equipe está ligado ("Ativar acesso total?", app.ts) e quem administra não proibiu. */
 export function acessoTotalDaEquipe(db: Db, workspaceId: string): boolean {
+  if (modoLimpo(db)) return false; // rc.51: o modo limpo desliga a liberdade total, sem apagar a escolha
   const get = (k: string) => db.get<{ value: string }>('SELECT value FROM workspace_settings WHERE workspace_id = ? AND key = ?', workspaceId, k)?.value;
   // rc.49: o acesso total vale pelo prazo escolhido no cartão (24 horas, 7 dias ou sempre)
   const ate = get('acesso_total.ate');

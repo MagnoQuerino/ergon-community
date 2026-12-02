@@ -148,6 +148,8 @@ export class Pontes {
     this.d.bus.publish(ws, 'pontes.changed', {});
   }
   temPontes(): boolean { return !!this.d.db.get('SELECT 1 AS x FROM pontes WHERE revogada_em IS NULL LIMIT 1'); }
+  /** quantas pontes ativas (o cabeçalho Ergon-Client e o relato levam o número) */
+  ativas(): number { return this.d.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM pontes WHERE revogada_em IS NULL')?.n ?? 0; }
 
   // ---------- o registro de atividade completo (cifrado, só da pessoa)
   registrar(ws: string, pid: string, userId: string, tipo: string, conteudo: unknown, resultado: string): void {

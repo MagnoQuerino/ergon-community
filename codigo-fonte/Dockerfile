@@ -68,6 +68,11 @@ COPY --from=build /app/web/dist web/dist
 RUN --mount=type=secret,id=google_app \
     if [ -s /run/secrets/google_app ]; then cp /run/secrets/google_app /app/google-app.secret && chmod 444 /app/google-app.secret; fi; \
     mkdir -p /data && chown node:node /data
+# rc.51 (selo da build): o manifesto assinado de tudo que veio acima. Sem a chave da release (build de casa), sai sem ele
+# e a Ajuda mostra "Sem verificação"; o script sai da imagem depois
+COPY scripts/manifesto-build.mjs scripts/manifesto-build.mjs
+RUN --mount=type=secret,id=build_key \
+    node scripts/manifesto-build.mjs /app /run/secrets/build_key "$ERGON_BUILD" && rm -rf /app/scripts
 USER node
 EXPOSE 8787 8788
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

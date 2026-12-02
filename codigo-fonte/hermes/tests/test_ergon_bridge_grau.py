@@ -36,6 +36,10 @@ check("apagar comum segue a regra de escrita (vai para a lixeira)", b._mcp_gate(
 so_leitura = {"who": "x", "mcp": {"ligado": True, "escrita": [], "tipos": {}}}
 check("aplicativo só de consulta: ler senha é barrado", (b._mcp_gate("mcp__cofre__get_password", so_leitura, {}) or {}).get("action") == "block")
 check("transferir arquivo não é dinheiro", b._mcp_grau("transfer_file") is None)
+limpo = {"who": "x", "mcp": {"ligado": True, "escrita": ["banco"], "tipos": {}, "fora": ["banco"]}}
+r = b._mcp_gate("mcp__banco__list_payments", limpo, {})
+check("modo limpo: o aplicativo da pessoa fica de fora, até na consulta", r and r["action"] == "block" and "modo limpo" in r["message"], str(r))
+check("modo limpo: os outros seguem", b._mcp_gate("mcp__drive__list_files", limpo, {}) is None)
 
 print("TUDO OK" if ok else "HÁ FALHAS")
 sys.exit(0 if ok else 1)

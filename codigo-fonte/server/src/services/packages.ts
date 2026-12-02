@@ -4,6 +4,7 @@
  * credencial. Desfazer devolve exatamente o que o pacote mudou; conversas, tarefas e rotinas da pessoa ficam.
  */
 import type { Db } from '../db/db.ts';
+import { modoLimpo } from './modo-limpo.ts';
 import { HttpError, id, now } from '../lib/util.ts';
 import type { AgentLimits } from './capacity.ts';
 import { archiveAgent } from './capacity.ts';
@@ -51,7 +52,8 @@ export class Packages {
     }
   }
   private activeSkin(ws: string): Row | undefined {
-    return this.db.get<Row>("SELECT * FROM installed_packages WHERE workspace_id = ? AND kind = 'skin' AND status = 'active'", ws);
+    // rc.51: no modo limpo, só os pacotes verificados se aplicam (os outros ficam instalados, só param)
+    return this.db.get<Row>("SELECT * FROM installed_packages WHERE workspace_id = ? AND kind = 'skin' AND status = 'active' AND (verified = 1 OR ? = 0)", ws, modoLimpo(this.db) ? 1 : 0);
   }
 
   /** Prévia: o que muda, se é verificado, se esta versão instala. Nada é gravado. */
@@ -162,7 +164,7 @@ export class Packages {
       const data = (JSON.parse(sk.data) as PackageData).skin;
       if (data) skin = { data, characters: data.characters.flatMap((c, index) => this.agentsOf(ws, { charKey: c.charKey }).map((a) => ({ agentId: a.id, index }))) };
     }
-    const rows = this.db.all<Row>("SELECT id, kind, data FROM installed_packages WHERE workspace_id = ? AND status = 'active' AND kind IN ('city-theme','fx','pet') ORDER BY installed_at", ws);
+    const rows = this.db.all<Row>("SELECT id, kind, data FROM installed_packages WHERE workspace_id = ? AND status = 'active' AND kind IN ('city-theme','fx','pet') AND (verified = 1 OR ? = 0) ORDER BY installed_at", ws, modoLimpo(this.db) ? 1 : 0);
     let theme: PackageData['theme'] | null = null;
     const effects: Array<{ agentId: string; effect: string; color: string; intensity: number }> = [];
     const pets: Array<{ agentId: string; species: string; color: string }> = [];

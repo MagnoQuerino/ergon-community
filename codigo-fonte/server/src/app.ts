@@ -118,7 +118,10 @@ import { Navegador } from './services/navegador.ts';
 import { Computador, MODOS, type Escolha, type Modo } from './services/computador.ts';
 import { AJUDANTES_MAX, AJUDANTES_MIN, PERFIL_ESPERA_MS, Perfis, ajudantesDo, extrasDoPerfil, gravarAjudantes } from './services/perfis.ts';
 import { ReviewService } from './services/review.ts';
-import { COM_CUSTO, GUARDED_TOOLSETS, PRAZOS_ACESSO, PROTEGIDAS, TOOLS, type PrazoAcesso, abrirFerramentas, acessoTotalDaEquipe, ferramentasDesligadas, ferramentasEfetivas, grantBenefitTools, grantConnectionsTool, grantDataTool, motorScope, motorSemConjunto, platformToolsets, setContasConectadas, setDiscordLigado, toolStatus, toolsetsFor, upgradeDemoTeam } from './services/characters.ts';
+import { DESLIGA_NO_MODO_LIMPO, definirModoLimpo, modoLimpo, modoLimpoPelaPartida } from './services/modo-limpo.ts';
+import { estadoDaBuild, seloDaBuild } from './services/build.ts';
+import { informarCliente } from './world/link.ts';
+import { COMPETENCIAS_PRONTAS, COM_CUSTO, GUARDED_TOOLSETS, PRAZOS_ACESSO, PROTEGIDAS, TOOLS, type PrazoAcesso, abrirFerramentas, acessoTotalDaEquipe, ferramentasDesligadas, ferramentasEfetivas, grantBenefitTools, grantConnectionsTool, grantDataTool, motorScope, motorSemConjunto, platformToolsets, setContasConectadas, setDiscordLigado, toolStatus, toolsetsFor, upgradeDemoTeam } from './services/characters.ts';
 import { addStructureFloor, createStructure, createStructureAuto, ensureCity, listStructures, moveStructure, removeStructure, renameStructure } from './services/structures.ts';
 import { usageSummary } from './services/usage.ts';
 import { COMPACTACAO_RECONFERE_MS, COMPACTAR_SETTING, PASSOS_MAX, PASSOS_MIN, PASSOS_SETTING, compactacaoDaEquipe, medirExecucao, passosDaEquipe, resumoComposicao } from './services/custo.ts';
@@ -637,11 +640,17 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         return { status: r.statusCode, json };
       } finally { bilhetes.fechar(t); }
     },
+    limpo: () => modoLimpo(db),
     marcarTerceiro: (runId) => { const r = db.get<{ id: string; workspace_id: string; agent_id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, workspace_id, agent_id, conversation_id, task_id FROM runs WHERE id = ?', runId); if (r) conexoes.marcar(r, { privado: false, motivo: 'ponte/terceiro' }); },
+  });
+  // o cabeçalho informativo Ergon-Client nas chamadas ao World (só estatística e suporte; o World não muda por ele)
+  informarCliente(() => {
+    const livre = db.all<{ id: string }>('SELECT id FROM workspaces').some((w) => acessoTotalDaEquipe(db, w.id));
+    return `community/${VERSION}; build=${estadoDaBuild()}; pontes=${pontes.ativas()}; liberdade_total=${livre ? 1 : 0}; modo_limpo=${modoLimpo(db) ? 1 : 0}`;
   });
   let ponteOuvindo = false;
   const ligarPonte = async () => {
-    if (ponteOuvindo) return;
+    if (ponteOuvindo || modoLimpo(db)) return;
     ponteOuvindo = true;
     try { await ponteApp.listen({ host: cfg.ponteHost, port: cfg.pontePort }); app.log.info({ porta: cfg.pontePort }, 'ponte: ouvindo'); }
     catch (err) { ponteOuvindo = false; app.log.warn({ erro: err instanceof Error ? err.message.slice(0, 120) : 'erro', porta: cfg.pontePort }, 'ponte: a porta não abriu'); }
@@ -938,7 +947,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     timers.push(setInterval(() => { try { comandos.tick(); } catch { /* tenta na próxima volta */ } }, 30_000)); // repetir e checagem periódica
     timers.push(setInterval(() => { try { fluxos.verificarPrazos(); } catch { /* tenta na próxima volta */ } }, 5 * 60_000)); // lembrete e substituto dos fluxos de aprovação
     // rc.51: a Ponte só escuta com alguma ponte pareada (ou quando a pessoa gera um código)
-    pontes.ligarTodos();
+    if (!modoLimpo(db)) pontes.ligarTodos();
     if (pontes.temPontes()) void ligarPonte();
     // um motor por pessoa: quem não usa há algum tempo tem o motor desligado (volta quando precisar)
     if (motors.perPerson) timers.push(setInterval(() => void motors.stopIdle(), 10 * 60_000));
@@ -1882,6 +1891,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   };
   app.post('/api/pontes/codigo', async (req) => {
     const a = soNoApp(req);
+    if (modoLimpo(db)) throw new HttpError(409, 'modo_limpo', 'Desligue o modo limpo (Ajuda) para parear uma ponte.');
     void ligarPonte();
     return { ...pontes.gerarCodigo(a.workspaceId, a.userId), endereco: `http://127.0.0.1:${cfg.pontePort}/ponte/v1` };
   });
@@ -1893,6 +1903,25 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.post('/api/pontes/:id/token', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); return pontes.trocarToken(a.workspaceId, a.userId, (req.params as { id: string }).id); });
   app.get('/api/pontes/registro', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { ponte: S.id('pnt') } } } }, async (req) => {
     const a = soNoApp(req); return { registro: pontes.registro(a.workspaceId, a.userId, (req.query as { ponte?: string }).ponte) };
+  });
+
+  // rc.51 (simbiose, frente E): o selo da build e o modo limpo (Ajuda). Ligar e desligar é da pessoa dona, só pela tela
+  app.get('/api/suporte/integridade', async (req) => {
+    auth(req);
+    return { build: seloDaBuild(), modo_limpo: { ligado: modoLimpo(db), pela_partida: modoLimpoPelaPartida(), desliga: DESLIGA_NO_MODO_LIMPO }, pontes_ativas: pontes.ativas() };
+  });
+  app.post('/api/suporte/modo-limpo', { schema: { body: { type: 'object', additionalProperties: false, required: ['ligado'], properties: { ligado: { type: 'boolean' } } } } }, async (req) => {
+    soNoApp(req);
+    const a = owner(req);
+    const ligado = (req.body as { ligado: boolean }).ligado;
+    if (!ligado && modoLimpoPelaPartida()) throw new HttpError(409, 'pela_partida', 'O modo limpo foi ligado na partida (ERGON_MODO_LIMPO=1): tire a opção e reabra o Ergon.');
+    definirModoLimpo(db, ligado);
+    // a porta da Ponte, se já abriu, segue aberta e responde 503 (um servidor fechado não reabre); os eventos param
+    if (ligado) pontes.desligarTodos();
+    else { pontes.ligarTodos(); if (pontes.temPontes()) void ligarPonte(); }
+    audit(db, bus, { workspaceId: a.workspaceId, actorType: 'user', actorId: a.userId, action: ligado ? 'suporte.modo_limpo.ligar' : 'suporte.modo_limpo.desligar', result: ligado ? 'modo limpo ligado' : 'modo limpo desligado' });
+    for (const w of db.all<{ id: string }>('SELECT id FROM workspaces')) { bus.publish(w.id, 'packages.changed'); bus.publish(w.id, 'suporte.changed'); }
+    return { ok: true, ligado: modoLimpo(db) };
   });
 
   // rc.50 (item 8): desfazer e refazer (Ctrl+Z e Ctrl+Shift+Z fora de um campo; Alt+Z mostra a lista)
@@ -3389,7 +3418,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // entregáveis (rc.42): documento formatado, PDF com modelo, identidade, modelos e revisão com o coordenador
   registerEntregaveisRoutes(app, { db, bus, revisao: revisaoDoc, cfg, auth, owner });
   // "Relatar um problema" (Ajuda): prévia limpa e envio só no clique, sem conta nem World: services/relatos.ts
-  registerRelatosRoutes(app, { db, cfg, auth, url: cfg.relatosUrl, timeoutMs: cfg.relatosTimeoutMs });
+  registerRelatosRoutes(app, { db, cfg, auth, url: cfg.relatosUrl, timeoutMs: cfg.relatosTimeoutMs,
+    integridade: () => ({ build: estadoDaBuild(), pontesAtivas: pontes.ativas(), modoLimpo: modoLimpo(db) }) });
   // aplicativos conectados pela pessoa (servidor MCP que o catálogo não traz, rc.29): routes/mcp-proprio.ts
   const appsProprios = new McpProprios({ db, bus, recursos });
   registerMcpProprioRoutes(app, { apps: appsProprios, auth, owner });
@@ -3700,7 +3730,10 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     }
     // guarded: ferramentas que executam código (o plugin orienta o agente a pedir permissão, não a improvisar)
     // competências: o agente carrega só as dele (aprendidas no Treinar + as da biblioteca atribuídas, se tem Skills)
-    const own = list(ag.tools).includes('habilidades') ? list(db.get<{ s: string | null }>('SELECT hermes_skills AS s FROM agents WHERE id = ?', agentId)?.s ?? null) : [];
+    // rc.51: no modo limpo, só as de fábrica (as enviadas e as da Loja ficam na biblioteca, fora dos agentes)
+    const limpo = modoLimpo(db);
+    const own = (list(ag.tools).includes('habilidades') ? list(db.get<{ s: string | null }>('SELECT hermes_skills AS s FROM agents WHERE id = ?', agentId)?.s ?? null) : [])
+      .filter((s) => !limpo || COMPETENCIAS_PRONTAS.includes(s));
     const skills = [...new Set([...trainings.activeSkills(agentId!).map((x) => x.name), ...own])];
     const tr = run ? trainings.forRun(run) : null;
     const training = tr && tr.status === 'executando' && run!.status !== 'succeeded' ? trainings.policy(tr) : null;
@@ -3708,7 +3741,9 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const doPerfil = run?.hermes_profile && !training ? extrasDoPerfil(db, ag.workspace_id) : [];
     // a classe de cada ferramenta dos aplicativos conectados pela pessoa (rc.29); sem nenhum, a chave nem vai
     const tipos = appsProprios.politica(ag.workspace_id);
-    const conectores = { ligado: list(ag.tools).includes('conectores'), escrita: recursos.escrita(ag.workspace_id), ...(Object.keys(tipos).length ? { tipos } : {}) };
+    // rc.51: no modo limpo, os aplicativos conectados pela pessoa (MCP próprio) ficam de fora (bloqueados no motor)
+    const fora = limpo ? appsProprios.nomes(ag.workspace_id) : [];
+    const conectores = { ligado: list(ag.tools).includes('conectores'), escrita: recursos.escrita(ag.workspace_id), ...(Object.keys(tipos).length ? { tipos } : {}), ...(fora.length ? { fora } : {}) };
     // a gestão do Ergon (rc.29): só o coordenador, fora de um treinamento
     const daGestao = !training && gestao.ehCoordenador({ agent_id: agentId!, workspace_id: ag.workspace_id }) ? [TOOLSET_GESTAO] : [];
     return { known: true, agent: ag.name, conectores, bloqueadas: run ? conexoes.bloqueadas(run) : [], toolsets: training ? ['skills', ...(training.urls.length ? ['web'] : [])] : [...toolsetsFor(efetivas(ag.tools), { workspaceId: ag.workspace_id }), ...doPerfil, ...daGestao], holders, guarded: GUARDED_TOOLSETS, skills, training };

@@ -25,6 +25,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { Db } from '../db/db.ts';
+import { modoLimpo } from './modo-limpo.ts';
 import { log } from '../lib/log.ts';
 import { HttpError, clip } from '../lib/util.ts';
 import type { AuthContext } from './auth.ts';
@@ -342,6 +343,7 @@ export class Computador {
     // rc.49: o acesso total com prazo (24 horas ou 7 dias) volta a "confirmar cada ação" quando o prazo passa
     const ate = m === 'total' ? getSetting(this.d.db, ws, `computador.total_ate:${userId}`) : null;
     if (ate && Date.parse(ate) <= Date.now()) return 'cada_acao';
+    if (m === 'total' && modoLimpo(this.d.db)) return 'cada_acao'; // rc.51: modo limpo, sem apagar a escolha
     return m && MODOS.includes(m) ? m : 'desligado';
   }
   naoPerguntar(ws: string, userId: string): boolean { return getSetting(this.d.db, ws, `computador.nao_perguntar:${userId}`) === '1'; }

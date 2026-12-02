@@ -11,7 +11,7 @@ export const ROTULO_CATEGORIA = {
 } as const satisfies Record<Categoria, Chave>;
 /** O que entra com "Incluir dados técnicos" (as chaves fixas do servidor, na mesma ordem). */
 export const DADOS_TECNICOS = ['ajuda.relato.dado.versaoMotor', 'ajuda.relato.dado.motorAtivo', 'ajuda.relato.dado.idioma', 'ajuda.relato.dado.codigosErro',
-  'ajuda.relato.dado.memoriaMb', 'ajuda.relato.dado.arquitetura'] as const satisfies readonly Chave[];
+  'ajuda.relato.dado.memoriaMb', 'ajuda.relato.dado.arquitetura', 'ajuda.relato.dado.build', 'ajuda.relato.dado.pontesAtivas', 'ajuda.relato.dado.modoLimpo'] as const satisfies readonly Chave[];
 export const LIMITES = { titulo: [5, 120], descricao: [10, 4000], passos: [0, 2000], esperado: [0, 1000] } as const;
 
 export interface FormRelato { categoria: Categoria | ''; titulo: string; descricao: string; passos: string; esperado: string; dadosTecnicos: boolean }

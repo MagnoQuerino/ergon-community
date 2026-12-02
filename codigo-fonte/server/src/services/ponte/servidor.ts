@@ -27,6 +27,8 @@ export interface DepsServidorPonte {
   marcarTerceiro: (runId: string) => void;
   /** os nomes pelos quais a ponte pode ser chamada (Host): 127.0.0.1 e localhost na porta da ponte */
   hosts: readonly string[];
+  /** modo limpo (Ajuda): as pontes param, sem apagar nada; só o compat responde (e diz por quê) */
+  limpo: () => boolean;
 }
 
 const RESULTADO = (s: number) => (s < 300 ? 'ok' : `erro ${s}`);
@@ -40,6 +42,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     const host = String(req.headers.host ?? '').toLowerCase();
     if (!d.hosts.includes(host)) throw new HttpError(403, 'host', 'Endereço não permitido para a Ponte.');
     if (req.headers.origin) throw new HttpError(403, 'origem', 'A Ponte não atende páginas da web.');
+    if (d.limpo() && req.url.split('?')[0] !== '/ponte/v1/compat') throw new HttpError(503, 'modo_limpo', 'O Ergon está no modo limpo (testar sem pontes e mods): as pontes voltam quando a pessoa desligar o modo limpo em Ajuda.');
   });
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
@@ -68,7 +71,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   };
 
   app.get('/ponte/v1/compat', async () => ({
-    api: 'ponte', versao: 1,
+    api: 'ponte', versao: 1, modo_limpo: d.limpo(),
     faces: { rest: true, eventos: true, sse: true, websocket: false, mcp: false, openai: false, webhooks: false },
     recursos: ['parear', 'estado', 'eventos', 'falar', 'cards', 'cartoes', 'rotinas', 'desfazer'],
   }));
