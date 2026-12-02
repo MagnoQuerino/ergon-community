@@ -15,7 +15,7 @@ import { deriveThemeColors, type SkinData } from './skin.ts';
 export type ModoDaCidade = 'dia' | 'noite';
 export interface AjusteDeCor {
   /** etiqueta (papiro), espera (o laranja de "esperando você"), contorno (o texto da etiqueta) ou retrato (cor de agente) */
-  onde: 'etiqueta' | 'espera' | 'contorno' | 'retrato';
+  onde: 'etiqueta' | 'espera' | 'contorno' | 'retrato' | 'tema-plataforma';
   de: string;
   para: string;
   tema?: ModoDaCidade;

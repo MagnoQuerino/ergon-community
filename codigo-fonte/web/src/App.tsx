@@ -7,6 +7,7 @@ import { FolhaDeAtalhos } from './views/AtalhosPanel.tsx';
 import { api, errMsg, setCsrf, setGuard } from './lib/api.ts';
 import { startActivity } from './lib/activity.ts';
 import { THEME_ICON, THEME_NEXT, rotuloDoTema, setThemeMode, useTheme } from './lib/theme.ts';
+import { ligarTemaDaPlataforma } from './lib/tema-plataforma.ts';
 import { fmtCompacto, fmtDataHora, fmtHora, fmtMoeda, fmtNumero, tn, useIdioma, useT } from './i18n/index.ts';
 import { clearResourceCache, prefetchResources, startLive, useLiveStatus, useResource } from './lib/live.ts';
 import type { AppState, AuthState, Me, Usage, VersionInfo, View } from './lib/types.ts';
@@ -132,6 +133,9 @@ export function App() {
     });
     return () => setGuard(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // rc.51: o tema da plataforma (da empresa ou da pessoa) entra depois da entrada
+  useEffect(() => { if (auth.state === 'in') ligarTemaDaPlataforma(); }, [auth.state]);
 
   // tela trancada não guarda os dados das telas na memória da interface
   useEffect(() => { if (locked) clearResourceCache(); }, [locked]);

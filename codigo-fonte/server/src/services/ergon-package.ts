@@ -25,13 +25,14 @@ import crypto from 'node:crypto';
 import { validateBlueprint, type Blueprint } from '../../../shared/blueprint.ts';
 import { validateSkin, type SkinData } from '../../../shared/skin.ts';
 import { legibilizarPacote, type AjusteDeCor } from '../../../shared/legibilidade.ts';
+import { validarTemaPlataforma, type TemaPlataforma } from '../../../shared/tema-plataforma.ts';
 import { readZip } from '../lib/zip.ts';
 
-export const PACKAGE_KINDS = ['city-theme', 'skin', 'building-pack', 'character-look', 'clothing', 'accessory', 'fx', 'pet', 'team-blueprint', 'routine-blueprint', 'skill', 'plugin'] as const;
+export const PACKAGE_KINDS = ['city-theme', 'skin', 'building-pack', 'character-look', 'clothing', 'accessory', 'fx', 'pet', 'team-blueprint', 'routine-blueprint', 'skill', 'plugin', 'tema-plataforma'] as const;
 type PackageKind = typeof PACKAGE_KINDS[number];
 const EXEC_KINDS = new Set<PackageKind>(['skill', 'plugin']);
 /** tipos que esta versão instala (o resto valida, mas fica para versões seguintes) */
-export const INSTALLABLE = new Set<PackageKind>(['city-theme', 'skin', 'character-look', 'fx', 'pet', 'team-blueprint']);
+export const INSTALLABLE = new Set<PackageKind>(['city-theme', 'skin', 'character-look', 'fx', 'pet', 'team-blueprint', 'tema-plataforma']);
 
 const LIMITS = { bytes: 20 * 1024 * 1024, entries: 200, total: 40 * 1024 * 1024, ratio: 100, imagePx: 1024, depth: 4 };
 const EXT = /\.(json|png|webp)$/;
@@ -62,6 +63,8 @@ export interface PackageData {
   blueprint?: Blueprint;
   /** skin da cidade (shared/skin.ts): paleta, arquitetura, roupas, decoração e até 10 personagens */
   skin?: SkinData;
+  /** rc.51: tema da plataforma (cores da interface, fonte do texto, densidade); a marca não muda */
+  tema?: TemaPlataforma;
 }
 export interface ValidatedPackage {
   manifest: Manifest; data: PackageData; assets: Record<string, Buffer>; verified: boolean; keyId: string | null; sha256: string; installable: boolean;
@@ -134,6 +137,10 @@ function checkData(kind: PackageKind, d: Record<string, unknown>, e: string[]) {
     only(['skin']);
     const v = validateSkin(d.skin);
     if (!v.ok) e.push(...v.errors.slice(0, 12));
+  } else if (kind === 'tema-plataforma') {
+    only(['tema']);
+    const v = validarTemaPlataforma(d.tema);
+    if (!v.ok) e.push(...v.erros.slice(0, 12));
   } else if (kind === 'team-blueprint') {
     only(['blueprint']);
     const v = validateBlueprint(d.blueprint);
@@ -226,6 +233,10 @@ export function validatePackage(buf: Buffer, officialKeys: Record<string, string
   // cores ilegíveis (etiquetas da Cidade, contorno do tema, cor de agente sem letra que se leia) não recusam o pacote:
   // são corrigidas aqui, e a prévia da loja avisa (decisão 13). Só depois de verificada a assinatura (ela cobre o original)
   const leg = EXEC_KINDS.has(m.kind) ? { data, ajustes: [] as AjusteDeCor[] } : legibilizarPacote(data);
+  if (m.kind === 'tema-plataforma' && data.tema) {
+    const t = validarTemaPlataforma(data.tema);
+    if (t.ok) { leg.data = { ...leg.data, tema: t.tema }; leg.ajustes.push(...t.ajustes.map((a): AjusteDeCor => ({ onde: 'tema-plataforma', de: a.antes, para: a.depois, quem: `${a.modo} · ${a.cor} sobre ${a.sobre}` }))); }
+  }
   return { manifest: m, data: leg.data, assets, verified, keyId, sha256: crypto.createHash('sha256').update(buf).digest('hex'), installable: INSTALLABLE.has(m.kind), legibilidade: leg.ajustes };
 }
 

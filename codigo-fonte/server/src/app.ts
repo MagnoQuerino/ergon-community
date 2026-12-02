@@ -68,6 +68,9 @@ import { Recursos } from './services/recursos.ts';
 import { TETO_TEXTO, Transcricoes, ehAudio, foraDoTeto } from './services/transcricoes.ts';
 import { throttle, verifyTotp } from './security/factors.ts';
 import { selarCard } from './services/conexoes/marca.ts';
+import crypto from 'node:crypto';
+import { buildPackage } from './services/ergon-package.ts';
+import { temaDaEmpresa, validarTemaPlataforma, type TemaPlataforma } from '../../shared/tema-plataforma.ts';
 import { BUILD, UpdateCheck, VERSION, anterioresParaVoltar, newer } from './version.ts';
 import { HermesVaultKeeper, type WorldRecoveryHooks, SESSION_DAYS_LOCKED, SESSION_DAYS_OPEN, applyLockChoice, canonicalHostHook, finishPasswordLogin, idleMinutes, protectInstance, registerSecurityRoutes, rpConfig, sessionDays } from './services/security.ts';
 import { Bus, audit } from './services/bus.ts';
@@ -4224,6 +4227,59 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.post('/api/packages/install', ergonBody, async (req) => { const a = owner(req); return packages.install(a.workspaceId, a.userId, req.body as Buffer); });
   app.delete('/api/packages/:id', { schema: { params: idParams('pkg') } }, async (req) => { const a = owner(req); packages.uninstall(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
   // editor simples: monta um .ergon (efeito, pet ou tema) para ver na cidade, baixar e publicar; mesma validação da instalação
+
+  // rc.51: tema da plataforma (Configurações › Aparência). O da empresa é um pacote .ergon (quem administra instala; Desfazer
+  // em Pacotes); o pessoal fica na conta da pessoa, se quem administra deixar. A marca (nome, logo, fonte) não muda.
+  const TEMA_PESSOAL = (u: string) => `aparencia.tema:${u}`;
+  const pessoalPermitido = (ws: string) => getSetting(db, ws, 'aparencia.pessoal') !== '0';
+  const lerPessoal = (ws: string, u: string): TemaPlataforma | null => { try { const t = JSON.parse(getSetting(db, ws, TEMA_PESSOAL(u)) ?? 'null'); const v = t ? validarTemaPlataforma(t) : null; return v?.ok ? v.tema : null; } catch { return null; } };
+  const corpoTema = { type: 'object', additionalProperties: true, maxProperties: 12 } as const;
+  app.get('/api/aparencia', async (req) => {
+    const a = auth(req);
+    const empresa = packages.temaDaPlataforma(a.workspaceId);
+    const permitido = pessoalPermitido(a.workspaceId);
+    return { empresa: empresa ? { id: empresa.id, titulo: empresa.titulo, tema: empresa.tema } : null, pessoal: permitido ? lerPessoal(a.workspaceId, a.userId) : null, pessoalPermitido: permitido, podeAdministrar: a.role === 'owner' };
+  });
+  app.put('/api/aparencia/pessoal', { schema: { body: { type: 'object', additionalProperties: false, required: ['tema'], properties: { tema: { anyOf: [corpoTema, { type: 'null' }] } } } } }, async (req) => {
+    const a = auth(req);
+    if (!pessoalPermitido(a.workspaceId)) throw new HttpError(403, 'aparencia_da_empresa', 'Quem administra definiu a aparência para todos.');
+    const t = (req.body as { tema: unknown }).tema;
+    if (t === null) { setSetting(db, a.workspaceId, TEMA_PESSOAL(a.userId), 'null'); return { tema: null, ajustes: [] }; }
+    const v = validarTemaPlataforma(t);
+    if (!v.ok) throw new HttpError(400, 'tema', v.erros.join('; '));
+    setSetting(db, a.workspaceId, TEMA_PESSOAL(a.userId), JSON.stringify(v.tema));
+    return { tema: v.tema, ajustes: v.ajustes };
+  });
+  app.post('/api/aparencia/da-empresa', { schema: { body: { type: 'object', additionalProperties: false, required: ['cores'], properties: { cores: { type: 'array', minItems: 1, maxItems: 3, items: S.str(7, 7) }, nome: S.str(60) } } } }, async (req) => {
+    auth(req);
+    const b = req.body as { cores: string[]; nome?: string };
+    if (!b.cores.every((c) => /^#[0-9a-fA-F]{6}$/.test(c))) throw new HttpError(400, 'cores', 'Use cores #rrggbb.');
+    return { tema: temaDaEmpresa(b.cores, b.nome) };
+  });
+  const pacoteDoTema = (t: TemaPlataforma, nome: string) => buildPackage({ package_id: `local.ergon.tema-${crypto.randomBytes(4).toString('hex')}`, version: '1.0.0', title: nome.slice(0, 80) || 'Tema',
+    summary: 'Tema da plataforma', creator_id: 'local', license: 'CC-BY-4.0', ergon: { min: '0.2.0' }, kind: 'tema-plataforma' }, { tema: t });
+  app.put('/api/aparencia/empresa', { schema: { body: { type: 'object', additionalProperties: false, required: ['tema'], properties: { tema: corpoTema, pessoal: { type: 'boolean' } } } } }, async (req) => {
+    const a = owner(req);
+    const b = req.body as { tema: unknown; pessoal?: boolean };
+    const v = validarTemaPlataforma(b.tema);
+    if (!v.ok) throw new HttpError(400, 'tema', v.erros.join('; '));
+    const r = packages.install(a.workspaceId, a.userId, await pacoteDoTema(v.tema, v.tema.nome ?? 'Tema da empresa'));
+    if (b.pessoal !== undefined) setSetting(db, a.workspaceId, 'aparencia.pessoal', b.pessoal ? '1' : '0');
+    return { id: r.id, tema: v.tema, ajustes: v.ajustes };
+  });
+  app.put('/api/aparencia/permissao', { schema: { body: { type: 'object', additionalProperties: false, required: ['pessoal'], properties: { pessoal: { type: 'boolean' } } } } }, async (req) => {
+    const a = owner(req);
+    setSetting(db, a.workspaceId, 'aparencia.pessoal', (req.body as { pessoal: boolean }).pessoal ? '1' : '0');
+    bus.publish(a.workspaceId, 'aparencia.changed', {});
+    return { pessoal: (req.body as { pessoal: boolean }).pessoal };
+  });
+  app.post('/api/aparencia/exportar', { schema: { body: { type: 'object', additionalProperties: false, required: ['tema'], properties: { tema: corpoTema } } } }, async (req, reply) => {
+    auth(req);
+    const v = validarTemaPlataforma((req.body as { tema: unknown }).tema);
+    if (!v.ok) throw new HttpError(400, 'tema', v.erros.join('; '));
+    const buf = await pacoteDoTema(v.tema, v.tema.nome ?? 'Tema');
+    return reply.header('content-type', 'application/x-ergon').header('content-disposition', 'attachment; filename="tema.ergon"').send(buf);
+  });
 
   // cliente do Ergon World (server/src/world): sem o endereço do World, só o estado -----------------------------
   app.get('/api/distribution', async () => ({ distribution: cfg.distribution, world: world?.status() ?? { available: false } }));
