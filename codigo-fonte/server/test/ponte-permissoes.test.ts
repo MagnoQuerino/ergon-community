@@ -67,6 +67,18 @@ describe('permissões pela ponte', () => {
     assert.notEqual((await ponte('POST', `/ponte/v1/cartoes/${c2}/decidir`, token, { decisao: 'aprovar', pin: await provar(token, '482915') })).statusCode, 423);
   });
 
+  test('revisão de segurança: id com "?" ou "../" não pula o PIN nem sai da lista de rotas', async () => {
+    const { token } = await parear();
+    const c = pagamento();
+    for (const id of [`${c}%3F`, `${c}%23`, `x%2F..%2F${c.slice(4)}`]) {
+      const r = await ponte('POST', `/ponte/v1/cartoes/${id}/decidir`, token, { decisao: 'aprovar' });
+      assert.equal(r.statusCode, 400, `${id}: ${r.body}`);
+    }
+    assert.equal(h.db.get<{ status: string }>('SELECT status FROM agent_proposals WHERE id = ?', c)!.status, 'proposed', 'o pagamento não saiu');
+    assert.equal((await ponte('POST', '/ponte/v1/rotinas/x%2F..%2F..%2Fworld%2Funlink%23/rodar', token, {})).statusCode, 400);
+    assert.equal((await ponte('POST', '/ponte/v1/cards/tsk_abcdefgh%2F..%2F..%2Fagents%2Fagt_x%2Fdeactivate/comentarios', token, { texto: 'x' })).statusCode, 400);
+  });
+
   test('"Sem PIN": a ponte sem teclado nasce assim, mas só vale depois da senha e da frase no app', async () => {
     const { token, id } = await parear(false);
     const c = pagamento();

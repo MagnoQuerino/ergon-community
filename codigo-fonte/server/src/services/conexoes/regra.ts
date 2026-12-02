@@ -27,12 +27,15 @@
 import type { Risco } from './tipos.ts';
 import type { Nivel } from '../nivel-aprovacoes.ts';
 
-export type Origem = 'pessoa' | 'fora';
+/** rotina (rc.51, Livre ampliado): a rotina que a pessoa criou ou aprovou; no Livre vale como pedido dela, fora dele como 'fora' */
+export type Origem = 'pessoa' | 'fora' | 'rotina';
 export type Decisao = 'direto' | 'confirmar' | 'recusar';
 /** Ajuste da pessoa, por tipo de ação ou por ação: seguir a regra acima, sempre pedir confirmação, ou desligado. */
 export type Ajuste = 'regra' | 'confirmar' | 'desligado';
 
-export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; liberarTudo: boolean; codigoLigado?: boolean; ajuste?: Ajuste; confirmarOrganizar?: boolean; regra?: boolean; sempreConfirma?: boolean; protegida?: boolean; nivel?: Nivel }): Decisao {
+export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; liberarTudo: boolean; codigoLigado?: boolean; ajuste?: Ajuste; confirmarOrganizar?: boolean; regra?: boolean; sempreConfirma?: boolean; protegida?: boolean; nivel?: Nivel;
+  /** rotina: o destino do envio está nas instruções dela (não só no que ela leu) */ destinoDaRotina?: boolean }): Decisao {
+  const origem: 'pessoa' | 'fora' | 'rotina' = x.origem === 'rotina' && x.nivel !== 'livre' ? 'fora' : x.origem;
   // a escolha da pessoa para esta conexão vale acima de tudo, inclusive de "Liberar tudo"
   if (x.ajuste === 'desligado') return 'recusar';
   if (x.ajuste === 'confirmar') return 'confirmar';
@@ -49,14 +52,23 @@ export function decidir(x: { risco: Risco; origem: Origem; leuDeFora: boolean; l
   if (x.nivel === 'restrito') return x.risco === 'ler' || x.regra ? 'direto' : 'confirmar';
   // nível livre: o que a própria pessoa pediu, sem nada de fora lido neste trabalho, vai direto — inclusive com Executar
   // código ligado e inclusive apagar (o que não é sempre-protegido). O resto segue a regra de antes, abaixo
-  if (x.nivel === 'livre' && x.origem === 'pessoa' && !x.leuDeFora) return 'direto';
+  // rc.51 (Livre ampliado, §1.1 e §1.2): o pedido da pessoa e a rotina dela vão direto. Depois de ler conteúdo de fora, o
+  // inofensivo (ler, registrar, organizar: criar card ou tarefa, mover, anotar) segue sem cartão; o que age para fora
+  // (enviar) e apagar pedem — a não ser, na rotina, o envio para um destino que as instruções dela nomeiam. O e-mail
+  // vira tarefa, nunca vira ordem
+  if (x.nivel === 'livre' && (origem === 'pessoa' || origem === 'rotina')) {
+    if (!x.leuDeFora) return 'direto';
+    if (x.risco === 'ler' || x.risco === 'organizar') return 'direto';
+    if (x.risco === 'enviar' && origem === 'rotina' && x.destinoDaRotina) return 'direto';
+    return 'confirmar';
+  }
   // a regra que ela aprovou (o serviço já conferiu tipo, conexão e alcance)
   if (x.regra && x.risco !== 'ler') return 'direto';
   // ler vai direto mesmo com código ligado (16/11: Executar código vem ligado por padrão, com o aviso nos termos de uso; antes,
   // toda leitura pedia confirmação e uma rotina de e-mail pedia 27 cliques). Criar, enviar e apagar seguem confirmando.
   if (x.risco === 'ler') return 'direto';
   if (x.codigoLigado) return 'confirmar';
-  if (x.risco === 'apagar' || x.origem === 'fora') return 'confirmar';
+  if (x.risco === 'apagar' || origem !== 'pessoa') return 'confirmar';
   return x.risco === 'enviar' && x.leuDeFora ? 'confirmar' : 'direto';
 }
 

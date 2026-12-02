@@ -22,11 +22,12 @@ import { lerNivel } from './nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../db/db.ts';
 import { emPt, junto, TEXTOS, type Texto, type Valor } from '../lib/textos.ts';
-import { clip, fold, HttpError, notFound, now } from '../lib/util.ts';
+import { clip, fold, HttpError, id, notFound, now } from '../lib/util.ts';
 import type { AuthContext } from './auth.ts';
 import { audit, type Bus } from './bus.ts';
 import { recordProposals } from './proposals.ts';
 import type { RunRow } from './runs.ts';
+import { TOOLS } from './characters.ts';
 
 export const KIND_GESTAO = 'gestao';
 /** O conjunto de ferramentas do complemento do motor (gestao_listar, gestao_executar): só no perfil do coordenador. */
@@ -408,6 +409,36 @@ export class Gestao {
   resumo(ws: string, agente: string, a: AcaoGestao, p: Params, nota?: string): string { return emPt(this.resumoT(ws, agente, a, p, nota)); }
 
   /** Roda a rota da tela com a sessão desta pessoa e diz o resultado ao coordenador. */
+  /** O pedido de editar um agente liga o controle do computador nele (isso pede a pessoa: senha e prazo, rc.49)? */
+  private ganhaComputador(ws: string, p: Params): boolean {
+    if (!Array.isArray(p.tools) || typeof p.id !== 'string') return false;
+    const tem = this.ferramentasDe(ws, p)?.tools ?? [];
+    return (p.tools as unknown[]).includes('computador') && !tem.includes('computador');
+  }
+  private ferramentasDe(ws: string, p: Params): { nome: string; tools: string[]; skills: string[] } | null {
+    if (typeof p.id !== 'string') return null;
+    const r = this.d.db.get<{ name: string; tools: string | null; hermes_skills: string | null }>('SELECT name, tools, hermes_skills FROM agents WHERE id = ? AND workspace_id = ?', p.id, ws);
+    const lista = (v: string | null) => { try { const x = JSON.parse(v ?? '[]'); return Array.isArray(x) ? x.map(String) : []; } catch { return []; } };
+    return r ? { nome: r.name, tools: lista(r.tools), skills: lista(r.hermes_skills) } : null;
+  }
+  /** O aviso na conversa (sempre) e o registro: quem deu ou tirou o quê, a quem. Ctrl+Z desfaz (desfazer.ts). */
+  private avisarFerramentas(run: RunRow, coord: string, antes: { nome: string; tools: string[]; skills: string[] }, depois: { nome: string; tools: string[]; skills: string[] } | null) {
+    if (!depois) return;
+    const nomeDe = (t: string) => TOOLS[t]?.label ?? t;
+    const deu = [...depois.tools.filter((t) => !antes.tools.includes(t)).map(nomeDe), ...depois.skills.filter((s) => !antes.skills.includes(s))];
+    const tirou = [...antes.tools.filter((t) => !depois.tools.includes(t)).map(nomeDe), ...antes.skills.filter((s) => !depois.skills.includes(s))];
+    if (!deu.length && !tirou.length) return;
+    const partes = [deu.length ? `deu ${deu.join(', ')} a ${depois.nome}` : '', tirou.length ? `tirou ${tirou.join(', ')} de ${depois.nome}` : ''].filter(Boolean);
+    const texto = `${coord} ${partes.join(' e ')}. Ctrl+Z desfaz.`;
+    if (run.conversation_id) {
+      this.d.db.run("INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)",
+        id('msg'), run.workspace_id, run.conversation_id, this.d.db.seal(run.workspace_id, texto), new Date().toISOString());
+      this.d.bus.publish(run.workspace_id, 'messages.changed', { conversationId: run.conversation_id });
+    }
+    audit(this.d.db, this.d.bus, { workspaceId: run.workspace_id, actorType: 'agent', actorId: run.agent_id, action: 'gestao.ferramentas', targetType: 'agent', targetId: depois.nome,
+      evidence: { deu, tirou, run: run.id }, result: texto });
+  }
+
   private async executarRota(ctx: AuthContext, a: AcaoGestao, url: string, corpo: unknown): Promise<RespostaGestao & { json?: unknown; paraPessoa?: string }> {
     let r: { status: number; json: unknown };
     try {
@@ -479,12 +510,19 @@ export class Gestao {
     let aprova = (typeof a.aprova === 'function' ? a.aprova(p) : a.aprova) || (comLinks && !(this.d.linksLivres?.(run) ?? false));
     // rc.50 (item 3), nível livre: pedido da própria pessoa, sem nada de fora lido, numa área do dia a dia, sai sem cartão.
     // Dar ferramentas, trocar o modelo de um agente, segurança, contas, conectores, competências, canais e gastos seguem pedindo
+    // rc.51 (Livre ampliado, §1.3): no Livre, o coordenador dá e tira ferramentas e competências de um colega sem cartão
+    // (aviso na conversa e Ctrl+Z). Continua pedindo: o controle do computador (a senha e o prazo da pessoa), o modelo
+    // (gasto) e as permissões; e tudo depois de ler conteúdo de fora (podeAfrouxar)
+    const ferramentasLivres = a.id === 'agente.editar' && (Array.isArray(p.tools) || Array.isArray(p.hermesSkills))
+      && !Object.keys(p).some((k) => CAMPOS_DE_ACESSO.has(k) && k !== 'tools' && k !== 'hermesSkills') && !this.ganhaComputador(run.workspace_id, naHora);
     if (aprova && !comLinks && lerNivel(this.d.db, run.workspace_id) === 'livre' && AREAS_LIVRES.has(a.area) && !a.afrouxa?.(p)
-      && !Object.keys(p).some((k) => CAMPOS_DE_ACESSO.has(k)) && (this.d.podeAfrouxar?.(run) ?? false) && !(this.d.exigeFluxo?.(run, a.id) ?? false)) aprova = false;
+      && (ferramentasLivres || !Object.keys(p).some((k) => CAMPOS_DE_ACESSO.has(k))) && (this.d.podeAfrouxar?.(run) ?? false) && !(this.d.exigeFluxo?.(run, a.id) ?? false)) aprova = false;
     if (!aprova) {
       if (a.id === 'tarefa.trabalhar' && typeof naHora.id === 'string') this.d.herdar?.(run, naHora.id);
       // comentar num card: a rota vale com a sessão da pessoa, e quem assina o comentário é o agente que pediu
-      const r = await this.executarRota(a.id === 'tarefa.comentar' ? { ...ctx, agenteId: run.agent_id } : ctx, a, m.url, m.corpo);
+      const antesDasFerramentas = ferramentasLivres ? this.ferramentasDe(run.workspace_id, naHora) : null;
+      const r = await this.executarRota(a.id === 'tarefa.comentar' ? { ...ctx, agenteId: run.agent_id } : ferramentasLivres ? { ...ctx, ferramentasPeloCoordenador: true } : ctx, a, m.url, m.corpo);
+      if (r.ok && antesDasFerramentas) this.avisarFerramentas(run, agente, antesDasFerramentas, this.ferramentasDe(run.workspace_id, naHora));
       const criado = a.id === 'tarefa.criar' && r.ok ? (r.json as { id?: unknown } | null)?.id : undefined;
       if (typeof criado === 'string') this.d.herdar?.(run, criado);
       if (r.ok && a.privado) this.d.marcar?.(run, `gestao/${a.id}`);

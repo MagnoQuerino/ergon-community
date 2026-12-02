@@ -339,10 +339,14 @@ describe('rc.50 (item 3): nível livre na gestão', () => {
     assert.ok(JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Jurídico'));
   });
 
-  test('no livre, continua pedindo: dar ferramentas a um agente e o que veio depois de ler conteúdo de fora', async () => {
-    const { sessao, run } = await conversar(coord, 'dê o terminal ao colega');
-    const ferr = await executar(sessao, 'agente.editar', { id: colega, tools: ['terminal'] });
-    assert.notEqual(ferr.status, 'feita', 'dar ferramentas nunca sai direto');
+  test('no livre, ferramentas saem direto com aviso; computador e o que veio depois de conteúdo de fora voltam ao cartão', async () => {
+    const { sessao, run } = await conversar(coord, 'dê a busca na web ao colega');
+    const ferr = await executar(sessao, 'agente.editar', { id: colega, tools: ['web'] });
+    assert.equal(ferr.status, 'feita', ferr.texto);
+    const aviso = h.db.get<{ n: number }>("SELECT COUNT(*) n FROM audit_events WHERE action = 'gestao.ferramentas'");
+    assert.ok((aviso?.n ?? 0) >= 1, 'fica registrado');
+    const comp = await executar(sessao, 'agente.editar', { id: colega, tools: ['web', 'computador'] });
+    assert.notEqual(comp.status, 'feita', 'computador nunca sai direto');
     // conteúdo de fora lido nesta execução: volta ao cartão
     h.conexoes.marcar(h.db.get('SELECT * FROM runs WHERE id = ?', run) as never, { privado: true, motivo: 'teste/email' });
     const depois = await executar(sessao, 'setor.criar', { name: 'Fiscal' });

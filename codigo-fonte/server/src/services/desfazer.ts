@@ -14,9 +14,9 @@ import { id, now } from '../lib/util.ts';
 
 interface Desfazivel {
   /** o tipo do alvo, para a frase da tela */
-  tipo: 'tarefa' | 'rotina';
+  tipo: 'tarefa' | 'rotina' | 'agente';
   /** os campos do corpo da rota → a coluna da tabela (e como voltar ao formato do corpo) */
-  campos: Record<string, { col: string; bool?: boolean }>;
+  campos: Record<string, { col: string; bool?: boolean; json?: boolean }>;
   ler: (db: Db, ws: string, alvo: string) => Record<string, unknown> | undefined;
   nome: (linha: Record<string, unknown>) => string;
 }
@@ -27,6 +27,13 @@ export const DESFAZIVEIS: Record<string, Desfazivel> = {
       completed: { col: 'completed', bool: true }, archived: { col: 'archived', bool: true }, dueOn: { col: 'due_on' } },
     ler: (db, ws, alvo) => db.get('SELECT number, title, description, column_id, agent_id, completed, archived, due_on FROM tasks WHERE id = ? AND workspace_id = ?', alvo, ws),
     nome: (l) => `#${l.number} ${String(l.title ?? '')}`.trim(),
+  },
+  // rc.51 (Livre ampliado): as ferramentas e competências que o coordenador deu ou tirou (Ctrl+Z tira na hora)
+  'PATCH /api/agents/:id': {
+    tipo: 'agente',
+    campos: { tools: { col: 'tools', json: true }, hermesSkills: { col: 'hermes_skills', json: true } },
+    ler: (db, ws, alvo) => db.get('SELECT name, tools, hermes_skills FROM agents WHERE id = ? AND workspace_id = ?', alvo, ws),
+    nome: (l) => String(l.name ?? ''),
   },
   'PATCH /api/routines/:id': {
     tipo: 'rotina',
@@ -50,9 +57,9 @@ export function antesDaRota(db: Db, ws: string, metodo: string, rotaModelo: stri
   for (const [campo, c] of Object.entries(d.campos)) {
     if (!(campo in (corpo as object))) continue;
     const v = linha[c.col];
-    const atual = c.bool ? !!Number(v) : v ?? null;
+    const atual = c.bool ? !!Number(v) : c.json ? (() => { try { return JSON.parse(String(v ?? '[]')) as unknown; } catch { return []; } })() : v ?? null;
     const novo = (corpo as Record<string, unknown>)[campo];
-    if (atual === novo) continue;
+    if (c.json ? JSON.stringify(atual) === JSON.stringify(novo) : atual === novo) continue;
     antes[campo] = atual; depois[campo] = novo;
   }
   if (!Object.keys(antes).length) return null;

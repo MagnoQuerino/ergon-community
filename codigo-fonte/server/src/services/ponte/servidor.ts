@@ -46,6 +46,12 @@ export interface DepsServidorPonte {
   versao?: string;
 }
 
+/**
+ * Todo id que vai para a URL de uma rota do app passa por aqui: só letras e números (revisão de segurança da onda 4: um
+ * "%3F" ou "%2F..%2F" decodificado no id mudava a rota que a ponte chamava e pulava o PIN).
+ */
+export const ID_DA_PONTE = '^[a-z]{3}_[A-Za-z0-9]{8,64}$';
+const PARAMS_ID = { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: ID_DA_PONTE } } } as const;
 const RESULTADO = (s: number) => (s < 300 ? 'ok' : `erro ${s}`);
 const reqId = () => `ponte-${crypto.randomBytes(12).toString('hex')}`;
 
@@ -206,7 +212,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     return { conversa: conv, mensagem: r.messageId, fila: !!r.queued, agente: { id: ag.id, nome: ag.name }, ...(b.esperar ? { resposta: resposta ?? null } : {}) };
   });
 
-  app.get('/ponte/v1/conversas/:id/mensagens', async (req) => {
+  app.get('/ponte/v1/conversas/:id/mensagens', { schema: { params: PARAMS_ID } }, async (req) => {
     const { p, ctx } = quem(req);
     d.pontes.exigir(p, 'conversa');
     const cid = (req.params as { id: string }).id;
@@ -225,7 +231,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   });
 
   app.post('/ponte/v1/cards/:id/comentarios', {
-    schema: { body: { type: 'object', additionalProperties: false, required: ['texto'], properties: { texto: { type: 'string', minLength: 1, maxLength: 240 } } } },
+    schema: { params: PARAMS_ID, body: { type: 'object', additionalProperties: false, required: ['texto'], properties: { texto: { type: 'string', minLength: 1, maxLength: 240 } } } },
   }, async (req) => {
     const { p, ctx } = quem(req);
     d.pontes.exigir(p, 'quadro');
@@ -233,7 +239,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   });
 
   app.post('/ponte/v1/cartoes/:id/decidir', {
-    schema: { body: { type: 'object', additionalProperties: false, required: ['decisao'], properties: { decisao: { enum: ['aprovar', 'recusar'] },
+    schema: { params: PARAMS_ID, body: { type: 'object', additionalProperties: false, required: ['decisao'], properties: { decisao: { enum: ['aprovar', 'recusar'] },
       pin: { type: 'object', additionalProperties: false, required: ['desafio', 'prova'], properties: { desafio: { type: 'string', maxLength: 64 }, prova: { type: 'string', maxLength: 64 } } } } } },
   }, async (req) => {
     const { p, ctx } = quem(req);
@@ -266,14 +272,14 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   });
 
   app.post('/ponte/v1/cartoes/:id/responder', {
-    schema: { body: { type: 'object', additionalProperties: false, required: ['resposta'], properties: { resposta: { type: 'string', minLength: 1, maxLength: 300 } } } },
+    schema: { params: PARAMS_ID, body: { type: 'object', additionalProperties: false, required: ['resposta'], properties: { resposta: { type: 'string', minLength: 1, maxLength: 300 } } } },
   }, async (req) => {
     const { p, ctx } = quem(req);
     d.pontes.exigir(p, 'aprovar');
     return agir(p, ctx, 'acao', 'POST', `/api/proposals/${(req.params as { id: string }).id}/answer`, { answer: (req.body as { resposta: string }).resposta });
   });
 
-  app.post('/ponte/v1/rotinas/:id/rodar', async (req) => {
+  app.post('/ponte/v1/rotinas/:id/rodar', { schema: { params: PARAMS_ID } }, async (req) => {
     const { p, ctx } = quem(req);
     d.pontes.exigir(p, 'rotinas');
     return agir(p, ctx, 'acao', 'POST', `/api/routines/${(req.params as { id: string }).id}/run`, { clientRequestId: reqId() });
@@ -291,7 +297,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   });
   app.get('/ponte/v1/corpo/ferramentas', async (req) => { const { p } = quem(req); d.pontes.exigir(p, 'corpo'); return { ferramentas: d.corpos.ferramentas(p.id) }; });
   app.post('/ponte/v1/corpo/chamadas/:id', {
-    schema: { body: { type: 'object', additionalProperties: false, properties: { resultado: {}, erro: { type: 'string', maxLength: 500 } } } },
+    schema: { params: PARAMS_ID, body: { type: 'object', additionalProperties: false, properties: { resultado: {}, erro: { type: 'string', maxLength: 500 } } } },
   }, async (req) => {
     const { p } = quem(req);
     d.pontes.exigir(p, 'corpo');
@@ -337,7 +343,10 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     const dentro = chave ? abrir<{ t?: number; metodo?: string; caminho?: string; corpo?: unknown; cabecalhos?: Record<string, string> }>(chave, b.k!, b) : null;
     if (!chave || !dentro) throw new HttpError(401, 'selado', 'Envelope que não abre: pareie de novo.');
     if (!dentroDaJanela(dentro.t) || !vistos.novo(String(b.n))) throw new HttpError(401, 'selado', 'Envelope repetido ou fora da hora.');
-    const caminho = String(dentro.caminho ?? '');
+    // o caminho normalizado tem de ser o mesmo que veio (nada de ".." nem "%2F" para sair da Ponte)
+    const bruto = String(dentro.caminho ?? '');
+    let caminho = '';
+    try { const u = new URL(bruto, 'http://ponte'); caminho = u.pathname + u.search === bruto && !/%2f|%2e|%5c|\.\.|\\/i.test(u.pathname) ? bruto : ''; } catch { caminho = ''; }
     const metodo = String(dentro.metodo ?? 'GET').toUpperCase();
     if (!caminho.startsWith('/ponte/v1/') || caminho.startsWith('/ponte/v1/selado') || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo)) throw new HttpError(400, 'caminho', 'Caminho fora da Ponte.');
     const cab = dentro.cabecalhos ?? {};

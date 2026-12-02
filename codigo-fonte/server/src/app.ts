@@ -632,6 +632,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return { id: p.id, tipo: m?.tipo ?? p.kind, titulo: m?.titulo ?? String(p.summary ?? '').split('\n')[0], topicos: m?.topicos ?? [], grau: m?.grau ?? null, criado_em: p.created_at };
   });
   const pontes = new Pontes({ db, bus, pendentes: pendentesDaPonte });
+  const IDP = '[a-z]{3}_[A-Za-z0-9]{8,64}';
+  const ROTAS_DA_PONTE: Array<[string, RegExp]> = [
+    ['POST', /^\/api\/conversations$/], ['POST', new RegExp(`^/api/conversations/${IDP}/messages$`)], ['GET', new RegExp(`^/api/conversations/${IDP}/messages$`)],
+    ['POST', /^\/api\/tasks$/], ['POST', new RegExp(`^/api/tasks/${IDP}/comments$`)],
+    ['POST', new RegExp(`^/api/proposals/${IDP}$`)], ['POST', new RegExp(`^/api/proposals/${IDP}/answer$`)],
+    ['POST', new RegExp(`^/api/routines/${IDP}/run$`)], ['POST', /^\/api\/desfazer$/], ['POST', /^\/api\/refazer$/],
+  ];
   const pinsDaPonte = new PinsDaPonte(db, bus);
   const webhooksDaPonte = new WebhooksDaPonte({ db, bus, limpo: () => modoLimpo(db),
     eventos: (ws, userId, desde, limite) => pontes.eventos(ws, userId, desde, limite), ultimo: (ws, userId) => pontes.eventos(ws, userId, null).proximo });
@@ -647,6 +654,9 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
     pessoa: (ws, userId) => gestao.pessoa({ workspace_id: ws, conversation_id: null }, userId),
     executar: async (ctx, metodo, url, corpo) => {
+      // a lista fechada do que a ponte roda no app (revisão de segurança, onda 4): método + rota exatos, ids só de letras
+      // e números; qualquer outra coisa (inclusive ".." ou "?" disfarçados) não roda com a sessão da pessoa
+      if (!ROTAS_DA_PONTE.some(([m, re]) => m === metodo && re.test(url))) throw new HttpError(400, 'rota', 'A Ponte não faz isso.');
       const t = bilhetes.emitir(ctx);
       try {
         const r = await app.inject({ method: metodo, url, headers: { 'x-ergon-gestao': t, 'x-ergon-ponte': '1', ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}) }, payload: corpo === undefined ? undefined : JSON.stringify(corpo) });
@@ -1648,10 +1658,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   }, async (req) => {
     const a = owner(req);
     const b = req.body as Parameters<typeof updateAgent>[5];
-    // dar a um agente uma ferramenta que executa código pede a senha (confirmação de identidade recente)
-    if (b.tools?.some((t) => TOOLS[t]?.guarded)) {
+    // dar a um agente uma ferramenta que executa código pede a senha (confirmação de identidade recente). rc.51 (Livre
+    // ampliado): o coordenador, no Livre, a pedido da pessoa e sem conteúdo de fora no trabalho, dá sem ela (gestao.ts:
+    // aviso na conversa e Ctrl+Z); o controle do computador nunca passa por esse caminho (pede a senha e o prazo dela)
+    if (b.tools?.length) {
       const held = JSON.parse(db.get<{ tools: string | null }>('SELECT tools FROM agents WHERE id = ? AND workspace_id = ?', (req.params as { id: string }).id, a.workspaceId)?.tools ?? '[]') as string[];
-      if (b.tools.some((t) => TOOLS[t]?.guarded && !held.includes(t))) requireRecentAuth(a);
+      if (a.ferramentasPeloCoordenador && b.tools.includes('computador') && !held.includes('computador')) throw new HttpError(403, 'computador', 'O controle do computador só se liga pela pessoa, com a senha.');
+      if (b.tools.some((t) => TOOLS[t]?.guarded && !held.includes(t)) && !a.ferramentasPeloCoordenador) requireRecentAuth(a);
     }
     if (b.model && !b.provider) throw new HttpError(400, 'provider', 'informe a conta do modelo');
     if (b.model && b.provider) await aiOf(a.workspaceId).assertModel(b.provider, b.model);

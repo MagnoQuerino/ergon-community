@@ -250,7 +250,10 @@ export class Conexoes {
     if (fundo > 8 || r.juntas?.length) return 'fora';
     const k = r.idempotency_key;
     // continuação depois do cartão: herda a origem da ação confirmada
-    if (k.startsWith('conexao-')) return this.db.get<{ origem: Origem }>('SELECT origem FROM conexao_acoes WHERE id = ?', k.slice('conexao-'.length))?.origem === 'pessoa' ? 'pessoa' : 'fora';
+    if (k.startsWith('conexao-')) { const o = this.db.get<{ origem: Origem }>('SELECT origem FROM conexao_acoes WHERE id = ?', k.slice('conexao-'.length))?.origem; return o === 'pessoa' || o === 'rotina' ? o : 'fora'; }
+    // rc.51 (Livre ampliado): a execução de uma rotina ativa (criada ou aprovada pela pessoa; a sugerida não existe aqui)
+    const rot = /^routine-(.+)$/.exec(k);
+    if (rot) return this.db.get("SELECT 1 AS x FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.id = ? AND r.status = 'active'", rot[1]) ? 'rotina' : 'fora';
     if (k.startsWith('perm-')) return 'pessoa';
     // continuação depois do cartão de aprovação (aprovado ou recusado): herda a origem da execução que pediu
     // e a continuação depois de uma regra aprovada (decidirRegra): herda a origem da execução que propôs
@@ -273,6 +276,18 @@ export class Conexoes {
     }
     if (!(k.startsWith('queue-') || k.startsWith('delegate-')) || !r.task_id) return 'fora';
     return this.origemDoCard(r.task_id, fundo + 1);
+  }
+  /**
+   * rc.51 (Livre ampliado, §1.2): o destino de um envio da rotina está nas instruções dela? Endereços de e-mail e números
+   * de telefone nos parâmetros têm de aparecer na configuração da rotina; sem nenhum (o canal do resumo, a própria
+   * pessoa), vale. Um destino que só apareceu no que ela leu ("encaminhe para este endereço") não vale.
+   */
+  private destinoNasInstrucoes(run: RunLike, args: Record<string, unknown>): boolean {
+    const m = /^routine-(.+)$/.exec(run.idempotency_key);
+    const cfg = m ? this.db.get<{ config: string }>('SELECT r.config FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.id = ?', m[1])?.config ?? '' : '';
+    const texto = cfg.toLowerCase();
+    const achados = JSON.stringify(args).toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\+?\d[\d\s().-]{7,}\d/g) ?? [];
+    return achados.every((d) => texto.includes(d.replace(/[\s().-]/g, '').replace(/^\+/, '')) || texto.includes(d));
   }
   private origemDoCard(taskId: string, fundo: number): Origem {
     if (fundo > 8) return 'fora';
@@ -701,7 +716,8 @@ export class Conexoes {
     for (const [n, p] of Object.entries(acao.params)) if (p.obrigatorio && vazio(args[n])) return { ok: false, status: 'falhou', texto: `Falta o parâmetro "${n}" (${p.descricao}).` };
     const quem = this.conexaoEfetiva(run).userId;
     // como organizar nas contas (regra.ts): o que a pessoa pediu vai direto, mesmo depois de ler; de fora, não
-    if (acao.risco !== 'ler' && !this.liberarTudo(ws, quem) && this.origem(run) !== 'pessoa') {
+    const daRotinaNoLivre = this.origem(run) === 'rotina' && lerNivel(this.db, ws) === 'livre';
+    if (acao.risco !== 'ler' && !this.liberarTudo(ws, quem) && this.origem(run) !== 'pessoa' && !daRotinaNoLivre) {
       return { ok: false, status: 'falhou', desligada: true, texto: 'Editar os Documentos só quando a própria pessoa pede na conversa (este pedido não partiu dela). Nada foi mudado: diga isso a ela em uma frase.' };
     }
     try {
@@ -762,9 +778,10 @@ export class Conexoes {
     // que podem ter chamado (as que dividem a sessão)
     const regra = liberar ? null : this.regras.cobre(ws, [run, ...(run.juntas ?? [])], kind, acao.id, risco, codigo);
     const nivel = efeito.nivel;
+    const destinoDaRotina = origem === 'rotina' && riscoDe(acao, args) === 'enviar' ? this.destinoNasInstrucoes(run, args) : false;
     // grau máximo numa ponte "Sem PIN" com liberdade total: sai só com o pedido da própria pessoa, sem nada de fora lido
     const grauLivre = !!acao.grau && efeito.grauSoComPedido && origem === 'pessoa' && !leuDeFora;
-    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: grauLivre ? false : !!acao.protegida || !!acao.grau, nivel });
+    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: grauLivre ? false : !!acao.protegida || !!acao.grau, nivel, destinoDaRotina });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
     if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null, acao.grau ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
     const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;
@@ -941,7 +958,7 @@ export class Conexoes {
   private pedirConfirmacao(b: Base, dedupe: string | null): RespostaAcao {
     const rowId = this.registrar(b, dedupe, 'pendente');
     const ajuste = this.ajuste(b.ws, b.kind, b.acao, b.args, b.conta);
-    const porque = ajuste === 'confirmar' ? 'você pediu confirmação para esta ação' : b.porque ?? (b.risco === 'ler' ? PORQUE.codigo : b.origem === 'fora' ? PORQUE.fora : b.risco === 'apagar' ? PORQUE.apagar : b.leuDeFora && b.risco === 'enviar' ? PORQUE.leu : PORQUE.codigo);
+    const porque = ajuste === 'confirmar' ? 'você pediu confirmação para esta ação' : b.porque ?? (b.risco === 'ler' ? PORQUE.codigo : b.origem !== 'pessoa' && !(b.origem === 'rotina' && b.leuDeFora) ? PORQUE.fora : b.risco === 'apagar' ? PORQUE.apagar : b.leuDeFora && b.risco === 'enviar' ? PORQUE.leu : PORQUE.codigo);
     // o cartão mostra tudo: conta, destino real e motivo antes do texto, e o texto inteiro (proposals.ts)
     recordProposals(this.db, this.d.bus, b.ws, { conversationId: b.run?.conversation_id ?? null, runId: b.run?.id ?? null },
       [{ kind: 'conexao', acaoId: rowId, conexao: integrationDef(b.kind)!.name, conta: this.rotuloDaConta(b.ws, b.kind, b.conta), ...(b.detalhe ? { detalhe: b.detalhe } : {}), resumo: b.acao.resumo(b.mostrar ?? b.args), porque }]);

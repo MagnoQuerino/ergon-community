@@ -23,6 +23,8 @@ export interface AuthContext {
   locked: boolean;
   /** última autenticação forte (login, destrancar, confirmação) */
   authAt: number;
+  /** rc.51 (Livre ampliado): o coordenador dá ou tira ferramentas no nível Livre, a pedido da pessoa (gestao.ts) */
+  ferramentasPeloCoordenador?: boolean;
   /**
    * Só na gestão pelo coordenador (gestao.ts, bilhete de uso único): o agente que pediu a ação. As rotas continuam valendo
    * com a sessão da pessoa; quem assina o que tem autor (um comentário num card) é o agente.
