@@ -9,7 +9,7 @@
  */
 import type { Db } from '../db/db.ts';
 
-type ActivityKind = 'executando' | 'na_fila' | 'aguardando_voce' | 'revisando' | 'aguardando_aprovacao' | 'aguardando_info' | 'treinando';
+type ActivityKind = 'executando' | 'na_fila' | 'aguardando_voce' | 'revisando' | 'aguardando_aprovacao' | 'aguardando_info' | 'treinando' | 'no_corpo';
 
 interface ActivityTag {
   kind: ActivityKind;
@@ -37,6 +37,7 @@ const TITLES: Record<ActivityKind, (n: number | null) => string> = {
   aguardando_aprovacao: (n) => `Apresentando a entrega da tarefa #${n}: esperando a sua aprovação`,
   aguardando_info: (n) => `Tarefa #${n} esperando uma informação`,
   treinando: () => 'Treinando uma competência',
+  no_corpo: () => 'Num corpo, por uma ponte',
 };
 
 const hrefOf = (t: { id: string; board_id: string; audience: string }) =>
@@ -46,6 +47,11 @@ export function cityActivity(db: Db, workspaceId: string): ActivityTag[] {
   const out: ActivityTag[] = [];
   const busy = new Set<string>();
   const push = (t: ActivityTag) => { if (out.length < ACTIVITY_LIMIT) { out.push(t); for (const a of t.agents) busy.add(a); } };
+
+  // rc.51 (corpos): quem ocupa um corpo por uma ponte está fora da cidade (a etiqueta diz onde)
+  for (const c of db.all<{ corpo_agente: string; nome: string }>('SELECT corpo_agente, nome FROM pontes WHERE workspace_id = ? AND corpo_agente IS NOT NULL AND revogada_em IS NULL', workspaceId)) {
+    push({ kind: 'no_corpo', agents: [c.corpo_agente], lead: c.corpo_agente, taskId: null, number: null, label: c.nome.slice(0, 24), title: TITLES.no_corpo(null), href: '#conexoes' });
+  }
 
   // revisões abertas com execução em andamento: autor e revisor juntos, uma etiqueta só
   const reviews = db.all<{ id: string; task_id: string; reviewer_id: string; producer_id: string; number: number; board_id: string; audience: string }>(

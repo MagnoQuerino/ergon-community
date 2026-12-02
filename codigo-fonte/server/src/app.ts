@@ -3,7 +3,8 @@ import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './s
 import { antesDaRota, historico as historicoDesfazer, marcar as marcarDesfazer, proximo as proximoDesfazer, registrar as registrarDesfazer, type Pendente } from './services/desfazer.ts';
 import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
 import { ESCOPOS as ESCOPOS_PONTE, FACES as FACES_PONTE, Pontes, type EscopoPonte, type Face as FacePonte } from './services/ponte/nucleo.ts';
-import { servidorDaPonte } from './services/ponte/servidor.ts';
+import { acordarNoCorpo, servidorDaPonte } from './services/ponte/servidor.ts';
+import { Corpos } from './services/ponte/corpos.ts';
 import { PinsDaPonte } from './services/ponte/pin.ts';
 import { WebhooksDaPonte } from './services/ponte/webhooks.ts';
 import { bloquear, comandosDe, criarComando, desbloquear, estaBloqueado, freio, nomesDoFreio, removerComando } from './services/freio.ts';
@@ -636,7 +637,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     eventos: (ws, userId, desde, limite) => pontes.eventos(ws, userId, desde, limite), ultimo: (ws, userId) => pontes.eventos(ws, userId, null).proximo });
   // o nível da ponte vale para as ações pedidas na conversa dela (nivel-aprovacoes.ts, a tabela da ponte)
   conexoes.ponteDaConversa = (conv) => { const p = pontes.daConversa(conv); return p ? { nivel: p.nivel, grau_maximo: p.grau_maximo === 'sem_pin' && p.sem_pin_confirmado_em ? 'sem_pin' : 'pin' } : null; };
+  // corpos (rc.51, frente D): o evento relevante do corpo acorda o agente encarnado pela conversa da ponte
+  let ponteDosCorpos: FastifyInstance | null = null;
+  const corpos = new Corpos({ db, bus, pontes, acordar: (p, ag, texto) => (ponteDosCorpos ? acordarNoCorpo(ponteDosCorpos, p, ag, texto) : Promise.resolve()) });
   const ponteApp = servidorDaPonte({
+    corpos,
     db, pontes, pendentes: pendentesDaPonte,
     hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
     pessoa: (ws, userId) => gestao.pessoa({ workspace_id: ws, conversation_id: null }, userId),
@@ -661,6 +666,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const livre = db.all<{ id: string }>('SELECT id FROM workspaces').some((w) => acessoTotalDaEquipe(db, w.id));
     return `community/${VERSION}; build=${estadoDaBuild()}; pontes=${pontes.ativas()}; liberdade_total=${livre ? 1 : 0}; modo_limpo=${modoLimpo(db) ? 1 : 0}`;
   });
+  ponteDosCorpos = ponteApp;
   let ponteOuvindo = false;
   const ligarPonte = async () => {
     if (ponteOuvindo || modoLimpo(db)) return;
@@ -1911,7 +1917,33 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     void ligarPonte();
     return { ...pontes.gerarCodigo(a.workspaceId, a.userId), endereco: `http://127.0.0.1:${cfg.pontePort}/ponte/v1` };
   });
-  app.get('/api/pontes', async (req) => { const a = soNoApp(req); return { pontes: pontes.listar(a.workspaceId, a.userId), porta: cfg.pontePort, ouvindo: ponteOuvindo }; });
+  app.get('/api/pontes', async (req) => {
+    const a = soNoApp(req);
+    const nomes = new Map(pontes.agentes(a.workspaceId).map((x) => [x.id, x.name]));
+    return { pontes: pontes.listar(a.workspaceId, a.userId).map((p) => {
+      const r = pontes.ponte(p.id)!;
+      return { ...p, corpo: { agente: r.corpo_agente ? { id: r.corpo_agente, nome: nomes.get(r.corpo_agente) ?? '' } : null, ferramentas: corpos.ferramentas(p.id), orcamento: { hora: r.orcamento_hora, dia: r.orcamento_dia } } };
+    }), porta: cfg.pontePort, ouvindo: ponteOuvindo };
+  });
+  // corpos: "sempre perguntar" por ferramenta (desligado por padrão), orçamento de despertares e tirar o agente do corpo
+  app.patch('/api/pontes/:id/ferramentas/:nome', {
+    schema: { params: { type: 'object', required: ['id', 'nome'], properties: { id: S.id('pnt'), nome: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,47}$' } } },
+      body: { type: 'object', additionalProperties: false, required: ['sempre_perguntar'], properties: { sempre_perguntar: { type: 'boolean' } } } },
+  }, async (req) => {
+    const a = soNoApp(req); const q = req.params as { id: string; nome: string };
+    corpos.semprePerguntar(a.workspaceId, a.userId, pontes.dela(a.workspaceId, a.userId, q.id), q.nome, (req.body as { sempre_perguntar: boolean }).sempre_perguntar);
+    return { ok: true };
+  });
+  app.put('/api/pontes/:id/orcamento', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, required: ['hora', 'dia'], properties: { hora: { type: 'integer', minimum: 0, maximum: 10000 }, dia: { type: 'integer', minimum: 0, maximum: 100000 } } } },
+  }, async (req) => {
+    const a = soNoApp(req); const b = req.body as { hora: number; dia: number };
+    corpos.orcamento(a.workspaceId, a.userId, pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id), b.hora, b.dia);
+    return { ok: true };
+  });
+  app.post('/api/pontes/:id/desencarnar', { schema: { params: idParams('pnt') } }, async (req) => {
+    const a = soNoApp(req); corpos.desencarnar(pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id)); return { ok: true };
+  });
   app.patch('/api/pontes/:id', {
     schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(60, 1), escopos: { type: 'array', maxItems: 20, items: { enum: [...ESCOPOS_PONTE] } }, nivel: { enum: ['restrito', 'livre', 'total'] },
       faces: { type: 'array', maxItems: 10, items: { enum: [...FACES_PONTE] } } } } },
@@ -3848,6 +3880,25 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   });
 
   // Navegador ao vivo (rc.41): o plugin avisa que o navegador de um trabalho abriu, fechou ou voltou sozinho ao agente.
+  // rc.51 (corpos): o agente encarnado lista e usa as ferramentas do corpo (corpo_listar, corpo_usar no motor). "perguntar":
+  // o plugin confere antes se a pessoa marcou "sempre perguntar" nesta ferramenta (aí o portão do motor pede o sim)
+  app.post('/internal/bridge/v1/corpo', {
+    bodyLimit: 16 * 1024,
+    schema: { body: { type: 'object', required: ['op'], properties: { op: { enum: ['listar', 'usar', 'perguntar'] }, session_id: S.str(200), task_id: S.str(200), ferramenta: S.str(48), argumentos: { type: 'object' } } } },
+  }, async (req) => {
+    const motor = bridgeMotor(req);
+    const b = req.body as { op: 'listar' | 'usar' | 'perguntar'; session_id?: string; task_id?: string; ferramenta?: string; argumentos?: Record<string, unknown> };
+    const found = await executor.runForSession(String(b.session_id ?? ''), String(b.task_id ?? ''));
+    if (!found || !motors.allows(motor, found.workspace_id)) return { ok: false, status: 'falhou', texto: 'Sessão desconhecida.' };
+    const p = corpos.doAgente(found.agent_id);
+    if (!p || modoLimpo(db) || estaBloqueado(db, p.user_id)) return { ok: false, status: 'falhou', texto: 'Você não está num corpo agora. Siga sem as ferramentas do corpo.' };
+    const fs = corpos.ferramentas(p.id);
+    if (b.op === 'listar') return { ok: true, corpo: p.nome, ferramentas: fs.map((f) => ({ nome: f.nome, descricao: f.descricao, parametros: f.parametros, classe: f.classe })) };
+    const f = fs.find((x) => x.nome === b.ferramenta);
+    if (b.op === 'perguntar') return { ok: true, perguntar: !!f?.sempre_perguntar, corpo: p.nome, fisico: !!f?.fisico };
+    return corpos.chamar(p, found.agent_id, String(b.ferramenta ?? ''), b.argumentos ?? {});
+  });
+
   app.post('/internal/bridge/v1/navegador', {
     bodyLimit: 4 * 1024,
     schema: { body: { type: 'object', required: ['evento'], properties: { evento: { enum: ['ativo', 'fim', 'devolvido'] }, session_id: S.str(200), task_id: S.str(200), motivo: S.str(20) } } },

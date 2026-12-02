@@ -52,7 +52,7 @@ export type SceneObject = 'board' | 'shelf' | 'npc' | 'conexoes' | 'atividade' |
  * junto, esperando você ou uma informação, treinando. Uma por atividade, no `lead`; some quando o estado muda.
  */
 export interface SceneTag {
-  kind: 'executando' | 'na_fila' | 'aguardando_voce' | 'revisando' | 'aguardando_aprovacao' | 'aguardando_info' | 'treinando';
+  kind: 'executando' | 'na_fila' | 'aguardando_voce' | 'revisando' | 'aguardando_aprovacao' | 'aguardando_info' | 'treinando' | 'no_corpo';
   agents: string[]; lead: string; label: string; title: string;
   /** o card no quadro dele (null: abre o agente) */
   href: string | null;

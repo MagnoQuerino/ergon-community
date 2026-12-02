@@ -228,6 +228,36 @@ paths:
       summary: Rodar uma rotina agora (escopo rotinas)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: ok } }
+  /ponte/v1/corpo/ferramentas:
+    put:
+      summary: Declarar as ferramentas do corpo (escopo corpo); substitui a lista, mantendo o "sempre perguntar" que a pessoa escolheu
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ferramentas], properties: { ferramentas: { type: array, maxItems: 50, items: { type: object, required: [nome], properties: {
+        nome: { type: string, pattern: "^[a-z][a-z0-9_]{0,47}$" }, descricao: { type: string, maxLength: 300 }, parametros: { type: object, description: JSON Schema },
+        classe: { type: string, enum: [leitura, escrita, envio], default: escrita }, fisico: { type: boolean, description: "mexe no mundo físico (a tela destaca)" } } } } } } } } }
+      responses: { "200": { description: as ferramentas como ficaram } }
+    get:
+      summary: As ferramentas declaradas (escopo corpo)
+      responses: { "200": { description: ok } }
+  /ponte/v1/corpo/chamadas/{id}:
+    post:
+      summary: Responder a uma chamada do agente (evento corpo.chamada), uma vez (escopo corpo)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { resultado: {}, erro: { type: string, maxLength: 500 } } } } } }
+      responses: { "200": { description: ok }, "409": { description: já respondida ou expirada (30 s) } }
+  /ponte/v1/corpo/eventos:
+    post:
+      summary: O que aconteceu no corpo (escopo corpo). Só relevante=true acorda o agente encarnado, dentro do orçamento da ponte
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [tipo], properties: { tipo: { type: string, maxLength: 60 }, texto: { type: string, maxLength: 1000 }, relevante: { type: boolean } } } } } }
+      responses: { "200": { description: "{ acordou, motivo: ok | nao_relevante | sem_agente | orcamento }" } }
+  /ponte/v1/corpo/encarnar:
+    post:
+      summary: Um agente ocupa este corpo (um agente, um corpo por vez; escopo corpo)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [agente], properties: { agente: { type: string, description: id ou nome } } } } } }
+      responses: { "200": { description: ok } }
+  /ponte/v1/corpo/desencarnar:
+    post:
+      summary: O agente deixa o corpo (escopo corpo)
+      responses: { "200": { description: ok } }
   /ponte/v1/mcp:
     post:
       summary: Servidor MCP (HTTP "streamable", JSON-RPC 2.0; face mcp)

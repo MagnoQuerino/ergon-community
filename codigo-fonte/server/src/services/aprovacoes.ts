@@ -39,7 +39,8 @@ const CARTAO_DO_ERGON = /^plugin_rule:ergon_(apr_[0-9a-f]{32})$/;
  * pedido inteiro (aplicativo, ferramenta e parâmetros) vem na descrição. A conferência na regra = um envio, como está.
  */
 // rc.51: com a classe de grau máximo na chave (ergon_mcp_pagamento_…), o cartão leva a classe
-const ENVIO_POR_APLICATIVO = /^plugin_rule:ergon_mcp_(?:(pagamento|senha|apagar_de_vez)_)?[0-9a-f]{24}$/;
+// e (corpos) a ferramenta do corpo marcada "sempre perguntar": ergon_corpo_…, o pedido inteiro na descrição
+const ENVIO_POR_APLICATIVO = /^plugin_rule:ergon_(?:mcp_(?:(pagamento|senha|apagar_de_vez)_)?|corpo_)[0-9a-f]{24}$/;
 const ATIVA = (r: Pick<RunRow, 'status'> | null | undefined) => !!r && (r.status === 'running' || r.status === 'waiting_user');
 
 interface Linha {

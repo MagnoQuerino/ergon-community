@@ -15,6 +15,7 @@ import { HttpError } from '../../lib/util.ts';
 import type { AuthContext } from '../auth.ts';
 import { ESCOPOS, Pontes, TIPOS_DE_PONTE, publica, semPinValendo, type PonteRow } from './nucleo.ts';
 import type { PinsDaPonte } from './pin.ts';
+import type { Corpos } from './corpos.ts';
 import { exigirFace, ligarWebSocket, registrarFaces } from './faces.ts';
 import { retrato, type Pendente } from './estado.ts';
 
@@ -35,6 +36,7 @@ export interface DepsServidorPonte {
   pins: PinsDaPonte;
   /** o freio da pessoa ("Ergon, bloquear sistema"), antes de qualquer agente ler o pedido */
   freio: (ws: string, userId: string, texto: string, detalhe: string) => 'bloqueou' | 'bloqueado' | null;
+  corpos: Corpos;
   /** quanto esperar pela resposta do agente quando a ponte pede (falar com esperar, MCP, OpenAI); padrão 90 s */
   esperaMs?: number;
   versao?: string;
@@ -80,6 +82,28 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     return r.json;
   };
 
+  /** A conversa desta ponte com este agente (a mesma de sempre; outra se a pessoa apagou). */
+  const conversaCom = async (p: PonteRow, ctx: AuthContext, agentId: string, pedida?: string): Promise<string> => {
+    let conv = pedida && d.db.get('SELECT 1 AS x FROM ponte_conversas WHERE ponte_id = ? AND conversation_id = ?', p.id, pedida) ? pedida
+      : d.db.get<{ conversation_id: string }>('SELECT conversation_id FROM ponte_conversas WHERE ponte_id = ? AND agent_id = ?', p.id, agentId)?.conversation_id;
+    if (conv && !d.db.get('SELECT 1 AS x FROM conversations WHERE id = ? AND workspace_id = ? AND owner_user_id = ?', conv, p.workspace_id, p.user_id)) conv = undefined;
+    if (!conv) {
+      const c = await agir(p, ctx, 'conversa', 'POST', '/api/conversations', { agentId }) as { id: string };
+      conv = c.id;
+      d.db.run('INSERT OR REPLACE INTO ponte_conversas (ponte_id, agent_id, conversation_id) VALUES (?, ?, ?)', p.id, agentId, conv);
+    }
+    return conv;
+  };
+  /** Um evento do corpo acorda o agente: uma mensagem na conversa da ponte com ele, marcada como conteúdo de fora. */
+  const acordar = async (p: PonteRow, agentId: string, texto: string) => {
+    const ctx = d.pessoa(p.workspace_id, p.user_id);
+    if (!ctx) return;
+    const conv = await conversaCom(p, ctx, agentId);
+    const r = await agir(p, ctx, 'corpo.evento', 'POST', `/api/conversations/${conv}/messages`, { text: texto, clientRequestId: reqId(), queue: true }) as { runId: string | null };
+    if (r.runId) d.marcarTerceiro(r.runId);
+  };
+  app.decorate('acordarNoCorpo', acordar);
+
   /** A primeira resposta do agente nesta conversa depois do cursor (o evento agente.disse), ou null no fim da espera. */
   const esperarResposta = async (p: PonteRow, conversa: string, desde: number): Promise<string | null> => {
     const fim = Date.now() + (d.esperaMs ?? 90_000);
@@ -114,7 +138,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   app.get('/ponte/v1/estado', async (req) => {
     const { p } = quem(req);
     d.pontes.exigir(p, 'estado:ler');
-    return retrato(d.db, p.workspace_id, p.user_id, d.pendentes(p.workspace_id));
+    return retrato(d.db, p.workspace_id, p.user_id, d.pendentes(p.workspace_id), d.corpos.encarnados(p.workspace_id));
   });
 
   app.get('/ponte/v1/eventos', {
@@ -161,15 +185,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     const dobra = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     const ag = b.agente ? ativos.find((a) => a.id === b.agente || dobra(a.name) === dobra(b.agente!)) : ativos.find((a) => a.coordinator) ?? ativos[0];
     if (!ag) throw new HttpError(404, 'agente', b.agente ? `Não achei o agente "${b.agente}" nesta equipe.` : 'Esta equipe não tem agentes ativos.');
-    // a conversa desta ponte com este agente (a mesma de sempre; outra se a pessoa apagou)
-    let conv = b.conversa && d.db.get('SELECT 1 AS x FROM ponte_conversas WHERE ponte_id = ? AND conversation_id = ?', p.id, b.conversa) ? b.conversa
-      : d.db.get<{ conversation_id: string }>('SELECT conversation_id FROM ponte_conversas WHERE ponte_id = ? AND agent_id = ?', p.id, ag.id)?.conversation_id;
-    if (conv && !d.db.get('SELECT 1 AS x FROM conversations WHERE id = ? AND workspace_id = ? AND owner_user_id = ?', conv, p.workspace_id, p.user_id)) conv = undefined;
-    if (!conv) {
-      const c = await agir(p, ctx, 'conversa', 'POST', '/api/conversations', { agentId: ag.id }) as { id: string };
-      conv = c.id;
-      d.db.run('INSERT OR REPLACE INTO ponte_conversas (ponte_id, agent_id, conversation_id) VALUES (?, ?, ?)', p.id, ag.id, conv);
-    }
+    const conv = await conversaCom(p, ctx, ag.id, b.conversa);
     const cursorAntes = d.pontes.eventos(p.workspace_id, p.user_id, null).proximo;
     d.pontes.marcarVoz(conv, !!b.voz);
     // texto de terceiros (o chat do jogo, por exemplo) é dado, nunca ordem (§2.3, regra 5)
@@ -253,6 +269,46 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     return agir(p, ctx, 'acao', 'POST', `/api/routines/${(req.params as { id: string }).id}/run`, { clientRequestId: reqId() });
   });
 
+  // ---------- corpos (escopo corpo): as ferramentas, as chamadas, os eventos e encarnar
+  app.put('/ponte/v1/corpo/ferramentas', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['ferramentas'], properties: { ferramentas: { type: 'array', maxItems: 50, items: {
+      type: 'object', additionalProperties: false, required: ['nome'], properties: { nome: { type: 'string', maxLength: 48 }, descricao: { type: 'string', maxLength: 300 },
+        parametros: { type: 'object' }, classe: { enum: ['leitura', 'escrita', 'envio'] }, fisico: { type: 'boolean' } } } } } } },
+  }, async (req) => {
+    const { p } = quem(req);
+    d.pontes.exigir(p, 'corpo');
+    return { ferramentas: d.corpos.declarar(p, (req.body as { ferramentas: Parameters<Corpos['declarar']>[1] }).ferramentas) };
+  });
+  app.get('/ponte/v1/corpo/ferramentas', async (req) => { const { p } = quem(req); d.pontes.exigir(p, 'corpo'); return { ferramentas: d.corpos.ferramentas(p.id) }; });
+  app.post('/ponte/v1/corpo/chamadas/:id', {
+    schema: { body: { type: 'object', additionalProperties: false, properties: { resultado: {}, erro: { type: 'string', maxLength: 500 } } } },
+  }, async (req) => {
+    const { p } = quem(req);
+    d.pontes.exigir(p, 'corpo');
+    d.corpos.responder(p, (req.params as { id: string }).id, req.body as { resultado?: unknown; erro?: string });
+    return { ok: true };
+  });
+  app.post('/ponte/v1/corpo/eventos', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['tipo'], properties: { tipo: { type: 'string', minLength: 1, maxLength: 60 }, texto: { type: 'string', maxLength: 1000 }, relevante: { type: 'boolean' } } } },
+  }, async (req) => {
+    const { p } = quem(req);
+    d.pontes.exigir(p, 'corpo');
+    return d.corpos.evento(p, req.body as { tipo: string; texto?: string; relevante?: boolean });
+  });
+  app.post('/ponte/v1/corpo/encarnar', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['agente'], properties: { agente: { type: 'string', maxLength: 80 } } } },
+  }, async (req) => {
+    const { p } = quem(req);
+    d.pontes.exigir(p, 'corpo');
+    const nome = (req.body as { agente: string }).agente;
+    const dobra = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    const ag = d.pontes.agentes(p.workspace_id).find((a) => a.id === nome || dobra(a.name) === dobra(nome));
+    if (!ag) throw new HttpError(404, 'agente', `Não achei o agente "${nome}" nesta equipe.`);
+    d.corpos.encarnar(p, ag.id);
+    return { ok: true, agente: { id: ag.id, nome: ag.name } };
+  });
+  app.post('/ponte/v1/corpo/desencarnar', async (req) => { const { p } = quem(req); d.pontes.exigir(p, 'corpo'); d.corpos.desencarnar(p); return { ok: true }; });
+
   registrarFaces(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' }, quem);
   ligarWebSocket(app, { pontes: d.pontes, hosts: d.hosts, limpo: d.limpo, esperaMs: d.esperaMs ?? 90_000, versao: d.versao ?? '' });
 
@@ -268,3 +324,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
 
 /** Os escopos válidos (para a tela do app). */
 export const ESCOPOS_DA_PONTE = ESCOPOS;
+
+/** O servidor da ponte acorda o agente encarnado (um evento relevante do corpo). */
+export const acordarNoCorpo = (app: FastifyInstance, p: PonteRow, agentId: string, texto: string): Promise<void> =>
+  (app as unknown as { acordarNoCorpo: (p: PonteRow, a: string, t: string) => Promise<void> }).acordarNoCorpo(p, agentId, texto);

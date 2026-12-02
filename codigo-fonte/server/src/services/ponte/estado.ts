@@ -17,7 +17,7 @@ export const SIGNIFICADOS_DA_CIDADE = [
 
 export interface Pendente { id: string; tipo: string; titulo: string; topicos: string[]; grau: string | null; criado_em: string }
 
-export function retrato(db: Db, ws: string, userId: string, pendentes: Pendente[]) {
+export function retrato(db: Db, ws: string, userId: string, pendentes: Pendente[], encarnados: Map<string, string> = new Map()) {
   const emAndamento = new Map(db.all<{ agent_id: string; status: string }>(
     "SELECT agent_id, status FROM runs WHERE workspace_id = ? AND status IN ('running', 'waiting_user', 'queued')", ws).map((r) => [r.agent_id, r.status]));
   const agentes = db.all<{ id: string; name: string; color: string | null; role: string | null; setor: string | null; status: string; coordinator: number }>(
@@ -25,7 +25,8 @@ export function retrato(db: Db, ws: string, userId: string, pendentes: Pendente[
       WHERE a.workspace_id = ? ORDER BY a.coordinator DESC, a.created_at, a.rowid LIMIT 1000`, ws)
     .map((a) => ({
       id: a.id, nome: a.name, cor: a.color ?? '#1F5B6B', setor: a.setor, funcao: a.role, coordenador: !!a.coordinator,
-      estado: a.status !== 'active' ? 'fora' : emAndamento.get(a.id) === 'waiting_user' ? 'esperando_voce' : emAndamento.has(a.id) ? 'trabalhando' : 'ocioso',
+      estado: a.status !== 'active' ? 'fora' : encarnados.has(a.id) ? 'em_corpo' : emAndamento.get(a.id) === 'waiting_user' ? 'esperando_voce' : emAndamento.has(a.id) ? 'trabalhando' : 'ocioso',
+      corpo: encarnados.get(a.id) ?? null,
     }));
   const board = db.get<{ id: string }>("SELECT id FROM boards WHERE workspace_id = ? AND audience = 'team' ORDER BY created_at LIMIT 1", ws);
   const colunas = board ? db.all<{ id: string; name: string }>('SELECT id, name FROM columns WHERE board_id = ? ORDER BY position', board.id).map((c) => ({ id: c.id, nome: c.name })) : [];

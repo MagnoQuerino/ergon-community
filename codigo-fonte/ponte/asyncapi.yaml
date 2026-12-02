@@ -29,6 +29,8 @@ channels:
     address: /ponte/v1/eventos
     messages:
       agenteIniciativa: { $ref: "#/components/messages/agenteIniciativa" }
+      corpoChamada: { $ref: "#/components/messages/corpoChamada" }
+      corpoEncarnado: { $ref: "#/components/messages/corpoEncarnado" }
       agenteDisse: { $ref: "#/components/messages/agenteDisse" }
       tarefaMudou: { $ref: "#/components/messages/tarefaMudou" }
       aguardandoMudou: { $ref: "#/components/messages/aguardandoMudou" }
@@ -50,6 +52,24 @@ components:
         dados: { type: object }
         em: { type: string, format: date-time }
   messages:
+    corpoChamada:
+      name: corpo.chamada
+      summary: O agente encarnado quer usar uma ferramenta do corpo. Faça e responda em POST /ponte/v1/corpo/chamadas/{chamada} (até 30 s).
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties:
+              dados: { type: object, properties: { ponte: { type: string, description: "a ponte do corpo (ignore se não for a sua)" }, chamada: { type: string }, ferramenta: { type: string }, argumentos: { type: object } } }
+    corpoEncarnado:
+      name: corpo.encarnado
+      summary: Um agente ocupou o corpo (corpo.desencarnado quando sai).
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/Envelope"
+          - type: object
+            properties:
+              dados: { type: object, properties: { ponte: { type: string }, agente: { type: object, properties: { id: { type: string }, nome: { type: string } } } } }
     agenteIniciativa:
       name: agente.iniciativa
       summary: Um agente puxou conversa com a pessoa (o corpo pode falar na hora — "chegou a resposta do fornecedor").

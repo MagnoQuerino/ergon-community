@@ -17,7 +17,7 @@ import { trechoParaFalar } from '../../../../shared/voz-curta.ts';
 
 export const TIPOS_DE_PONTE = ['jogo', 'robo', 'veiculo', 'assistente', 'outro'] as const;
 export type TipoPonte = (typeof TIPOS_DE_PONTE)[number];
-export const ESCOPOS = ['estado:ler', 'eventos:ler', 'conversa', 'quadro', 'aprovar', 'rotinas', 'desfazer'] as const;
+export const ESCOPOS = ['estado:ler', 'eventos:ler', 'conversa', 'quadro', 'aprovar', 'rotinas', 'desfazer', 'corpo'] as const;
 export type EscopoPonte = (typeof ESCOPOS)[number];
 
 export interface PonteRow {
@@ -25,6 +25,7 @@ export interface PonteRow {
   nivel: 'restrito' | 'livre' | 'total'; grau_maximo: 'pin' | 'sem_pin'; escopos: string; created_at: string;
   revogada_em: string | null; ultimo_uso: string | null; ultimo_de: string | null;
   pin_erros: number; grau_trancado_em: string | null; sem_pin_confirmado_em: string | null; faces: string;
+  corpo_agente: string | null; orcamento_hora: number; orcamento_dia: number;
 }
 /** As faces de uma ponte (rest e eventos vêm ligadas; as outras ligam no app). */
 export const FACES = ['rest', 'eventos', 'websocket', 'mcp', 'openai', 'webhooks'] as const;
