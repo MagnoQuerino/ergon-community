@@ -6,6 +6,7 @@ import { useHashParam } from '../lib/route.ts';
 import { cardClick } from '../lib/cardClick.ts';
 import { ConfirmPopup } from '../components/ConfirmPopup.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { Documento } from '../components/Documento.tsx';
 import { fmtData, useIdioma, useT } from '../i18n/index.ts';
@@ -143,7 +144,7 @@ export function DocumentosView({ coord }: { coord: string }) {
   // o clique que encerra a renomeação (o campo perde o foco já no pressionar) não entra na pasta: guardado no pointerdown
   const leftRename = useRef<string | null>(null);
   const [toast, setToast] = useState<{ text: string; undo: string | null } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [emptyAsk, setEmptyAsk] = useState(false);
   const [ups, setUps] = useState<Array<{ key: string; name: string; progress: number; error: string | null }>>([]);
   const [drag, setDrag] = useState(false);
@@ -159,7 +160,7 @@ export function DocumentosView({ coord }: { coord: string }) {
   const done = (text: string, undo: string | null = null) => { setToast({ text, undo }); window.setTimeout(() => setToast((x) => (x?.text === text ? null : x)), 7000); };
   const act = async (fn: () => Promise<{ undo?: string } | unknown>, text: string) => {
     setErr(null);
-    try { const r = await fn() as { undo?: string } | undefined; done(text, r?.undo ?? null); listing.reload(); tree.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { const r = await fn() as { undo?: string } | undefined; done(text, r?.undo ?? null); listing.reload(); tree.reload(); } catch (e) { setErr(e); }
   };
   const moveTo = (target: string, ids: string[]) => {
     const files = ids.filter((x) => x.startsWith('art_')); const folders = ids.filter((x) => x.startsWith('fld_') && x !== target);
@@ -242,7 +243,7 @@ export function DocumentosView({ coord }: { coord: string }) {
             <button type="button" className="linkish" onClick={() => setSel(new Set())}>{t('documentos.sel.limpar')}</button>
           </div>
         )}
-        {err && <p className="error" role="alert">{err}</p>}
+        {!!err && <ErroCartao titulo={t('documentos.doc.naoDeu')} erro={err} />}
         {trash && <p className="hint">{t('documentos.dica.lixeira', { n: data?.trashDays ?? 30 })}</p>}
         {!trash && at === 'root' && <p className="hint docs__tip">{t('documentos.dica.raiz', { nome: coord })}</p>}
         {newFolder !== null && (

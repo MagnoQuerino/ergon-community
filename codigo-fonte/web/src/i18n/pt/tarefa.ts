@@ -158,6 +158,8 @@ const tarefa = {
   // rc.41: o que vai dentro do cartão (components/CartaoExtras.tsx)
   'cartao.adicionar': 'Adicionar',
   'cartao.fechar': 'Fechar',
+  'cartao.naoSalvou': 'Não foi salvo',
+  'cartao.naoAbriu': 'Os detalhes do card não abriram',
   'cartao.carregando': 'Carregando…',
   'cartao.semValor': '— sem valor —',
   'cartao.ninguem': '— ninguém —',
@@ -361,6 +363,32 @@ const tarefa = {
   'revisao.stopped': 'interrompida',
   'cartoesAgente.titulo': "O agente precisa de você",
   'continuo.titulo': "Trabalho contínuo",
+
+  // ——— rc.51 (padronização): o cabeçalho fixo e as quatro abas do card ———
+  'abas.rotulo': 'Partes do card',
+  'abas.entrega': 'Entrega',
+  'abas.conversa': 'Conversa',
+  'abas.historico': 'Histórico',
+  'abas.tecnico': 'Técnico',
+  'cab.responsavel': 'Responsável',
+  'cab.proximo': 'Próximo passo',
+  'passo.decidirCartao': 'Decidir o pedido',
+  'passo.decidirCartoes': 'Decidir {n} pedidos',
+  'passo.responderAgente': 'Responder ao agente',
+  'passo.aprovar': 'Aprovar ou devolver',
+  'passo.confirmar': 'Confirmar que foi feito',
+  'passo.decidir': 'Decidir sobre a revisão',
+  'passo.responder': 'Responder à pergunta',
+  'passo.tentarDeNovo': 'Tentar de novo ou devolver',
+  'passo.etapa': 'Etapa {posicao} de {total}: {titulo}',
+  'passo.fila': '{posicao}º na fila de {total}',
+  'historico.vazio': 'Nada registrado ainda.',
+  'erro.naoGravou': 'A alteração não foi salva',
+  'erro.nomeNaoGravou': 'O nome não foi salvo',
+  'erro.naoDeu': 'A ação não foi feita',
+  'erro.naoAbriu': 'O card não abriu',
+  'envio.titulo': 'Não foi para o aplicativo',
+  'envio.conflito': 'O card e o aplicativo não batem',
 } as const satisfies Area;
 
 export default tarefa;

@@ -6,10 +6,11 @@
  * mostra só os campos.
  */
 import { useRef, useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useSurface } from '../lib/surface.ts';
 import { useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 import { type BoardSummary, type CampoQuadro, type Column } from '../lib/types.ts';
 import { CamposDoQuadro } from './CamposDoQuadro.tsx';
 
@@ -19,7 +20,7 @@ export function NovoQuadro({ onCriado, onFechar }: { onCriado: (id: string) => v
   useSurface(ref, { onClose: onFechar, modal: true, outside: true });
   const [nome, setNome] = useState('');
   const [cols, setCols] = useState(() => t('quadro.gerir.colunasPadrao'));
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const criar = async () => {
     setBusy(true); setErr(null);
@@ -27,7 +28,7 @@ export function NovoQuadro({ onCriado, onFechar }: { onCriado: (id: string) => v
       const columns = cols.split(',').map((c) => c.trim()).filter(Boolean);
       const r = await api.post<{ id: string }>('/api/boards', { name: nome, ...(columns.length ? { columns } : {}) });
       onCriado(r.id);
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   return (
     <div className="cpop" role="presentation">
@@ -38,7 +39,7 @@ export function NovoQuadro({ onCriado, onFechar }: { onCriado: (id: string) => v
           <input id="nq-nome" className="input" value={nome} maxLength={60} autoFocus onChange={(e) => setNome(e.target.value)} />
           <label className="small" htmlFor="nq-cols">{t('quadro.gerir.criarColunas')}</label>
           <input id="nq-cols" className="input" value={cols} onChange={(e) => setCols(e.target.value)} />
-          {err && <p className="error small" role="alert">{err}</p>}
+          {!!err && <ErroCartao titulo={t('quadro.erro.naoDeu')} erro={err} />}
           <div className="cpop__acts">
             <button type="button" className="btn btn--ghost" onClick={onFechar}>{t('quadro.gerir.cancelar')}</button>
             <button type="submit" className="btn btn--primary" disabled={busy || !nome.trim()}>{t('quadro.gerir.criar')}</button>
@@ -61,9 +62,9 @@ export function GerirQuadro({ quadro, entrada, columns, campos, outros, onMudou,
   const [nova, setNova] = useState('');
   const [apagando, setApagando] = useState<{ coluna: Column; destino: string } | null>(null);
   const [apagandoQuadro, setApagandoQuadro] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const fazer = async (f: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await f(); onMudou(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); } };
+  const fazer = async (f: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await f(); onMudou(); } catch (e) { setErr(e); } finally { setBusy(false); } };
   const ordem = [...columns].sort((a, b) => a.position - b.position);
   const espelho = quadro.origin === 'mirror';
   const cabeca = (
@@ -83,7 +84,7 @@ export function GerirQuadro({ quadro, entrada, columns, campos, outros, onMudou,
   return (
     <aside ref={ref} className="status-pop gerir-quadro" role="dialog" aria-labelledby="gerir-t">
       {cabeca}
-      {err && <p className="error small" role="alert">{err}</p>}
+      {!!err && <ErroCartao titulo={t('quadro.erro.naoDeu')} erro={err} />}
       <form className="row" onSubmit={(e) => { e.preventDefault(); void fazer(() => api.patch(`/api/boards/${quadro.id}`, { name: nome })); }}>
         <input className="input grow" value={nome} maxLength={60} aria-label={t('quadro.gerir.nomeQuadro')} onChange={(e) => setNome(e.target.value)} />
         <button className="btn btn--sm" disabled={busy || !nome.trim() || nome.trim() === quadro.name}>{t('quadro.gerir.salvar')}</button>
@@ -131,7 +132,7 @@ export function GerirQuadro({ quadro, entrada, columns, campos, outros, onMudou,
               <select value={apagandoQuadro} aria-label={t('quadro.gerir.apagarQuadroTexto')} onChange={(e) => setApagandoQuadro(e.target.value)}>
                 {outros.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
-              <button className="btn btn--sm btn--danger" disabled={busy} onClick={() => { setBusy(true); setErr(null); api.del(`/api/boards/${quadro.id}`, { destino: apagandoQuadro }).then(() => onApagado(apagandoQuadro), (e) => { setErr(errMsg(e)); setBusy(false); }); }}>{t('quadro.gerir.confirmarApagarQuadro')}</button>
+              <button className="btn btn--sm btn--danger" disabled={busy} onClick={() => { setBusy(true); setErr(null); api.del(`/api/boards/${quadro.id}`, { destino: apagandoQuadro }).then(() => onApagado(apagandoQuadro), (e) => { setErr(e); setBusy(false); }); }}>{t('quadro.gerir.confirmarApagarQuadro')}</button>
               <button className="btn btn--sm btn--ghost" onClick={() => setApagandoQuadro(null)}>{t('quadro.gerir.cancelar')}</button>
             </div>
           </>

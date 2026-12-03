@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { useHashParam } from '../lib/route.ts';
 import { pushRecent } from '../lib/recents.ts';
@@ -9,6 +9,7 @@ import { TaskDetail } from '../components/TaskDetail.tsx';
 import { Board, ViewToggle } from '../components/Board.tsx';
 import { useT } from '../i18n/index.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
 
 /**
  * Fluxos da equipe: o quadro dos agentes. Eles registram as demandas, pegam a próxima da fila, pedem ajuda uns
@@ -26,7 +27,7 @@ export function EquipeView({ state, compact, onAskCoordinator, reload }: { state
   const [who, setWho] = useState('');
   // card aberto no endereço (#equipe?card=…): atualizar a página mantém, o Voltar fecha
   const [openTask, setOpenTask] = useHashParam('card');
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // card aberto entra nos recentes da busca (Ctrl+K)
   const opened = view.data?.tasks.find((t) => t.id === openTask);
   useEffect(() => {
@@ -40,7 +41,7 @@ export function EquipeView({ state, compact, onAskCoordinator, reload }: { state
   const auto = state.teamAutorun;
   const setAuto = async (enabled: boolean) => {
     setErr(null);
-    try { await api.put('/api/team/autorun', { enabled }); reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.put('/api/team/autorun', { enabled }); reload(); } catch (e) { setErr(e); }
   };
   const working = (view.data?.tasks ?? []).filter((x) => x.run_status).length;
   const todo = view.data?.columns.find((c) => c.system_key === 'todo')?.id;
@@ -48,7 +49,7 @@ export function EquipeView({ state, compact, onAskCoordinator, reload }: { state
   // arrastar na fila: a ordem vai para o servidor; o quadro se atualiza pelo aviso de mudança
   const reorder = async (taskId: string, before: string | null) => {
     setErr(null);
-    try { await api.post(`/api/tasks/${taskId}/queue`, { before }); view.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/api/tasks/${taskId}/queue`, { before }); view.reload(); } catch (e) { setErr(e); }
   };
 
   return (
@@ -82,7 +83,7 @@ export function EquipeView({ state, compact, onAskCoordinator, reload }: { state
             : t('quadro.equipe.dicaDesligado')}
         </p>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      {!!err && <ErroCartao titulo={t('quadro.erro.naoDeu')} erro={err} />}
       {view.data && <Board columns={view.data.columns} tasks={tasks} view={mode} editable={false} openId={openTask} onOpen={setOpenTask} team
         queueColumn={todo} onReorder={pick ? undefined : (id, before) => void reorder(id, before)} />}
       {openTask && view.data && (

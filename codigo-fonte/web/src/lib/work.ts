@@ -6,6 +6,7 @@
  * interno fica nos detalhes técnicos do card. O tipo de trabalho (informativo, documental…) não aparece mais.
  */
 import { t, type Chave } from '../i18n/index.ts';
+import type { Estado } from './estados.ts';
 
 export type WorkState = 'solicitada' | 'processamento' | 'resultado' | 'validacao' | 'concluida' | 'aguardando_info' | 'falha' | 'revisao' | 'aguardando_aprovacao';
 type Display = 'fila' | 'andamento' | 'voce' | 'problema' | 'concluida';
@@ -41,6 +42,17 @@ export const situacaoDe = (s: string | null | undefined): string => SITUACAO_LAB
 export const DISPLAY_BADGE: Record<Display, string> = { fila: '', andamento: 'badge--warn', voce: 'badge--rec', problema: 'badge--err', concluida: 'badge--ok' };
 
 export const displayOf = (s: string | null | undefined): Display => DISPLAY_OF[(s ?? 'solicitada') as WorkState] ?? 'fila';
+
+/**
+ * rc.51 (padronização): o selo do card no quadro sai do dicionário de estados (lib/estados.ts), uma palavra com ícone.
+ * O que pede você (aprovar, responder, decidir depois da revisão) é "Esperando você"; a frase longa da situação
+ * (situacaoDe) fica na dica do selo.
+ */
+const ESTADO_DO_TRABALHO: Record<WorkState, Estado> = {
+  solicitada: 'fila', processamento: 'andamento', resultado: 'andamento', validacao: 'andamento', concluida: 'feito', // i18n-ok: códigos
+  aguardando_info: 'voce', aguardando_aprovacao: 'voce', revisao: 'voce', falha: 'falhou', // i18n-ok: códigos
+};
+export const estadoDoTrabalho = (s: string | null | undefined): Estado | null => (s ? ESTADO_DO_TRABALHO[s as WorkState] ?? null : null);
 
 /** Nome interno de cada estado (detalhes técnicos e histórico). */
 export const WORK_LABEL: Readonly<Record<WorkState, string>> = rotulos<WorkState>({

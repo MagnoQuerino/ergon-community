@@ -159,6 +159,8 @@ const tarefa: Traducao<typeof pt> = {
   // rc.41: what goes inside the card (components/CartaoExtras.tsx)
   'cartao.adicionar': 'Add',
   'cartao.fechar': 'Close',
+  'cartao.naoSalvou': "It wasn't saved",
+  'cartao.naoAbriu': "The card details didn't open",
   'cartao.carregando': 'Loading…',
   'cartao.semValor': '— no value —',
   'cartao.ninguem': '— no one —',
@@ -362,6 +364,32 @@ const tarefa: Traducao<typeof pt> = {
   'revisao.stopped': 'stopped',
   'cartoesAgente.titulo': "The agent needs you",
   'continuo.titulo': "Ongoing work",
+
+  // ——— rc.51 (standardization): the fixed header and the card's four tabs ———
+  'abas.rotulo': 'Card sections',
+  'abas.entrega': 'Delivery',
+  'abas.conversa': 'Conversation',
+  'abas.historico': 'History',
+  'abas.tecnico': 'Technical',
+  'cab.responsavel': 'Owner',
+  'cab.proximo': 'Next step',
+  'passo.decidirCartao': 'Decide the request',
+  'passo.decidirCartoes': 'Decide {n} requests',
+  'passo.responderAgente': 'Answer the agent',
+  'passo.aprovar': 'Approve or send back',
+  'passo.confirmar': 'Confirm it was done',
+  'passo.decidir': 'Decide on the review',
+  'passo.responder': 'Answer the question',
+  'passo.tentarDeNovo': 'Try again or send back',
+  'passo.etapa': 'Step {posicao} of {total}: {titulo}',
+  'passo.fila': '#{posicao} of {total} in the queue',
+  'historico.vazio': 'Nothing recorded yet.',
+  'erro.naoGravou': "The change wasn't saved",
+  'erro.nomeNaoGravou': "The name wasn't saved",
+  'erro.naoDeu': "That didn't go through",
+  'erro.naoAbriu': "The card didn't open",
+  'envio.titulo': "Didn't reach the app",
+  'envio.conflito': "The card and the app don't match",
 };
 
 export default tarefa;

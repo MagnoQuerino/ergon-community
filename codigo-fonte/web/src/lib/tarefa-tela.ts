@@ -3,6 +3,7 @@
 // que cada arquivo mostra no "Ver" (o resto só baixa). Nada de jargão: a pessoa bate o olho e decide. Os textos vêm do
 // dicionário da área "tarefa" (i18n/pt/tarefa.ts e i18n/en/tarefa.ts), no idioma da tela.
 import { t, type Chave, type ValoresDe } from '../i18n/index.ts';
+import type { Estado } from './estados.ts';
 
 /** As chaves da área sem marcador ({nome}): as que uma tabela de rótulos guarda e t() mostra sem valores. */
 export type ChaveSimples = { [K in Extract<Chave, `tarefa.${string}`>]: [keyof ValoresDe<K>] extends [never] ? K : never }[Extract<Chave, `tarefa.${string}`>];
@@ -133,3 +134,56 @@ export function previaDe(filename: string, mime: string): Previa {
 // i18n-ok: os tons são nomes de classe (tdet__sit--feito), não texto de tela
 const TOM: Record<string, string> = { decidir: 'decidir', precisa: 'precisa', trabalhando: 'trabalhando', fila: 'fila', feito: 'feito', falhou: 'falhou' };
 export const tomDe = (x: string | null | undefined): string => TOM[x ?? ''] ?? 'fila';
+
+// ------------------------------------------------------------------------------------------- Cabeçalho e abas (rc.51)
+
+/**
+ * O card aberto em quatro abas (rc.51, padronização, ponto 7): a entrega e a decisão de agora; a conversa (comentários,
+ * recado ao agente, a conversa de onde veio); o histórico; o técnico (como foi conferido, trabalho contínuo, de onde
+ * veio). O cabeçalho fica fixo em cima de todas: título, responsável, estado, prazo e o próximo passo.
+ */
+export const ABAS_DO_CARD = ['entrega', 'conversa', 'historico', 'tecnico'] as const; // i18n-ok: códigos das abas
+export type AbaDoCard = (typeof ABAS_DO_CARD)[number];
+
+/** A situação que o servidor manda (resumo-tarefa.ts, o tom) vira uma palavra do dicionário de estados. */
+const ESTADO_DO_TOM: Record<string, Estado> = { decidir: 'voce', precisa: 'voce', trabalhando: 'andamento', fila: 'fila', feito: 'feito', falhou: 'falhou' }; // i18n-ok: códigos
+
+/**
+ * O selo do card no cabeçalho. Concluído é "Feito"; o card da equipe segue o tom do servidor (o que pede você é
+ * "Esperando você", o único amarelo); a tarefa da pessoa, sem tom, não ganha selo (a coluna diz onde ela está).
+ */
+export function estadoDoCard(c: { tom: string | null | undefined; concluido: boolean }): Estado | null {
+  if (c.concluido) return 'feito'; // i18n-ok: código do dicionário de estados
+  return c.tom ? ESTADO_DO_TOM[c.tom] ?? null : null;
+}
+
+export interface SituacaoDoPasso {
+  concluido: boolean;
+  /** ações numa conta esperando o seu clique */
+  cartoes: number;
+  /** perguntas do agente e pedidos de chave esperando você */
+  perguntas: number;
+  need: 'info' | 'approval' | 'review' | 'retry' | null;
+  /** o agente disse que fez fora do Ergon: confirmar, não aprovar */
+  externo?: boolean;
+  ativo: boolean;
+  etapa: { posicao: number; total: number; titulo: string } | null;
+  fila: { position: number; total: number } | null;
+}
+
+/**
+ * O próximo passo, curto, no cabeçalho: o que a pessoa faz agora (decidir, responder, aprovar, tentar de novo; acao) ou,
+ * sem nada a fazer, onde o trabalho está (a etapa, a vez na fila). null: nada a dizer (concluído, ou o selo já diz tudo).
+ */
+export function proximoPasso(s: SituacaoDoPasso): { texto: string; acao: boolean } | null {
+  if (s.concluido) return null;
+  if (s.cartoes > 0) return { texto: s.cartoes === 1 ? t('tarefa.passo.decidirCartao') : t('tarefa.passo.decidirCartoes', { n: s.cartoes }), acao: true };
+  if (s.perguntas > 0) return { texto: t('tarefa.passo.responderAgente'), acao: true };
+  if (s.need === 'approval') return { texto: s.externo ? t('tarefa.passo.confirmar') : t('tarefa.passo.aprovar'), acao: true };
+  if (s.need === 'review') return { texto: t('tarefa.passo.decidir'), acao: true };
+  if (s.need === 'info') return { texto: t('tarefa.passo.responder'), acao: true };
+  if (s.need === 'retry') return { texto: t('tarefa.passo.tentarDeNovo'), acao: true };
+  if (s.ativo && s.etapa) return { texto: t('tarefa.passo.etapa', { posicao: s.etapa.posicao, total: s.etapa.total, titulo: s.etapa.titulo }), acao: false };
+  if (!s.ativo && s.fila) return { texto: t('tarefa.passo.fila', { posicao: s.fila.position, total: s.fila.total }), acao: false };
+  return null;
+}
