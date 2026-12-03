@@ -6,7 +6,7 @@
  * No card da equipe aparece só a seção de comentários, e só quando há algum.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { fmtDataHora, fmtNumero, useT } from '../i18n/index.ts';
 import { COMENTARIO_MAX, contarLetras, corDaPaleta, iniciais, lerNumero, linkSeguro, nomeDoLink } from '../lib/cartao-tela.ts';
@@ -15,6 +15,7 @@ import { previaDe } from '../lib/tarefa-tela.ts';
 import type { CampoQuadro, Cartao, ValorCampo } from '../lib/types.ts';
 import { FileViewer } from './FileViewer.tsx';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 
 type Secao = 'sub' | 'campos' | 'links' | 'anexos' | 'coment';
 const lembrado = (k: Secao): boolean | null => { try { const v = localStorage.getItem(`ergon.cartao.${k}`); return v === null ? null : v === '1'; } catch { return null; } };
@@ -98,10 +99,14 @@ function SeletorDeDocumento({ jaTem, onEscolher, onFechar }: { jaTem: Set<string
   );
 }
 
-export function CartaoExtras({ taskId, modo }: { taskId: string; modo: 'user' | 'mirror' | 'team' }) {
+/**
+ * parte (rc.51, as abas do card): 'campos' é tudo menos os comentários (a aba Entrega da tarefa da pessoa);
+ * 'comentarios', só eles, sempre à vista e com o campo de comentar (a aba Conversa). Sem parte, tudo junto, como antes.
+ */
+export function CartaoExtras({ taskId, modo, parte }: { taskId: string; modo: 'user' | 'mirror' | 'team'; parte?: 'campos' | 'comentarios' }) {
   const t = useT();
   const c = useResource<Cartao>(`/api/tasks/${taskId}/card`, ['tasks.changed']);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [novaSub, setNovaSub] = useState('');
   const [editando, setEditando] = useState<{ id: string; title: string } | null>(null);
   const [link, setLink] = useState({ url: '', title: '' });
@@ -110,13 +115,13 @@ export function CartaoExtras({ taskId, modo }: { taskId: string; modo: 'user' | 
   const [pessoasAberto, setPessoasAberto] = useState(false);
   const [vendo, setVendo] = useState<{ id: string; filename: string; mime: string; size: number } | null>(null);
   const fimComent = useRef<HTMLLIElement>(null);
-  const fazer = async (f: () => Promise<unknown>): Promise<boolean> => { setErr(null); try { await f(); c.reload(); return true; } catch (e) { setErr(errMsg(e)); return false; } };
+  const fazer = async (f: () => Promise<unknown>): Promise<boolean> => { setErr(null); try { await f(); c.reload(); return true; } catch (e) { setErr(e); return false; } };
   const d = c.data;
-  if (!d) return c.error ? <p className="error small" role="alert">{c.error}</p> : null;
+  if (!d) return c.error ? <ErroCartao titulo={t('tarefa.cartao.naoAbriu')} erro={c.error} onTentarDeNovo={c.reload} /> : null;
 
   const letras = contarLetras(coment);
-  const comentarios = (
-    <Recolhe id="coment" titulo={t('tarefa.cartao.comentarios.titulo')} conta={d.comments.length ? String(d.comments.length) : undefined} temAlgo={d.comments.length > 0}>
+  const corpoComentarios = (
+    <>
       {!d.comments.length && <p className="muted small">{t('tarefa.cartao.comentarios.nenhum')}</p>}
       <ul className="cx__coments">
         {d.comments.map((m, i) => (
@@ -141,10 +146,18 @@ export function CartaoExtras({ taskId, modo }: { taskId: string; modo: 'user' | 
           <button className="btn btn--sm btn--primary" disabled={!letras || letras > COMENTARIO_MAX}>{t('tarefa.cartao.comentarios.comentar')}</button>
         </div>
       </form>
+    </>
+  );
+  const erroNaTela = err ? <ErroCartao titulo={t('tarefa.cartao.naoSalvou')} erro={err} /> : null;
+  // a aba Conversa do card (rc.51): os comentários sempre à vista, com o campo de comentar, sem recolher
+  if (parte === 'comentarios') return <section className="block cx cx--aba" aria-label={t('tarefa.cartao.comentarios.titulo')}>{erroNaTela}{corpoComentarios}</section>;
+  const comentarios = (
+    <Recolhe id="coment" titulo={t('tarefa.cartao.comentarios.titulo')} conta={d.comments.length ? String(d.comments.length) : undefined} temAlgo={d.comments.length > 0}>
+      {corpoComentarios}
     </Recolhe>
   );
   // card da equipe: só os comentários, e só quando alguém (pessoa ou agente) comentou
-  if (modo === 'team') return d.comments.length ? <>{err && <p className="error small" role="alert">{err}</p>}{comentarios}</> : null;
+  if (modo === 'team') return d.comments.length ? <>{erroNaTela}{comentarios}</> : null;
 
   const etiquetas = d.fields.filter((f) => f.type === 'labels');
   const outros = d.fields.filter((f) => f.type !== 'labels');
@@ -156,7 +169,7 @@ export function CartaoExtras({ taskId, modo }: { taskId: string; modo: 'user' | 
 
   return (
     <div className="cx-wrap">
-      {err && <p className="error small" role="alert">{err}</p>}
+      {erroNaTela}
 
       {/* o essencial, sempre à vista: etiquetas e pessoas */}
       {etiquetas.map((f) => (
@@ -248,7 +261,7 @@ export function CartaoExtras({ taskId, modo }: { taskId: string; modo: 'user' | 
           : <button type="button" className="btn btn--sm" onClick={() => setEscolhendo(true)}><Icon name="clip" size={13} /> {t('tarefa.cartao.anexos.escolher')}</button>}
       </Recolhe>
 
-      {comentarios}
+      {parte !== 'campos' && comentarios}
       {vendo && <FileViewer file={vendo} onClose={() => setVendo(null)} />}
     </div>
   );

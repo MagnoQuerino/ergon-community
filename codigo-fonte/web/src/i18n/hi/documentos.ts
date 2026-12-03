@@ -275,6 +275,14 @@ const documentos: TraducaoParcial<typeof pt> = {
   'doc.fechar': "बंद करें",
   'doc.logo': "लोगो",
   'doc.mais': "और",
+  'doc.oQueMudou': "क्या बदला",
+  'doc.trechoN': "अंश {n}",
+  'doc.semMudanca': "पाठ में कुछ नहीं बदला।",
+  'doc.mudancaNaoVeio': "तुलना नहीं खुली",
+  'doc.pedidoNaoFoi': "अनुरोध नहीं भेजा गया",
+  'doc.naoDeu': "कार्रवाई नहीं हुई",
+  'doc.seVoltar': "अगर v{n} पर लौटें",
+  'doc.confirmarVolta': "v{n} पर लौटें",
 };
 
 export default documentos;

@@ -275,6 +275,14 @@ const documentos: TraducaoParcial<typeof pt> = {
   'doc.fechar': '关闭',
   'doc.logo': '标志',
   'doc.mais': '更多',
+  'doc.oQueMudou': '改了什么',
+  'doc.trechoN': '第 {n} 段',
+  'doc.semMudanca': '文字没有变化。',
+  'doc.mudancaNaoVeio': '对比没有打开',
+  'doc.pedidoNaoFoi': '请求没有发送',
+  'doc.naoDeu': '操作没有完成',
+  'doc.seVoltar': '如果回到 v{n}',
+  'doc.confirmarVolta': '回到 v{n}',
 };
 
 export default documentos;

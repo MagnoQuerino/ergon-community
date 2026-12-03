@@ -289,10 +289,19 @@ const documentos = {
   'doc.acao.conferir': "Conferindo…",
   'doc.acao.espera': "Aguardando",
   'doc.abrindo': "Abrindo…",
-  'doc.naoAbriu': "Não abriu.",
+  'doc.naoAbriu': "O documento não abriu",
   'doc.fechar': "Fechar",
   'doc.logo': "Logo",
   'doc.mais': "Mais",
+  // rc.51 (padronização): versões e revisão no "O que muda"
+  'doc.oQueMudou': "O que mudou",
+  'doc.trechoN': "Trecho {n}",
+  'doc.semMudanca': "Nada mudou no texto.",
+  'doc.mudancaNaoVeio': "A comparação não abriu",
+  'doc.pedidoNaoFoi': "O pedido não foi enviado",
+  'doc.naoDeu': "A ação não foi feita",
+  'doc.seVoltar': "Se voltar à v{n}",
+  'doc.confirmarVolta': "Voltar à v{n}",
 } as const satisfies Area;
 
 export default documentos;

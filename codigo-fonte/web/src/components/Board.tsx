@@ -3,7 +3,9 @@ import type { CampoQuadro, Column, PessoaWs, TaskCard } from '../lib/types.ts';
 import { ETIQUETAS_NO_CARD, PESSOAS_NO_CARD, camposNoCard, etiquetasDe, iniciais } from '../lib/cartao-tela.ts';
 import { Icon } from './Icon.tsx';
 import { cardClick, cardKey } from '../lib/cardClick.ts';
-import { DISPLAY_BADGE, WORK_LABEL, displayOf, haQuantoTempo, situacaoDe, type WorkState } from '../lib/work.ts';
+import { WORK_LABEL, estadoDoTrabalho, haQuantoTempo, situacaoDe, type WorkState } from '../lib/work.ts';
+import { estadoDe, type Estado as CodigoDoEstado } from '../lib/estados.ts';
+import { Estado } from './Estado.tsx';
 import { fmtData, fmtLista, fmtNumero, idiomaAtual, t as tx, useT } from '../i18n/index.ts';
 import { nomeDaColuna } from '../lib/colunas.ts';
 import { letterStyle } from '../lib/contraste.ts';
@@ -35,6 +37,12 @@ function dueInfo(due: string | null, done = false): { label: string; cls: string
   if (days === 0) return { label: tx('quadro.prazo.hoje'), cls: 'due--today', title: tx('quadro.prazo.dicaHoje', { data: label }) };
   if (days <= 2) return { label, cls: 'due--soon', title: tx('quadro.prazo.emBreve', { data: label, n: days }) };
   return { label, cls: '', title: tx('quadro.prazo.dica', { data: label }) };
+}
+
+/** O selo de estado do card (lib/estados.ts), com a frase da situação na dica; sem palavra no dicionário, a dica vira o selo. */
+function SeloDoCard({ e, dica }: { e: CodigoDoEstado | null; dica: string }) {
+  if (!e) return <span className="badge">{dica}</span>;
+  return <span className="task__estado" title={dica}><Estado e={e} /></span>;
 }
 
 export function DueChip({ due, done }: { due: string | null; done?: boolean }) {
@@ -90,9 +98,10 @@ export function Board({ columns, tasks, view, editable, openId, onOpen, onMove, 
         {team && t.parent_audience === 'user' && <span className="badge badge--ok" title={tr('quadro.selo.enviadaPorVoceDica')}>{tr('quadro.selo.enviadaPorVoce')}</span>}
         {team && !!t.priority && !t.completed && !t.run_status && (!t.work_state || t.work_state === 'solicitada') && <span className="badge badge--pri" title={tr('quadro.selo.prioridadeDica')}><Icon name="flag" size={11} /> {tr('quadro.selo.prioridade')}</span>}
         {t.de_fora && <span className="badge badge--warn" title={tr('quadro.selo.deForaDica', { origem: t.de_fora })}>{tr('quadro.selo.deFora')}</span>}
-        {t.run_status && <span className="badge badge--warn">{runLabel(t.run_status)}</span>}
+        {/* rc.51: o estado sai do dicionário (uma palavra com ícone); a frase da situação fica na dica */}
+        {t.run_status && <SeloDoCard e={estadoDe('agente', t.run_status)} dica={runLabel(t.run_status)} />}
         {team && !t.run_status && t.work_state && !['solicitada', 'concluida'].includes(t.work_state) && (
-          <span className={`badge ${DISPLAY_BADGE[displayOf(t.work_state)]}`} title={tr('quadro.selo.estadoDica', { estado: WORK_LABEL[t.work_state as WorkState] ?? t.work_state })}>{situacaoDe(t.work_state)}</span>
+          <SeloDoCard e={estadoDoTrabalho(t.work_state)} dica={tr('quadro.selo.situacaoDica', { situacao: situacaoDe(t.work_state), estado: WORK_LABEL[t.work_state as WorkState] ?? t.work_state })} />
         )}
         {t.deliverables > 0 && <span className="badge badge--ok" title={tr('quadro.selo.entregaveisDica')}><Icon name="folder" size={11} /> {t.deliverables}</span>}
         {!team && t.inputs > 0 && <span className="badge" title={tr('quadro.selo.anexosDica')}><Icon name="folder" size={11} /> {t.inputs}</span>}

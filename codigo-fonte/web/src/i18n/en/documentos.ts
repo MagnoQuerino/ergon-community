@@ -277,10 +277,19 @@ const documentos: Traducao<typeof pt> = {
   'doc.acao.conferir': "Checking…",
   'doc.acao.espera': "Waiting",
   'doc.abrindo': "Opening…",
-  'doc.naoAbriu': "Could not open.",
+  'doc.naoAbriu': "The document didn't open",
   'doc.fechar': "Close",
   'doc.logo': "Logo",
   'doc.mais': "More",
+  // rc.51 (standardization): versions and review in "What changes"
+  'doc.oQueMudou': "What changed",
+  'doc.trechoN': "Passage {n}",
+  'doc.semMudanca': "Nothing changed in the text.",
+  'doc.mudancaNaoVeio': "The comparison didn't open",
+  'doc.pedidoNaoFoi': "The request wasn't sent",
+  'doc.naoDeu': "That didn't go through",
+  'doc.seVoltar': "If you go back to v{n}",
+  'doc.confirmarVolta': "Go back to v{n}",
 };
 
 export default documentos;
