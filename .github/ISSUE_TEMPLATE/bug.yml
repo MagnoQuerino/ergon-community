@@ -7,7 +7,7 @@ body:
       value: "Não cole conversas, e-mails, chaves, tokens nem dados pessoais. Pelo app (Ajuda › Relatar um problema) o relato já sai limpo."
   - type: input
     id: versao
-    attributes: { label: Versão, description: "Ajuda › Sobre (ex.: 1.1.0-rc.49)" }
+    attributes: { label: Versão, description: "Ajuda › Sobre (ex.: 1.1.0-rc.51)" }
     validations: { required: true }
   - type: dropdown
     id: sistema
