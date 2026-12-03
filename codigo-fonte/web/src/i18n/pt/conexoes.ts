@@ -957,6 +957,24 @@ const conexoes = {
   'pastas.montada': "montada",
   'pastas.aCaminho': "a caminho",
   'nuvem.escolher': 'Escolher em Conexões',
+  // rc.51 (padronização): o cartão de cada aplicativo com as mesmas seções, e os erros no modelo comum
+  'secoes.contas': 'Contas',
+  'secoes.agentes': 'O que os agentes podem fazer',
+  'secoes.regras': 'Regras',
+  'secoes.registro': 'Registro',
+  'secoes.depoisDeConectar': 'Depois de conectar.',
+  'secoes.registroVazio': 'Nada por aqui ainda.',
+  'secoes.verAtividade': 'Ver tudo em Atividade',
+  'secoes.todasRegras': 'Todas as regras',
+  'acoes.ajustar': 'Ajustar ação por ação',
+  'acoes.ajustarN': 'Ajustar ação por ação ({n})',
+  'erro.carregar': 'Não carregou',
+  'erro.salvar': 'Não foi salvo',
+  'erro.conectar': 'Não conectou',
+  'erro.desconectar': 'Não desconectou',
+  'erro.testar': 'O teste não rodou',
+  'erro.acao': 'Não deu certo',
+  'erro.conexao': 'A conexão está com problema',
 } as const satisfies Area;
 
 export default conexoes;

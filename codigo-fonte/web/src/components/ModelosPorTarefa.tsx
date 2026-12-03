@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { ErroCartao } from './ErroCartao.tsx';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import type { ModelCatalog } from '../lib/types.ts';
 import {
@@ -20,7 +21,7 @@ export function ModelosPorTarefa({ perfil, deTodaEquipe = false }: { perfil?: st
   const t = useT();
   const catalog = useResource<ModelCatalog>('/api/ai/models', ['ai.changed']);
   const lista = useResource<TaskModels>(enderecoDaLista(perfil), ['ai.changed']);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok'; text: string } | { kind: 'error'; text: unknown } | null>(null);
   const [confirmar, setConfirmar] = useState<{ texto: string; mudancas: TaskModelChange[] } | null>(null);
   const [previa, setPrevia] = useState<EconomySuggestion | null>(null);
 
@@ -39,11 +40,11 @@ export function ModelosPorTarefa({ perfil, deTodaEquipe = false }: { perfil?: st
       if (!r.ok && r.confirmMessage) { setConfirmar({ texto: r.confirmMessage, mudancas: mudancas.filter((m) => !r.applied.includes(m.task)) }); return; }
       setConfirmar(null); setPrevia(null);
       setMsg({ kind: 'ok', text: feito ?? t('conexoes.tarefas.salvo') });
-    } catch (e) { lista.reload(); setMsg({ kind: 'error', text: errMsg(e) }); }
+    } catch (e) { lista.reload(); setMsg({ kind: 'error', text: e }); }
   };
   const verEconomia = async () => {
     setMsg(null); setConfirmar(null);
-    try { setPrevia(await api.get<EconomySuggestion>(enderecoDaEconomia(perfil))); } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); }
+    try { setPrevia(await api.get<EconomySuggestion>(enderecoDaEconomia(perfil))); } catch (e) { setMsg({ kind: 'error', text: e }); }
   };
 
   // sem conta conectada não há o que escolher (a seção do modelo padrão também fica de fora)
@@ -64,7 +65,7 @@ export function ModelosPorTarefa({ perfil, deTodaEquipe = false }: { perfil?: st
       </summary>
       <p className="hint">{t('conexoes.tarefas.texto')}</p>
       {deTodaEquipe && <p className="hint">{t('conexoes.tarefas.todaEquipe')}</p>}
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      {msg && (msg.kind === 'error' ? <ErroCartao titulo={t('conexoes.erro.salvar')} erro={msg.text} /> : <p className="ok" role="status">{msg.text}</p>)}
       {lista.error && !tm && <p className="hint">{t('conexoes.tarefas.falhou')} <button type="button" className="btn btn--sm btn--ghost" onClick={() => lista.reload()}>{t('conexoes.tarefas.tentarDeNovo')}</button></p>}
       {tm && !tm.supported && <p className="hint">{t('conexoes.tarefas.naoChegou')}</p>}
       {tm?.supported && (

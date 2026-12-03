@@ -4,6 +4,7 @@ import { startTheme } from './lib/theme.ts';
 import { App } from './App.tsx';
 import './styles.css';
 import './padrao/card.css';
+import './padrao/conexoes.css';
 import './conversa-barra.css';
 import './visuais/visuais.css';
 import { installElastic } from './lib/elastic.ts';

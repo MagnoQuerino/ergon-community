@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { lerConfigMcp, valoresPreenchidos, type EntradaMcp, type TransporteMcp } from '../../../shared/mcp-config.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { Estado } from './Estado.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { api } from '../lib/api.ts';
 import { useEnvio, useEnvioPorItem } from '../lib/envio.ts';
 import { useResource } from '../lib/live.ts';
 import { RECURSOS, type AppConectado, type Conectores, type FerramentaApp, type TipoFerramenta } from '../lib/recursos.ts';
@@ -21,7 +23,7 @@ const CABECALHO = /^[A-Za-z0-9][A-Za-z0-9-]{0,79}$/;
 const VARIAVEL = /^[A-Za-z_][A-Za-z0-9_]{0,79}$/;
 const VALOR = /^[\x20-\x7e]+$/;
 const TIPOS: readonly TipoFerramenta[] = ['leitura', 'escrita', 'envio'];
-type Msg = { kind: 'ok' | 'error'; text: string } | null;
+type Msg = { kind: 'ok'; text: string } | { kind: 'error'; text: unknown } | null;
 interface Chave { nome: string; valor: string; falta?: boolean }
 interface Rascunho { app: string; apelido: string; icone: string; transporte: TransporteMcp; endereco: string; comando: string; argumentos: string; chaves: Chave[] }
 const CABECALHO_PADRAO = 'Authorization'; // i18n-ok: o nome do cabeçalho de acesso, igual em todo idioma
@@ -52,7 +54,7 @@ export function OutroAplicativo({ dono }: { dono: boolean }) {
       <p className="muted small">{t('conexoes.outro.texto')}</p>
       <p className="hint app-outro__oque"><Icon name="help" size={12} /> {t('conexoes.outro.oQueE')}</p>
       <p className="hint"><Icon name="lock" size={12} /> {t('conexoes.outro.trava')}</p>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      {msg && (msg.kind === 'error' ? <ErroCartao titulo={t('conexoes.erro.acao')} erro={msg.text} /> : <p className="ok" role="status">{msg.text}</p>)}
       {!dono ? <p className="muted small">{t('conexoes.outro.soDono')}</p>
         : aberto ? (
           <Formulario onFechar={() => setAberto(false)} onFeito={(r) => {
@@ -85,7 +87,7 @@ function Formulario({ onFechar, onFeito }: { onFechar: () => void; onFeito: (r: 
   const [entradas, setEntradas] = useState<EntradaMcp[]>([]);
   const [r, setR] = useState<Rascunho>(VAZIO);
   const [preenchido, setPreenchido] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   const programa = r.transporte === 'stdio';
   const mudar = (p: Partial<Rascunho>) => setR((x) => ({ ...x, ...p }));
   const mudarChave = (i: number, p: Partial<Chave>) => setR((x) => ({ ...x, chaves: x.chaves.map((c, j) => (j === i ? { ...c, ...p, falta: false } : c)) }));
@@ -119,7 +121,7 @@ function Formulario({ onFechar, onFeito }: { onFechar: () => void; onFeito: (r: 
         ? { comando: r.comando.trim(), argumentos: r.argumentos.split('\n').map((x) => x.trim()).filter(Boolean), ...(Object.keys(chaves).length ? { variaveis: chaves } : {}) }
         : { endereco: r.endereco.trim(), ...(Object.keys(chaves).length ? { cabecalhos: chaves } : {}) }),
     };
-    try { onFeito(await api.post(APPS, corpo)); } catch (x) { setErro(errMsg(x)); }
+    try { onFeito(await api.post(APPS, corpo)); } catch (x) { setErro(x); }
   });
   return (
     <div className="card card--inset app-outro__form">
@@ -140,7 +142,7 @@ function Formulario({ onFechar, onFeito }: { onFechar: () => void; onFeito: (r: 
               <div className="row row--wrap">{entradas.map((e, i) => <button key={`${e.app}-${i}`} className="chip" onClick={() => usar(e)}>{e.app}</button>)}</div>
             </div>
           )}
-          {erro && <p className="error" role="alert">{erro}</p>}
+          {erro != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={erro} />}
           <button className="btn btn--primary btn--sm" onClick={ler}>{t('conexoes.outro.colar.ler')}</button>
         </div>
       ) : (
@@ -205,7 +207,7 @@ function Formulario({ onFechar, onFeito }: { onFechar: () => void; onFeito: (r: 
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => mudar({ chaves: [...r.chaves, { nome: '', valor: '' }] })}><Icon name="plus" size={12} /> {t('conexoes.outro.chaves.mais')}</button>
             <p className="hint"><Icon name="key" size={12} /> {t('conexoes.outro.chaves.cofre')}</p>
           </fieldset>
-          {erro && <p className="error" role="alert">{erro}</p>}
+          {erro != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={erro} />}
           <button className="btn btn--primary" type="submit" aria-busy={indo === 'conectar'}>{indo === 'conectar' ? t('conexoes.outro.conectando') : t('conexoes.outro.conectar')}</button>
         </form>
       )}
@@ -227,7 +229,7 @@ function CartaoApp({ a, dono, ligado, escrita, aberto, variasContas, onAbrir, on
   const [trocar, setTrocar] = useState<Record<string, string> | null>(null);
   const [confirmar, setConfirmar] = useState(false);
   const fazer = (acao: string, f: () => Promise<unknown>, ok?: string) => void enviar(a.nome, acao, async () => {
-    try { await f(); if (ok) onMsg({ kind: 'ok', text: ok }); onMudou(); } catch (x) { onMsg({ kind: 'error', text: errMsg(x) }); }
+    try { await f(); if (ok) onMsg({ kind: 'ok', text: ok }); onMudou(); } catch (x) { onMsg({ kind: 'error', text: x }); }
   });
   const estado = !ligado ? t('conexoes.outro.app.estadoDesligado') : escrita ? t('conexoes.outro.app.estadoEscrita') : t('conexoes.outro.app.estadoConsulta');
   const termo = filtro.trim().toLowerCase();
@@ -238,7 +240,7 @@ function CartaoApp({ a, dono, ligado, escrita, aberto, variasContas, onAbrir, on
       <button className="app-outro__cab" onClick={() => onAbrir(!aberto)} aria-expanded={aberto}>
         <BrandLogo kind={a.icone || `app-proprio:${a.nome}`} name={a.app} size={36} />
         <span className="app-outro__nome"><b>{a.app}{a.apelido ? ` · ${a.apelido}` : ''}</b>
-          <span className="row row--wrap app-outro__selos"><span className={`badge ${ligado ? 'badge--ok' : ''}`}>{estado}</span>
+          <span className="row row--wrap app-outro__selos">{ligado ? <span className="badge badge--ok">{estado}</span> : <Estado e="desligado" />}
             {variasContas && a.principal && <span className="badge">{t('conexoes.multi.principal')}</span>}</span></span>
         <Icon name={aberto ? 'chevron-up' : 'chevron'} size={14} />
       </button>

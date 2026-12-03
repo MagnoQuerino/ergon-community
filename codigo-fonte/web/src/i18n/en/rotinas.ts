@@ -555,6 +555,20 @@ const rotinas: Traducao<typeof pt> = {
   'precisa.web': "Web search",
   'precisa.arquivos': "Document reading",
   'precisa.planilhas': "Spreadsheet reading",
+  'cartao.quando': 'When',
+  'cartao.leDe': 'Reads from',
+  'cartao.entrega': 'Delivers',
+  'cartao.ultima': 'Last run',
+  'cartao.ajustes': 'Instructions',
+  'cartao.gatilho.schedule': 'On schedule',
+  'cartao.gatilho.manual': 'When you ask',
+  'historico.linhaDoTempo': 'Runs',
+  'erro.ativar': "The routine wasn't turned on",
+  'erro.executar': "The routine didn't run",
+  'erro.execucao': 'The run failed',
+  'erro.salvar': 'Not saved',
+  'erro.acao': "That didn't work",
+  'erro.desfazer': "Couldn't undo",
 };
 
 export default rotinas;
