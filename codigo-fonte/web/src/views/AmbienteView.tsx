@@ -10,6 +10,10 @@ import { ChatPanel } from '../components/ChatPanel.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { StructureCard } from '../components/StructureCard.tsx';
 import { CentralTrabalho, type CentralSection } from '../components/CentralTrabalho.tsx';
+import { FichaAgente } from '../components/FichaAgente.tsx';
+import { LegendaCidade } from '../components/LegendaCidade.tsx';
+import { Estado } from '../components/Estado.tsx';
+import { estadoDe } from '../lib/estados.ts';
 import { useResource } from '../lib/live.ts';
 import { OPS_EVENTS, OPS_URL, cloudOn, summaryOf, type AmbientOps, type Distribution } from '../lib/ambient.ts';
 import { openDecisions } from '../lib/open.ts';
@@ -137,8 +141,10 @@ export function AmbienteView({ state, onNavigate, selectedId, onSelect, reload, 
     return () => clearTimeout(t);
   }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (selected) setChatAgent(selected); }, [selected]);
-  // escolher um agente na cidade troca a gaveta para a conversa dele
-  useEffect(() => { if (selectedId) setCentral(null); }, [selectedId]);
+  // escolher um agente na cidade troca a gaveta para a ficha dele (rc.51, padronização, ponto 12: a mesma ficha da
+  // Equipe e da janela do agente); "Conversar" troca a ficha pela conversa
+  const [painel, setPainel] = useState<'ficha' | 'conversa'>('ficha');
+  useEffect(() => { if (selectedId) { setCentral(null); setPainel('ficha'); } }, [selectedId]);
 
   const structures: StructureIn[] = useMemo(() => structs.map((s) => ({ id: s.id, kind: s.kind, name: s.name, i: s.i, j: s.j, floors: s.floors.map((f) => ({ id: f.id, level: f.level, slots: f.slots })) })), [structs]);
 
@@ -211,6 +217,8 @@ export function AmbienteView({ state, onNavigate, selectedId, onSelect, reload, 
           </div>
         )}
 
+        {/* rc.51 (padronização, ponto 12): a legenda das marcas sobre os agentes, com as palavras do dicionário de estados */}
+        {!lost && city.ready && !editing && <LegendaCidade themeId={themeId} />}
         {/* rc.27: a equipe em pausa aparece na Cidade (ninguém começa trabalho novo); retomar fica à mão */}
         {state.teamPausa?.pausada && (
           <div className="cidade-pausa" role="status">
@@ -259,8 +267,11 @@ export function AmbienteView({ state, onNavigate, selectedId, onSelect, reload, 
           </div>
         )}
         {chatAgent && (
-          <div className={`chat-drawer ${chatOpen ? 'chat-drawer--open' : ''}`} style={{ width: CHAT_W }}>
-            <ChatPanel agent={chatAgent} onClose={() => onSelect(null)} />
+          <div className={`chat-drawer ${chatOpen ? 'chat-drawer--open' : ''}${painel === 'ficha' ? ' ficha-drawer' : ''}`} style={{ width: CHAT_W }}>
+            {painel === 'ficha'
+              ? <FichaAgente key={chatAgent.id} agentId={chatAgent.id} lite={chatAgent} cabecalho onClose={() => onSelect(null)}
+                  acoes={<button type="button" className="btn btn--primary btn--sm" onClick={() => setPainel('conversa')}><Icon name="chat" size={14} /> {t('agente.ficha.conversar')}</button>} />
+              : <ChatPanel agent={chatAgent} onClose={() => onSelect(null)} />}
           </div>
         )}
       </div>
@@ -390,7 +401,7 @@ function HtmlBuilding({ s, known, onSelect, selectedId }: { s: Structure; known:
             {(by.get(f.id) ?? []).map((a) => (
               <button key={a.id} className={`agent-chip ${selectedId === a.id ? 'agent-chip--on' : ''}`} onClick={() => onSelect(a.id)}>
                 <span className="avatar avatar--sm" style={letterStyle(a.color)}>{a.name[0]}</span> {a.name}
-                {a.run_status && <span className="badge badge--warn">{a.run_status === 'running' ? t('cidade.simples.trabalhando') : a.run_status === 'queued' ? t('cidade.simples.naFila') : t('cidade.simples.aguarda')}</span>}
+                {estadoDe('agente', a.run_status) && <Estado e={estadoDe('agente', a.run_status)!} />}
               </button>
             ))}
           </div>

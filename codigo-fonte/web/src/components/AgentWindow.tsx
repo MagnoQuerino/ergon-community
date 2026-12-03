@@ -20,6 +20,10 @@ import { MemoriaTab } from './MemoriaTab.tsx';
 import { PersonalityPicker } from './PersonalityPicker.tsx';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { AgentPreview } from './AgentPreview.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { Estado } from './Estado.tsx';
+import { FichaAgente } from './FichaAgente.tsx';
+import { estadoDe } from '../lib/estados.ts';
 import { cardClick, cardKey } from '../lib/cardClick.ts';
 import { destinoDaExecucao, rotuloDaLinha, rotuloDoDestino } from '../lib/atividade.ts';
 import { openCard, openConversation } from '../lib/open.ts';
@@ -48,6 +52,7 @@ const TOOL_STATUS: Readonly<Record<AgentTool['status'], Rotulo>> = {
   'atualizando': 'agente.ferramenta.atualizando',
 };
 const fmtN = (n: number | null | undefined) => fmtNumero(n ?? 0);
+const FEITO = 'feito' as const; // i18n-ok: código do dicionário de estados (lib/estados.ts)
 
 /** O que quem abre já sabe do agente (a linha leve da lista, da conversa, da busca): o cabeçalho e a conversa aparecem na hora. */
 export type AgentHead = AgentLite & Partial<Pick<TeamAgent, 'status' | 'run_status' | 'building_name'>>;
@@ -97,6 +102,7 @@ export function AgentWindow({ agentId, initial, coordName, sectors, initialTab =
   }, [failed, agentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [tab, setTab] = useState<Tab>(status === 'active' ? initialTab : 'perfil');
+  const [editar, setEditar] = useState(false);
   // desativado (soube-se depois de abrir): conversa e treino ficam fechados, como se tivesse aberto assim
   useEffect(() => { if (status !== 'active' && (tab === 'conversa' || tab === 'treinar')) setTab('perfil'); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   // perfil alterado e não salvo: fechar (X, Esc, clique no fundo) pergunta antes, em vez de perder em silêncio
@@ -117,8 +123,8 @@ export function AgentWindow({ agentId, initial, coordName, sectors, initialTab =
                 <span className="muted">{daSemente(head.role)} · {daSemente(head.sector_name)}{place ? ` · ${place}` : ''}</span>
               </div>
               {a && <span className="chip" title={t('agente.janela.modeloDica')}>{modelName(a.model)}</span>}
-              {status !== 'active' && <span className="badge badge--warn">{t('agente.janela.desativado')}</span>}
-              {run && <span className="badge badge--warn">{t(RUN_STATUS[run])}</span>}
+              {/* rc.51 (padronização): o estado em uma palavra do dicionário (lib/estados.ts) */}
+              {status !== 'active' ? <Estado e="desligado" /> : estadoDe('agente', run) && <Estado e={estadoDe('agente', run)!} />}
               <button className="icon-btn" onClick={requestClose} aria-label={t('agente.janela.fechar')} title={t('agente.janela.fechar')}><Icon name="x" /></button>
             </header>
             <div className="tabs" role="tablist">
@@ -130,7 +136,13 @@ export function AgentWindow({ agentId, initial, coordName, sectors, initialTab =
             </div>
             <div className="awin__body">
               {tab === 'conversa' && <div className="awin__chat"><ChatPanel agent={{ ...head, id: agentId }} embedded draft={draft} conversationId={conversationId} /></div>}
-              {tab === 'perfil' && (a ? <ProfileEditor agent={a} row={r} sectors={sectors} coordName={coordName} reload={reload} onClose={onClose} onDirty={(v) => { dirty.current = v; }} /> : <Loading error={full.error} />)}
+              {/* rc.51 (padronização, ponto 8): a ficha igual para todo agente; "Editar" abre o formulário de sempre */}
+              {tab === 'perfil' && (editar
+                ? (a ? <><button type="button" className="btn btn--sm btn--ghost awin__ficha" onClick={() => { if (keepTyped(dirty.current, t('agente.janela.descartarPerfil', { nome: head.name }))) setEditar(false); }}><Icon name="chevron-left" size={13} /> {t('agente.ficha.voltar')}</button>
+                  <ProfileEditor agent={a} row={r} sectors={sectors} coordName={coordName} reload={reload} onClose={onClose} onDirty={(v) => { dirty.current = v; }} /></>
+                  : full.error ? <ErroCartao titulo={t('agente.ficha.erro')} erro={full.error} onTentarDeNovo={full.reload} /> : <Loading />)
+                : <FichaAgente agentId={agentId} lite={a ?? null} onMemoria={() => setTab('memoria')}
+                    acoes={<button type="button" className="btn btn--sm btn--primary" onClick={() => setEditar(true)} disabled={!a}><Icon name="edit" size={13} /> {t('agente.ficha.editar')}</button>} />)}
               {tab === 'treinar' && <TrainTab agent={{ id: agentId, name: head.name }} full={a} onAgentChanged={reload} onConversa={() => setTab('conversa')} />}
               {tab === 'memoria' && <MemoriaTab agent={{ id: agentId, name: head.name }} />}
               {tab === 'atividade' && <ActivityTab agentId={agentId} />}
@@ -142,7 +154,7 @@ export function AgentWindow({ agentId, initial, coordName, sectors, initialTab =
               <span className="grow" />
               <button className="icon-btn" onClick={onClose} aria-label={t('agente.janela.fechar')} title={t('agente.janela.fechar')}><Icon name="x" /></button>
             </header>
-            <div className="awin__body"><Loading error={failed} /></div>
+            <div className="awin__body">{failed ? <ErroCartao titulo={t('agente.ficha.erro')} erro={failed} onTentarDeNovo={reload} /> : <Loading />}</div>
           </>
         )}
       </section>
@@ -389,7 +401,7 @@ function ProfileEditor({ agent, row, sectors, coordName, reload, onClose, onDirt
         ) : <p className="hint">{t('agente.perfil.bibliotecaIndisponivel')}</p>}
       </div>
 
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      {msg && (msg.kind === 'error' ? <ErroCartao titulo={t('agente.ficha.naoSalvou')} erro={msg.text} /> : <p className="ok" role="status">{msg.text}</p>)}
       {offResult && (
         <div className="ok">
           {t('agente.perfil.desativadoOk', { nome: agent.name })} {offResult.redistributed.length ? t('agente.perfil.redistribuidas', { lista: fmtLista(offResult.redistributed.map((r) => `#${r.number} → ${r.to}`)) }) : t('agente.perfil.semTarefasAbertas')}
@@ -418,7 +430,7 @@ function ProfileEditor({ agent, row, sectors, coordName, reload, onClose, onDirt
 function ActivityTab({ agentId }: { agentId: string }) {
   const d = useResource<Activity>(`/api/agents/${agentId}/activity`, ['runs.changed', 'tasks.changed']);
   const t = useT();
-  if (!d.data) return <Loading error={d.error} />;
+  if (!d.data) return d.error ? <ErroCartao titulo={t('agente.ficha.atividadeErro')} erro={d.error} onTentarDeNovo={d.reload} /> : <Loading />;
   const tot = d.data.totals;
   return (
     <div>
@@ -426,7 +438,7 @@ function ActivityTab({ agentId }: { agentId: string }) {
       <h4>{t('agente.atividade.comQuem')}</h4>
       {d.data.tasks.length ? (
         // cada tarefa abre o card dela (antes, a lista só mostrava)
-        <ul className="plain">{d.data.tasks.map((x) => <li key={x.id} className="card-click" onClick={cardClick(() => openCard(x.id))}><button type="button" className="card-open" onClick={() => openCard(x.id)} aria-label={t('agente.atividade.abrirCard', { numero: x.number, titulo: x.title })}><span className="muted">#{x.number}</span> {x.title}</button> <span className={`badge ${x.completed ? 'badge--ok' : ''}`}>{x.completed ? t('agente.atividade.feito') : x.column_name}</span></li>)}</ul>
+        <ul className="plain">{d.data.tasks.map((x) => <li key={x.id} className="card-click" onClick={cardClick(() => openCard(x.id))}><button type="button" className="card-open" onClick={() => openCard(x.id)} aria-label={t('agente.atividade.abrirCard', { numero: x.number, titulo: x.title })}><span className="muted">#{x.number}</span> {x.title}</button> {x.completed ? <Estado e={FEITO} /> : <span className="badge">{x.column_name}</span>}</li>)}</ul>
       ) : <p className="hint">{t('agente.atividade.semTarefas')}</p>}
       <h4>{t('agente.atividade.ultimas')}</h4>
       <div className="table-wrap"><table className="table">
@@ -443,7 +455,7 @@ function ActivityTab({ agentId }: { agentId: string }) {
             <td>{tipo}</td>
             <td>{r.mode === 'simulated' ? <span className="badge badge--warn">{t('agente.atividade.semContaIa')}</span> : modelName(r.model)}</td>
             <td>{r.tokens_in === null ? '—' : fmtN((r.tokens_in ?? 0) + (r.tokens_out ?? 0))}</td>
-            <td>{RUN_STATUS[r.status] ? t(RUN_STATUS[r.status]) : r.status}{r.error ? <span className="small error-inline"> {r.error}</span> : null}</td>
+            <td>{estadoDe('execucao', r.status) ? <Estado e={estadoDe('execucao', r.status)!} /> : RUN_STATUS[r.status] ? t(RUN_STATUS[r.status]) : r.status}{r.error ? <span className="small error-inline"> {r.error}</span> : null}</td>
           </tr>
           );
         })}

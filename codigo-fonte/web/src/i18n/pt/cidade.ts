@@ -284,6 +284,13 @@ const cidade = {
   'foco.decisoes': { one: '{n} decisão esperando você.', other: '{n} decisões esperando você.' },
   'foco.ver': 'Ver',
   'foco.agentes': 'Agentes',
+  'legenda.titulo': "Legenda",
+  'legenda.mostrar': "Mostrar a legenda",
+  'legenda.recolher': "Recolher a legenda",
+  'central.erroTitulo': "Não deu para ler o trabalho agora",
+  'central.maisErro': "Não deu para mostrar mais",
+  'foco.erroSetores': "Os setores não abriram",
+  'foco.erroLista': "A lista não abriu",
 } as const satisfies Area;
 
 export default cidade;

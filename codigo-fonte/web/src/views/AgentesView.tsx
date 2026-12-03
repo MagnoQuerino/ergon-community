@@ -11,6 +11,9 @@ import type { AppState } from '../lib/types.ts';
 import { AgentFigure } from '../components/AgentFigure.tsx';
 import { useCorDoAgente, varsDaCor } from '../lib/cores-agentes.ts';
 import { Icon } from '../components/Icon.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { Estado } from '../components/Estado.tsx';
+import { estadoDe } from '../lib/estados.ts';
 import { MoveTray, type Pick } from '../components/MoveTray.tsx';
 import { NewAgentDialog } from '../components/NewAgentDialog.tsx';
 import { DistributionDialog } from '../components/DistributionDialog.tsx';
@@ -20,7 +23,6 @@ import { cardClick } from '../lib/cardClick.ts';
 import { tipoComum } from '../lib/team.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
 
-const RUN_LABEL = { running: 'equipe.rodando.trabalhando', queued: 'equipe.rodando.naFila', waiting_user: 'equipe.rodando.aguardaVoce' } as const;
 const CARD_H = 132; const CARD_MIN = 280;
 type Mode = 'setor' | 'estrutura';
 type Open = { kind: 'sector'; key: string; name: string } | { kind: 'structure'; id: string; name: string } | null;
@@ -222,7 +224,7 @@ function MemberList({ title, filter, scope, card, empty }: { title: string; filt
   return (
     <div className="members">
       {title && <h3 className="members__title">{title} <span className="muted">· {list.ready ? fmtNumero(list.total) : '…'}</span></h3>}
-      {list.error && <p className="error">{list.error} <button className="linkish" onClick={list.reload}>{t('equipe.tentarDeNovo')}</button></p>}
+      {list.error && <ErroCartao titulo={t('equipe.erro.lista')} erro={list.error} acoes={<button className="btn btn--sm" onClick={list.reload}>{t('equipe.tentarDeNovo')}</button>} />}
       {list.ready && <VirtualGrid items={list.items} hasMore={!!list.next} onNeedMore={list.more} rowHeight={CARD_H} minColWidth={CARD_MIN} render={card} keyOf={(a) => a.id} label={title || t('equipe.agentes')} empty={<p className="hint">{empty}</p>} />}
     </div>
   );
@@ -244,7 +246,7 @@ function Pager({ page, label }: { page: { prev: null | (() => void); next: null 
 function SectorGroups({ scope, card, onOpenGroup }: { scope: string; card: (a: TeamAgent) => ReactNode; onOpenGroup: (o: Open) => void }) {
   const t = useT();
   const g = useGroupPages<TeamSector>((c) => teamUrl.sectors('', c, 24), scope);
-  if (g.error) return <p className="error">{g.error} <button className="linkish" onClick={g.reload}>{t('equipe.tentarDeNovo')}</button></p>;
+  if (g.error) return <ErroCartao titulo={t('equipe.erro.grupos')} erro={g.error} acoes={<button className="btn btn--sm" onClick={g.reload}>{t('equipe.tentarDeNovo')}</button>} />;
   if (!g.data) return <div className="groups groups--loading" aria-busy="true" />;
   return (
     <>
@@ -279,7 +281,7 @@ function StructureGroups({ scope, card, onOpenGroup, onToast }: { scope: string;
     try { await api.post(`/api/structures/${b.id}/floors`); onToast({ text: t('equipe.andarNovo', { nome: b.name }) }); g.reload(); }
     catch (e) { onToast({ text: errMsg(e), tone: 'error' }); } finally { setAdding(null); }
   };
-  if (g.error) return <p className="error">{g.error} <button className="linkish" onClick={g.reload}>{t('equipe.tentarDeNovo')}</button></p>;
+  if (g.error) return <ErroCartao titulo={t('equipe.erro.grupos')} erro={g.error} acoes={<button className="btn btn--sm" onClick={g.reload}>{t('equipe.tentarDeNovo')}</button>} />;
   if (!g.data) return <div className="groups groups--loading" aria-busy="true" />;
   return (
     <>
@@ -328,8 +330,9 @@ function AgentCard({ a, pending, onOpen, onDrag, onMove, extra }: {
         <span className="tcard__sector">{daSemente(a.sector_name)}</span>
         {a.coordinator && <span className="tcard__meta"><Icon name="lock" size={12} /> {t('equipe.card.cargoFixo')}</span>}
         <span className="tcard__meta"><Icon name="pin" size={12} /> {a.building_name ? nomeDaConstrucao(a.building_name) : '—'}</span>
-        {pending ? <span className="badge">{t('equipe.card.movendo')}</span> : a.run_status ? <span className="badge badge--warn">{t(RUN_LABEL[a.run_status])}</span> : null}
-        {a.status !== 'active' && <span className="muted small">{a.deactivation_note ?? t('equipe.card.desativado')}</span>}
+        {/* rc.51 (padronização): o estado em uma palavra do dicionário (lib/estados.ts) */}
+        {pending ? <span className="badge">{t('equipe.card.movendo')}</span> : a.status !== 'active' ? <Estado e="desligado" /> : estadoDe('agente', a.run_status) ? <Estado e={estadoDe('agente', a.run_status)!} /> : null}
+        {a.status !== 'active' && a.deactivation_note && <span className="muted small">{a.deactivation_note}</span>}
         {extra}
       </div>
       <div className="tcard__menu">
