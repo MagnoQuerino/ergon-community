@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { Icon } from './Icon.tsx';
 import { erroNaTela } from '../lib/erro-tela.ts';
-import { useT } from '../i18n/index.ts';
+import { useIdioma, useT } from '../i18n/index.ts';
 
 /**
  * titulo: o que não deu, na voz da tela ("O e-mail não foi enviado"). erro: o que a API jogou. acoes: os botões da tela
@@ -13,7 +13,7 @@ export function ErroCartao({ titulo, erro, acoes, onTentarDeNovo, onEntrar }: {
   titulo: string; erro: unknown; acoes?: ReactNode; onTentarDeNovo?: () => void; onEntrar?: () => void;
 }) {
   const t = useT();
-  const e = erroNaTela(erro);
+  const e = erroNaTela(erro, useIdioma());
   const porque = e.porque ?? t(`geral.erro.${e.porqueCodigo}`);
   const padrao = e.acao === 'tentarDeNovo' && onTentarDeNovo ? <button className="btn btn--sm" onClick={onTentarDeNovo}>{t('geral.erro.tentarDeNovo')}</button>
     : e.acao === 'entrar' && onEntrar ? <button className="btn btn--sm btn--primary" onClick={onEntrar}>{t('geral.erro.entrar')}</button> : null;

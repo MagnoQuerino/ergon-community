@@ -2,11 +2,12 @@
 // essencial (travado) e o que a pessoa pediu ao coordenador a mais —, e "Restaurar originais". Ajustar é pela conversa
 // com o coordenador ("Ari, nos resumos quero também o valor em R$"); aqui só se vê e se volta ao original.
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
 import type { TipoEntrega } from './EntregaDetalhes.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 
 interface Ativos {
   personalizado: boolean;
@@ -17,10 +18,10 @@ export function ModelosEntrega({ dono }: { dono: boolean }) {
   const t = useT();
   const d = useResource<Ativos>('/api/modelos-entrega', ['settings.changed']);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const restaurar = async () => {
     setBusy(true); setErr(null);
-    try { await api.post('/api/modelos-entrega/restaurar', {}); d.reload(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await api.post('/api/modelos-entrega/restaurar', {}); d.reload(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   if (!d.data) return null;
   return (
@@ -41,7 +42,7 @@ export function ModelosEntrega({ dono }: { dono: boolean }) {
           );
         })}
       </ul>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('configuracoes.erro.salvar')} erro={err} />}
       {dono && d.data.personalizado && (
         <button className="btn btn--sm" aria-busy={busy} onClick={() => void restaurar()}><Icon name="undo" size={14} /> {t('configuracoes.modelosEntrega.restaurar')}</button>
       )}

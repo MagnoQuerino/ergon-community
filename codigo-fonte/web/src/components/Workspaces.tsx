@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { useSurface } from '../lib/surface.ts';
 import { useBalao } from '../lib/balao.ts';
@@ -7,6 +7,7 @@ import { useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
 import { WsFoto } from './WsCard.tsx';
 import { filtrarWorkspaces, mostraBuscaWs, moverAtivo } from '../lib/busca-ws.ts';
+import { ErroCartao } from './ErroCartao.tsx';
 
 interface Workspace { id: string; name: string; role: string; current: boolean; agents: number; openTasks: number; working: number; waiting: number }
 
@@ -38,7 +39,7 @@ function WorkspacesPanel({ onClose }: { onClose: () => void }) {
   const world = useResource<{ link: { boundWorkspaceId: string | null; boundWorkspaceIds?: string[] } | null }>('/api/world/status', []);
   const ligadosWorld = world.data?.link?.boundWorkspaceIds ?? (world.data?.link?.boundWorkspaceId ? [world.data.link.boundWorkspaceId] : []);
   const list = res.data;
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [novo, setNovo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // busca pelo nome, com muitos workspaces: setas e Enter escolhem, Esc limpa e depois fecha
@@ -52,7 +53,7 @@ function WorkspacesPanel({ onClose }: { onClose: () => void }) {
 
   const act = async (fn: () => Promise<unknown>, depois: () => void) => {
     setBusy(true); setErr(null);
-    try { await fn(); depois(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await fn(); depois(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   const entrar = (w: Workspace) => (w.current ? onClose() : act(() => api.post('/api/session/workspace', { workspaceId: w.id }), recarregar));
   const criar = () => novo?.trim() && act(() => api.post('/api/workspaces', { name: novo }), recarregar);
@@ -66,7 +67,7 @@ function WorkspacesPanel({ onClose }: { onClose: () => void }) {
     <aside ref={ref} className="status-pop ws-pop" role="dialog" aria-labelledby="ws-title">
       <div className="drawer__head"><h3 className="drawer__title" id="ws-title">{t('geral.ws.titulo')}</h3><button className="icon-btn" onClick={onClose} aria-label={t('geral.comum.fechar')} title={t('geral.comum.fechar')}><Icon name="x" /></button></div>
       <p className="muted small">{t('geral.ws.explica')}</p>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.workspace')} erro={err} />}
       {comBusca && (
         <label className="help__search ws-busca" data-esc-own><Icon name="search" size={15} />
           <input type="search" value={busca} autoFocus data-autofocus placeholder={t('geral.ws.buscar')} aria-label={t('geral.ws.buscarAria')}

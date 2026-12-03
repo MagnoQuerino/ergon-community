@@ -4,9 +4,10 @@
  * vêm ligados na equipe).
  */
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useIdioma, useT } from '../i18n/index.ts';
 import { termosEm } from '../legal/termos.ts';
+import { ErroCartao } from './ErroCartao.tsx';
 
 export function TextoDosTermos() {
   const termos = termosEm(useIdioma());
@@ -44,10 +45,10 @@ export function AceiteDosTermos({ versao, onDone }: { versao: string; onDone: ()
   const termos = termosEm(useIdioma());
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const aceitar = async () => {
     setBusy(true); setErr(null);
-    try { await api.post('/api/me/termos', { versao }); onDone(); } catch (x) { setErr(errMsg(x)); setBusy(false); }
+    try { await api.post('/api/me/termos', { versao }); onDone(); } catch (x) { setErr(x); setBusy(false); }
   };
   return (
     <div className="lock lock--dialog" role="dialog" aria-modal="true" aria-labelledby="termos-aceite">
@@ -57,7 +58,7 @@ export function AceiteDosTermos({ versao, onDone }: { versao: string; onDone: ()
         <h3>{termos.titulo}</h3>
         <TextoDosTermos />
         <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> {t('conta.termos.liAceito')}</label>
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
         <button className="btn btn--primary btn--block" disabled={!ok || busy} onClick={() => void aceitar()}>{t('conta.termos.aceitar')}</button>
       </div>
     </div>

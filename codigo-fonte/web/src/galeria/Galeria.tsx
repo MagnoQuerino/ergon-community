@@ -13,6 +13,7 @@ import { PainelDetalhes } from '../components/PainelDetalhes.tsx';
 import { OQueMuda } from '../components/OQueMuda.tsx';
 import { ESTADOS } from '../lib/estados.ts';
 import { compararCampos } from '../lib/o-que-muda.ts';
+import { GaleriaConfig } from './config.tsx';
 
 type Largura = 'larga' | '380';
 const nada = () => { /* a galeria não navega */ };
@@ -100,6 +101,7 @@ export function Galeria({ larguras }: { larguras: Largura[] }) {
           </Peca>
         </div>
       )}</Secao>
+      <GaleriaConfig larguras={larguras} />
     </main>
   );
 }
