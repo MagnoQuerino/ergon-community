@@ -107,6 +107,18 @@ export const PATHS: Record<string, string> = {
   next: 'M6 5v14l9-7-9-7zM18 5v14',
   // "Mais": três pontos cheios (os do dots somem em 16 px)
   more: 'M5 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM17 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0z',
+  // rc.51 (padronização, peça 2): os onze estados (protótipo: ergon-world/docs/mockups/pecas-comuns.html)
+  'e-fila': 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2',
+  'e-andamento': 'M8 5.5l11 6.5-11 6.5z',
+  'e-voce': 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0',
+  'e-revisao': 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z',
+  'e-feito': 'M5 12.5l4.5 4.5L19 7.5',
+  'e-falhou': 'M12 3.5L2.5 20h19zM12 10v4.5M12 17.2h.01',
+  'e-pausado': 'M9 5.5v13M15 5.5v13',
+  'e-desligado': 'M12 3.5v8M7 6.6a7.5 7.5 0 1 0 10 0',
+  'e-bloqueado': 'M7.5 11h9a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 18.5v-5A2.5 2.5 0 0 1 7.5 11zM8 11V8a4 4 0 0 1 8 0v3M12 15v2.5',
+  'e-conectado': 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  'e-cancelado': 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM6 18L18 6',
 };
 
 /** O enquadramento de cada ícone quando o desenho pede (centro óptico: o peso do traço, não só a caixa). */
@@ -130,4 +142,8 @@ export const VIEWBOX: Record<string, string> = {
   'k-pergunta': '1.58 1.5 20.4 20.4',
   'k-canal': '1.28 1.45 21.4 21.4',
   'k-lote': '1.97 1.58 20.4 20.4',
+  // os estados: centro óptico (o triângulo e o sino pesam de um lado)
+  'e-andamento': '-0.33 0 24 24',
+  'e-voce': '0 0.3 24 24',
+  'e-desligado': '0 0.4 24 24',
 };
