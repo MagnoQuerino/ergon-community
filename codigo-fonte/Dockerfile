@@ -43,6 +43,8 @@ COPY scripts/scan-segredos.mjs scripts/scan-segredos.mjs
 # catálogo e o script do manifesto da build (o teste do selo gera um manifesto com ele)
 COPY ponte ponte
 COPY scripts/manifesto-build.mjs scripts/manifesto-build.mjs
+# as palavras das classes de grau máximo no plugin do motor (o teste grau confere que são as mesmas do servidor)
+COPY hermes/plugins/ergon_bridge/__init__.py hermes/plugins/ergon_bridge/__init__.py
 RUN npm test -w server && npm test -w web
 
 FROM ${NODE_IMAGE} AS runtime
