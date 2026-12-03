@@ -1,12 +1,17 @@
 import { Suspense, lazy, useRef, useState, type ComponentType } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { cloudOn, elapsed, OPS_URL, type AmbientOps, type Distribution, type OpsCategory, type OpsItem } from '../lib/ambient.ts';
 import { useResource } from '../lib/live.ts';
-import { openCard, openConversation, openDecisions } from '../lib/open.ts';
+import { openCard, openConversation } from '../lib/open.ts';
 import { useSurface } from '../lib/surface.ts';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { Icon } from './Icon.tsx';
-import { fmtHora, fmtNumero, tn, useT, type Chave } from '../i18n/index.ts';
+import { DecisionsPanel } from './DecisionsPanel.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { Estado } from './Estado.tsx';
+import type { Estado as CodigoDoEstado } from '../lib/estados.ts';
+import type { Decisions } from '../lib/types.ts';
+import { fmtHora, fmtNumero, useT, type Chave } from '../i18n/index.ts';
 
 /** Ala da nuvem (cliente do Ergon World): só aparece no workspace ligado ao World. */
 const nuvemMod = Object.values(import.meta.glob<{ default: ComponentType }>('../views/world/AlaNuvem.tsx'))[0];
@@ -43,7 +48,7 @@ export function CentralTrabalho({ ops, error, section, onSection, onClose, onBoa
         ))}
       </nav>
       <div className="central__body" role="tabpanel" aria-label={t(SECTION_TITLE[section])}>
-        {!ops ? (error ? <p className="error" role="alert">{t('cidade.central.erro', { erro: error })}</p>
+        {!ops ? (error ? <ErroCartao titulo={t('cidade.central.erroTitulo')} erro={error} />
           : <p className="muted">{t('cidade.central.lendo')}</p>) : <>
           {error && <p className="hint warn" role="status">{t('cidade.central.semAtualizacao', { erro: error, hora: fmtHora(ops.at) })}</p>}
           {section === 'trabalho' && <Trabalho ops={ops} onBoard={onBoard} />}
@@ -82,6 +87,14 @@ function Postos({ busy, limit }: { busy: number; limit: number | null }) {
   );
 }
 
+/** rc.51 (padronização): cada lista com a palavra do dicionário de estados (lib/estados.ts). */
+const ESTADO_DA_LISTA: Record<OpsCategory, CodigoDoEstado> = {
+  ativo: 'andamento', pronto: 'fila', bloqueado: 'bloqueado', precisa_de_voce: 'voce', impedido: 'pausado', falhou: 'falhou', // i18n-ok: códigos
+};
+function Sub({ cat, rotulo, n }: { cat: OpsCategory; rotulo: string; n?: number }) {
+  return <h3 className="central__sub central__sub--estado"><Estado e={ESTADO_DA_LISTA[cat]} /><span>{rotulo}</span>{n !== undefined && <span className="muted">{n}</span>}</h3>;
+}
+
 /** Uma linha: o retrato vem no próprio item (o agente leve do servidor), sem a lista da equipe. */
 function Linha({ it }: { it: OpsItem }) {
   const t = useT();
@@ -109,24 +122,26 @@ function Linha({ it }: { it: OpsItem }) {
 }
 
 /** Lista de uma categoria, com "ver mais" (pede a página seguinte ao servidor; os totais não mudam). */
-function Lista({ ops, cat, empty }: { ops: AmbientOps; cat: OpsCategory; empty?: string }) {
+function Lista({ ops, cat, empty, fora }: { ops: AmbientOps; cat: OpsCategory; empty?: string; fora?: ReadonlySet<string> }) {
   const t = useT();
   const [extra, setExtra] = useState<OpsItem[]>([]);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const items = [...ops.items[cat], ...extra.filter((x) => !ops.items[cat].some((y) => y.key === x.key))];
-  const left = ops.totals[cat] - items.length;
+  const [err, setErr] = useState<unknown>(null);
+  const todos = [...ops.items[cat], ...extra.filter((x) => !ops.items[cat].some((y) => y.key === x.key))];
+  const left = ops.totals[cat] - todos.length;
+  // fora: os que já aparecem noutro lugar da mesma tela (os cards de "Aguardando você", acima)
+  const items = fora ? todos.filter((x) => !x.taskId || !fora.has(x.taskId)) : todos;
   const more = async () => {
     setBusy(true); setErr(null);
-    try { const r = await api.get<AmbientOps>(`${OPS_URL}?category=${cat}&offset=${items.length}&limit=50`); setExtra((e) => [...e, ...r.items[cat]]); }
-    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { const r = await api.get<AmbientOps>(`${OPS_URL}?category=${cat}&offset=${todos.length}&limit=50`); setExtra((e) => [...e, ...r.items[cat]]); }
+    catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  if (!ops.totals[cat]) return empty ? <p className="muted small">{empty}</p> : null;
+  if (!ops.totals[cat] || (!items.length && left <= 0)) return empty ? <p className="muted small">{empty}</p> : null;
   return (
     <>
       <ul className="op-list">{items.map((it) => <Linha key={it.key} it={it} />)}</ul>
       {left > 0 && <button className="link" disabled={busy} onClick={() => void more()}>{busy ? t('geral.comum.carregando') : t('cidade.central.verMais', { n: left })}</button>}
-      {err && <p className="error small" role="alert">{err}</p>}
+      {!!err && <ErroCartao titulo={t('cidade.central.maisErro')} erro={err} onTentarDeNovo={() => void more()} />}
     </>
   );
 }
@@ -138,7 +153,7 @@ function Trabalho({ ops, onBoard }: { ops: AmbientOps; onBoard: () => void }) {
       <Postos busy={ops.local.busy} limit={ops.local.limit} />
       {ops.local.mode === 'simulated' && <p className="hint">{t('cidade.central.semIaAviso')}</p>}
       {ops.local.conversations > 0 && <p className="muted small">{t('cidade.central.conversas', { n: ops.local.conversations })}</p>}
-      <h3 className="central__sub">{t('cidade.central.emAndamento')}</h3>
+      <Sub cat="ativo" rotulo={t('cidade.central.emAndamento')} />
       <Lista ops={ops} cat="ativo" empty={t('cidade.central.nadaEmExecucao')} />
       <Nuvem />
       <p className="central__foot"><button className="link" onClick={onBoard}>{t('cidade.central.abrirQuadro')}</button><br />{t('cidade.central.quantosAoMesmoTempo')}</p>
@@ -170,31 +185,35 @@ function Espera({ ops }: { ops: AmbientOps }) {
     <>
       {nada && <p className="muted small">{t('cidade.central.nadaEsperando')}</p>}
       {ops.totals.pronto > 0 && <>
-        <h3 className="central__sub">{t('cidade.central.prontos')} <span className="muted">{ops.totals.pronto}</span></h3>
+        <Sub cat="pronto" /* i18n-ok: a categoria da API, não é texto */ rotulo={t('cidade.central.prontos')} n={ops.totals.pronto} />
         <p className="muted small">{t('cidade.central.prontosExplica')}</p>
         <Lista ops={ops} cat="pronto" /* i18n-ok: a categoria da API, não é texto */ />
       </>}
-      {ops.totals.bloqueado > 0 && <><h3 className="central__sub">{t('cidade.central.esperandoOutro')} <span className="muted">{ops.totals.bloqueado}</span></h3><Lista ops={ops} cat="bloqueado" /></>}
-      {ops.totals.impedido > 0 && <><h3 className="central__sub">{t('cidade.central.parados')} <span className="muted">{ops.totals.impedido}</span></h3><Lista ops={ops} cat="impedido" /></>}
+      {ops.totals.bloqueado > 0 && <><Sub cat="bloqueado" rotulo={t('cidade.central.esperandoOutro')} n={ops.totals.bloqueado} /><Lista ops={ops} cat="bloqueado" /></>}
+      {ops.totals.impedido > 0 && <><Sub cat="impedido" rotulo={t('cidade.central.parados')} n={ops.totals.impedido} /><Lista ops={ops} cat="impedido" /></>}
       {/* i18n-ok: a categoria da API (cat="falhou"), não é texto */}
-      {ops.totals.falhou > 0 && <><h3 className="central__sub">{t('cidade.central.falharam')} <span className="muted">{ops.totals.falhou}</span></h3><Lista ops={ops} cat="falhou" /></>}
+      {ops.totals.falhou > 0 && <><Sub cat="falhou" rotulo={t('cidade.central.falharam')} n={ops.totals.falhou} /><Lista ops={ops} cat="falhou" /></>}
     </>
   );
 }
 
+/**
+ * "Você" (rc.51, padronização, ponto 10): a mesma central de "Aguardando você" (filtro por tipo, agrupada por trabalho), e
+ * embaixo os trabalhos parados esperando você que ela não mostra (uma conversa que espera resposta, um card sem pedido).
+ */
 function Voce({ ops }: { ops: AmbientOps }) {
   const t = useT();
+  const dec = useResource<Decisions>('/api/decisions', ['proposals.changed', 'runs.changed', 'rules.changed', 'tasks.changed']);
+  const naCentral = new Set(dec.data?.cards.map((c) => c.id) ?? []);
+  const lidos = ops.items.precisa_de_voce;
+  const sobra = lidos.filter((x) => !x.taskId || !naCentral.has(x.taskId)).length + Math.max(0, ops.totals.precisa_de_voce - lidos.length);
   return (
     <>
-      <div className="central__cta">
-        <span>{tn('cidade.central.decisoes', { n: ops.decisions.total, qtd: <b>{fmtNumero(ops.decisions.total)}</b> })}</span>
-        {ops.decisions.total > 0 && <button className="btn btn--primary btn--sm" onClick={openDecisions} title={t('cidade.central.responderDica')}>{t('cidade.central.responder')}</button>}
-      </div>
-      {ops.totals.precisa_de_voce > 0 && <>
-        <h3 className="central__sub">{t('cidade.central.paradosEsperandoVoce')} <span className="muted">{ops.totals.precisa_de_voce}</span></h3>
-        <Lista ops={ops} cat="precisa_de_voce" />
+      <DecisionsPanel inline />
+      {sobra > 0 && <>
+        <Sub cat="precisa_de_voce" rotulo={t('cidade.central.paradosEsperandoVoce')} />
+        <Lista ops={ops} cat="precisa_de_voce" fora={naCentral} />
       </>}
-      {!ops.decisions.total && !ops.totals.precisa_de_voce && <p className="muted small">{t('cidade.central.nadaParaDecidir')}</p>}
     </>
   );
 }

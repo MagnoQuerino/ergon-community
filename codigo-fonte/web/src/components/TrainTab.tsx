@@ -4,6 +4,9 @@ import { useResource } from '../lib/live.ts';
 import type { Agent, AgentSkill, ArtifactRow, Training, TrainingList, TrainingSources } from '../lib/types.ts';
 import { Loading } from '../brand/Brand.tsx';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { Estado } from './Estado.tsx';
+import type { Estado as CodigoDoEstado } from '../lib/estados.ts';
 import { AdicionarCompetencia } from './AdicionarCompetencia.tsx';
 import { CompetenciasInstaladas, LojaCompetencias, SKILLS } from './CompetenciasProntas.tsx';
 import { RECURSOS } from '../lib/recursos.ts';
@@ -14,15 +17,12 @@ import { fmtDataHora, useT, type Chave, type ValoresDe } from '../i18n/index.ts'
 type Rotulo = { [K in Chave]: keyof ValoresDe<K> extends never ? K : never }[Chave];
 
 const when = (iso: string | null) => (iso ? fmtDataHora(iso) : '—');
-const TRAINING_STATUS: Record<Training['status'], { rotulo: Rotulo; cls: string }> = {
-  executando: { rotulo: 'agente.treino.status.executando', cls: 'badge--warn' }, em_revisao: { rotulo: 'agente.treino.status.emRevisao', cls: 'badge--warn' },
-  falhou: { rotulo: 'agente.treino.status.falhou', cls: 'badge--err' }, aprovado: { rotulo: 'agente.treino.status.aprovado', cls: 'badge--ok' },
-  descartado: { rotulo: 'agente.treino.status.descartado', cls: '' },
+// rc.51 (padronização): os estados no dicionário (lib/estados.ts). O treino em revisão espera a sua aprovação; a
+// competência ativa é o normal (sem selo)
+const TRAINING_STATUS: Record<Training['status'], CodigoDoEstado> = {
+  executando: 'andamento', em_revisao: 'voce', falhou: 'falhou', aprovado: 'feito', descartado: 'cancelado', // i18n-ok: códigos
 };
-const SKILL_STATUS: Record<AgentSkill['status'], { rotulo: Rotulo; cls: string }> = {
-  ativa: { rotulo: 'agente.treino.competencia.ativa', cls: 'badge--ok' }, desativada: { rotulo: 'agente.treino.competencia.desativada', cls: 'badge--warn' },
-  removida: { rotulo: 'agente.treino.competencia.removida', cls: 'badge--err' },
-};
+const SKILL_STATUS: Record<AgentSkill['status'], CodigoDoEstado | null> = { ativa: null, desativada: 'desligado', removida: 'cancelado' }; // i18n-ok: códigos
 
 /** As três coisas diferentes que dá para fazer no Treinar (rc.29), cada uma com o seu painel. */
 type ModoTreinar = 'ensinar' | 'adicionar' | 'consulta';
@@ -52,7 +52,7 @@ export function TrainTab({ agent, full, onAgentChanged, onConversa }: { agent: P
   const [target, setTarget] = useState<string>(''); // '' = competência nova
   const [seen, setSeen] = useState<string[]>([]); // falhas que a pessoa já leu (somem do topo; ficam no histórico)
   const formRef = useRef<HTMLDivElement>(null);
-  if (!d.data) return <Loading error={d.error} />;
+  if (!d.data) return d.error ? <ErroCartao titulo={t('agente.ficha.treinoErro')} erro={d.error} onTentarDeNovo={d.reload} /> : <Loading />;
   const { skills, trainings } = d.data;
   // a última tentativa que falhou fica à vista até a pessoa dar ciência: falha escondida pareceria sucesso
   const lastFailed = trainings[0]?.status === 'falhou' && !seen.includes(trainings[0].id) ? trainings[0] : null;
@@ -111,7 +111,7 @@ export function TrainTab({ agent, full, onAgentChanged, onConversa }: { agent: P
         <details className="block">
           <summary className="muted">{t('agente.treino.historico', { n: history.length })}</summary>
           <ul className="plain train__hist">{history.map((x) => (
-            <li key={x.id}><span className={`badge ${TRAINING_STATUS[x.status].cls}`}>{t(TRAINING_STATUS[x.status].rotulo)}</span> <b>{x.title}</b> <span className="muted small">{when(x.decidedAt ?? x.createdAt)}</span>
+            <li key={x.id}><Estado e={TRAINING_STATUS[x.status]} /> <b>{x.title}</b> <span className="muted small">{when(x.decidedAt ?? x.createdAt)}</span>
               {x.error && <div className="small error-inline">{x.error}</div>}</li>
           ))}</ul>
         </details>
@@ -280,7 +280,7 @@ function TrainingCard({ t: tr, skills, reload, onSeen }: { t: Training; skills: 
   const jaDisse = /Nada foi/.test(tr.error ?? ''); // i18n-ok: reconhece o português que o servidor manda
   return (
     <div className="train__card">
-      <div className="row"><b>{tr.title}</b> <span className={`badge ${st.cls}`}>{t(st.rotulo)}</span><span className="grow" /><span className="muted small">{when(tr.createdAt)}</span></div>
+      <div className="row"><b>{tr.title}</b> <Estado e={st} /><span className="grow" /><span className="muted small">{when(tr.createdAt)}</span></div>
       {updating && <p className="hint">{t('agente.treino.atualizaVersao', { titulo: updating.title, de: updating.version, para: updating.version + 1 })}</p>}
       {tr.status === 'executando' ? <p className="hint">{t('agente.treino.estudando')}</p> : tr.status === 'falhou' ? (
         <>
@@ -303,7 +303,7 @@ function TrainingCard({ t: tr, skills, reload, onSeen }: { t: Training; skills: 
           </div>
         </>
       )}
-      {msg && <p className="error" role="status">{msg}</p>}
+      {msg && <ErroCartao titulo={t('agente.ficha.acaoErro')} erro={msg} />}
     </div>
   );
 }
@@ -324,7 +324,7 @@ function SkillCard({ s, reload, onTeachMore }: { s: AgentSkill; reload: () => vo
   const st = SKILL_STATUS[s.status];
   return (
     <div className={`train__card ${s.status !== 'ativa' ? 'train__card--off' : ''}`}>
-      <div className="row"><b>{s.title}</b> <span className={`badge ${st.cls}`}>{t(st.rotulo)}</span> <span className="muted small">{t('agente.treino.versaoData', { versao: s.version, quando: when(s.updatedAt) })}</span></div>
+      <div className="row"><b>{s.title}</b> {st && <Estado e={st} />} <span className="muted small">{t('agente.treino.versaoData', { versao: s.version, quando: when(s.updatedAt) })}</span></div>
       {s.description && <p className="small">{s.description}</p>}
       <p className="muted small" title={t('agente.treino.usosDica')}>
         {s.uses ? t('agente.treino.usos', { n: s.uses, quando: when(s.lastUsedAt) }) : t('agente.treino.naoUsada')}
@@ -352,7 +352,7 @@ function SkillCard({ s, reload, onTeachMore }: { s: AgentSkill; reload: () => vo
           </span>
         )}
       </div>
-      {msg && <p className="error" role="status">{msg}</p>}
+      {msg && <ErroCartao titulo={t('agente.ficha.acaoErro')} erro={msg} />}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { newSeed } from '../world/pack.ts';
 import { AgentPreview } from './AgentPreview.tsx';
 import { EffectPicker, effectsFor, useFxOptions, type FxChoice } from './EffectPicker.tsx';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 import { MoveTray, type Pick } from './MoveTray.tsx';
 
 const COLORS = ['#2f6f8f', '#8a5a2b', '#c2603a', '#3f7d4e', '#6b4f8f', '#a33b4c', '#2d5f5a', '#b07d1f', '#4a5a8c', '#7a6a3a'];
@@ -91,7 +92,7 @@ export function NewAgentDialog({ onClose, onCreated }: { onClose: () => void; on
               </div>
             </div>
             <div className="field"><span>{t('equipe.efeitos.grupo')}</span><EffectPicker value={fx} onChange={setFx} options={options} /></div>
-            {err && <p className="error" role="alert">{err}</p>}
+            {err && <ErroCartao titulo={t('equipe.erro.criar')} erro={err} />}
           </div>
           <footer className="dlg__foot">
             <button type="button" className="btn btn--ghost" onClick={close}>{t('equipe.novo.cancelar')}</button>

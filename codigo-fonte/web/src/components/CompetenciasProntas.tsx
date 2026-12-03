@@ -9,6 +9,7 @@ import {
 } from '../lib/competencias-tela.ts';
 import { useSurface } from '../lib/surface.ts';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 import { useT, type Chave, type ValoresDe } from '../i18n/index.ts';
 
 type Rotulo = { [K in Chave]: keyof ValoresDe<K> extends never ? K : never }[Chave];
@@ -111,7 +112,7 @@ export function CompetenciasInstaladas({ agent, treinadas, reload, onAtualizar, 
           ))}
         </span>
       </div>
-      {erro && <p className="error" role="status">{erro}</p>}
+      {erro && <ErroCartao titulo={t('agente.ficha.acaoErro')} erro={erro} />}
       {!lib.data && !treinadas.length ? <p className="muted small">{lib.error ?? t('agente.prontas.lendo')}</p> : !lista.length ? (
         <p className="hint">{busca.trim() ? t('agente.comp.nadaBusca') : de === 'agente' ? t('agente.comp.nenhumaDeste', { nome: agent.name }) : t('agente.comp.nenhuma')}</p>
       ) : (
@@ -178,7 +179,7 @@ function DetalheDaBiblioteca({ i, agent, reload, onAtualizar, onFechar, onAltern
         ) : <button className="btn btn--sm btn--ghost" onClick={() => setConfirmar(true)}><Icon name="trash" size={13} /> {t('agente.comp.removerDaEquipe')}</button>)}
         {i.origem === 'equipe' && <span className="hint">{t('agente.comp.naoRemove')}</span>}
       </div>
-      {erro && <p className="error" role="status">{erro}</p>}
+      {erro && <ErroCartao titulo={t('agente.ficha.acaoErro')} erro={erro} />}
     </div>
   );
 }
@@ -267,7 +268,7 @@ export function LojaCompetencias({ agent, reload }: { agent: Agent; reload: () =
       )}
       <p className="muted small">{termo ? t('agente.loja.naInternet') : t('agente.loja.oficiais')}</p>
       {feito && <p className="ok" role="status">{feito}</p>}
-      {erro && <p className="error" role="status">{erro}</p>}
+      {erro && <ErroCartao titulo={t('agente.ficha.acaoErro')} erro={erro} />}
       {!loja.data ? <p className="muted small">{loja.error ?? t('agente.loja.abrindo')}</p> : (
         <>
           {emDestaque.length > 0 && (
@@ -330,7 +331,7 @@ function FichaDaLoja({ c, agent, onClose, onInstalada }: { c: CompetenciaLoja; a
         {barrada ? <p className="hint warn">{t('agente.loja.barrada')}</p> : (
           <label className="check"><input type="checkbox" checked={ligar} onChange={(e) => setLigar(e.target.checked)} /> {t('agente.loja.ligarDepois', { nome: agent.name })}</label>
         )}
-        {erro && <p className="error" role="status">{erro}</p>}
+        {erro && <ErroCartao titulo={t('agente.ficha.acaoErro')} erro={erro} />}
         <div className="cpop__acts">
           <button className="btn btn--ghost" onClick={onClose}>{t('agente.loja.fechar')}</button>
           {!barrada && <button className="btn btn--primary" onClick={() => void instalar()}>{ocupado ? t('agente.loja.instalando') : t('agente.loja.aprovar')}</button>}

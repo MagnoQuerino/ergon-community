@@ -3,6 +3,7 @@ import { fmtNumero, tn, useT } from '../i18n/index.ts';
 import { api, errMsg, type ApiError } from '../lib/api.ts';
 import { useSurface } from '../lib/surface.ts';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 
 interface Plan {
   planId: string; total: number;
@@ -77,7 +78,7 @@ export function DistributionDialog({ onClose, onApplied }: { onClose: () => void
             <ul>{plan.blocked.map((x) => <li key={x.sector}>{t('equipe.distrib.naoCabe', { n: x.waiting, setor: x.sector, casa: x.home })}</li>)}</ul>
           </div>
         )}
-        {err && <p className="error" role="alert">{err}</p>}
+        {err && <ErroCartao titulo={t('equipe.erro.distribuir')} erro={err} />}
         <footer className="dlg__foot">
           <button className="btn btn--ghost" onClick={onClose}>{plan?.total ? t('equipe.distrib.agoraNao') : t('equipe.distrib.fechar')}</button>
           {!!plan?.total && <button className="btn btn--primary" onClick={() => void apply()} aria-busy={busy}><Icon name="check" size={14} /> {busy ? t('equipe.distrib.aplicando') : t('equipe.distrib.aplicar', { n: plan.total })}</button>}

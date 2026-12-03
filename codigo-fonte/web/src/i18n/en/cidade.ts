@@ -284,6 +284,13 @@ const cidade: Traducao<typeof pt> = {
   'foco.decisoes': { one: '{n} decision waiting for you.', other: '{n} decisions waiting for you.' },
   'foco.ver': 'See',
   'foco.agentes': 'Agents',
+  'legenda.titulo': "Legend",
+  'legenda.mostrar': "Show the legend",
+  'legenda.recolher': "Hide the legend",
+  'central.erroTitulo': "Could not read the work right now",
+  'central.maisErro': "Could not show more",
+  'foco.erroSetores': "The sectors did not open",
+  'foco.erroLista': "The list did not open",
 };
 
 export default cidade;

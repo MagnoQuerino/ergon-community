@@ -11,6 +11,9 @@ import { ChatPanel } from '../components/ChatPanel.tsx';
 import { SalaPanel, SalasSecao } from '../components/Salas.tsx';
 import { DecisionsPanel } from '../components/DecisionsPanel.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { Estado } from '../components/Estado.tsx';
+import { estadoDe } from '../lib/estados.ts';
 import { TaskDetail } from '../components/TaskDetail.tsx';
 import { AgentAvatar } from '../components/AgentAvatar.tsx';
 import { VirtualGrid } from '../components/VirtualGrid.tsx';
@@ -175,7 +178,7 @@ export function FocoView({ state, selectedId, onSelect, onOpenAgent, onAskCoordi
                 <button className="btn btn--sm btn--ghost" onClick={() => sectors.next?.()} hidden={!sectors.next}>{t('cidade.foco.proximos')} <Icon name="chevron" size={12} /></button>
               </div>
             )}
-            {sectors.error && <p className="error small">{sectors.error} <button className="linkish" onClick={sectors.reload}>{t('cidade.foco.tentarDeNovo')}</button></p>}
+            {sectors.error && <ErroCartao titulo={t('cidade.foco.erroSetores')} erro={sectors.error} onTentarDeNovo={sectors.reload} acoes={<button className="btn btn--sm" onClick={sectors.reload}>{t('cidade.foco.tentarDeNovo')}</button>} />}
           </>
         )}
         <p className="hint foco__note">{t('cidade.foco.cidadeViva')}</p>
@@ -189,7 +192,8 @@ export function FocoView({ state, selectedId, onSelect, onOpenAgent, onAskCoordi
           <>
             <header className="foco__chat-head">
               <AgentAvatar agent={agent} size={36} />
-              <div className="foco__chat-who"><b>{agent.name}</b><small>{daSemente(agent.role)} · {daSemente(agent.sector_name)}{run && runLabel(run) ? ` · ${runLabel(run)}` : ''}</small></div>
+              <div className="foco__chat-who"><b>{agent.name}</b><small>{daSemente(agent.role)} · {daSemente(agent.sector_name)}</small></div>
+              {estadoDe('agente', run) && <Estado e={estadoDe('agente', run)!} />}
               <button className="btn btn--sm btn--ghost" onClick={() => onOpenAgent(agent.id, 'perfil', null, null, agent)}><Icon name="edit" size={13} /> {t('cidade.foco.perfil')}</button>
             </header>
             {conversa && conversa.agentId === agent.id
@@ -234,7 +238,7 @@ export function FocoView({ state, selectedId, onSelect, onOpenAgent, onAskCoordi
 /** Uma lista por partes na coluna da equipe: só as linhas à vista viram botões, e a próxima página chega ao rolar. */
 function Part({ list, chip, wait, empty }: { list: ReturnType<typeof useAgentList>; chip: (a: Who, fixed?: boolean) => ReactNode; wait: string; empty: string }) {
   const t = useT();
-  if (list.error) return <p className="error small">{list.error} <button className="linkish" onClick={list.reload}>{t('cidade.foco.tentarDeNovo')}</button></p>;
+  if (list.error) return <ErroCartao titulo={t('cidade.foco.erroLista')} erro={list.error} acoes={<button className="btn btn--sm" onClick={list.reload}>{t('cidade.foco.tentarDeNovo')}</button>} />;
   if (!list.ready) return <p className="muted small">{wait}</p>;
   // flex: none — dentro da coluna (flex) a grade guarda a altura de todas as linhas, e a coluna rola
   return (
