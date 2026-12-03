@@ -12,6 +12,7 @@ import { HttpError, now } from '../../lib/util.ts';
 import { throttle } from '../../security/factors.ts';
 import { estaBloqueado } from '../freio.ts';
 import { ESCOPOS, type Pontes } from './nucleo.ts';
+import { emIngles, paraIngles } from './ingles.ts';
 
 const CODIGO_MS = 10 * 60_000;
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
@@ -58,17 +59,19 @@ export function registrarOAuth(app: FastifyInstance, d: DepsOAuth): void {
     try { feito(null, Object.fromEntries(new URLSearchParams(String(corpo)))); } catch (e) { feito(e as Error, undefined); }
   });
 
-  const recurso = (req: FastifyRequest) => ({
-    resource: `${base(req)}/ponte/v1/mcp`, authorization_servers: [base(req)], bearer_methods_supported: ['header'], scopes_supported: [...ESCOPOS], resource_name: 'Ergon',
+  // o recurso é o MCP em inglês (o padrão); quem perguntou pelo caminho português recebe o português
+  const recurso = (req: FastifyRequest, pt = false) => ({
+    resource: `${base(req)}/${pt ? 'ponte' : 'bridge'}/v1/mcp`, authorization_servers: [base(req)], bearer_methods_supported: ['header'],
+    scopes_supported: pt ? [...ESCOPOS] : (paraIngles([...ESCOPOS], 'escopos') as string[]), resource_name: 'Ergon',
   });
   app.get('/.well-known/oauth-protected-resource', async (req) => recurso(req));
-  app.get('/.well-known/oauth-protected-resource/ponte/v1/mcp', async (req) => recurso(req));
+  app.get('/.well-known/oauth-protected-resource/ponte/v1/mcp', async (req) => recurso(req, !emIngles(req.raw)));
   app.get('/.well-known/oauth-authorization-server', async (req) => {
     const b = base(req);
     return {
-      issuer: b, authorization_endpoint: `${b}/oauth/autorizar`, token_endpoint: `${b}/oauth/token`, registration_endpoint: `${b}/oauth/registrar`,
+      issuer: b, authorization_endpoint: `${b}/oauth/authorize`, token_endpoint: `${b}/oauth/token`, registration_endpoint: `${b}/oauth/register`,
       response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none'], scopes_supported: [...ESCOPOS],
+      token_endpoint_auth_methods_supported: ['none'], scopes_supported: paraIngles([...ESCOPOS], 'escopos') as string[],
     };
   });
 
@@ -114,7 +117,7 @@ export function registrarOAuth(app: FastifyInstance, d: DepsOAuth): void {
 <style>body{font:16px system-ui,sans-serif;background:#16181d;color:#e8e8ea;display:grid;place-items:center;min-height:100vh;margin:0}form{background:#1f232b;padding:24px;border-radius:12px;width:min(360px,90vw);display:grid;gap:12px}
 input{font:inherit;padding:8px;border-radius:8px;border:1px solid #444;background:#111;color:inherit}.row{display:flex;gap:8px}button{font:inherit;padding:8px 14px;border-radius:8px;border:0;cursor:pointer}
 .ok{background:#4b3fb0;color:#fff}.no{background:#333;color:#eee}.err{color:#ff9b9b}</style></head><body>
-<form method="post" action="/oauth/autorizar"><h1 style="font-size:20px;margin:0">${t.titulo}</h1><p style="margin:0">${esc(t.pede.replace('{app}', nome))}</p>
+<form method="post" action="/oauth/authorize"><h1 style="font-size:20px;margin:0">${t.titulo}</h1><p style="margin:0">${esc(t.pede.replace('{app}', nome))}</p>
 ${erro ? `<p class="err" role="alert">${erro === 'codigo' ? t.codigoErrado : erro === 'semCodigo' ? t.semCodigo : t.erro}</p>` : ''}${oculto}
 ${etapa ? `<input type="hidden" name="etapa" value="${esc(etapa)}"><label>${t.codigo}<br><input name="codigo" inputmode="numeric" autocomplete="one-time-code" required maxlength="10" autofocus></label>`
     : `<label>${t.usuario}<br><input name="usuario" autocomplete="username" required maxlength="32"></label>

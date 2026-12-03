@@ -9,6 +9,14 @@ Pontes: um programa que só conversa com o Ergon pela Ponte (a API descrita em c
 derivada do Ergon; o autor escolhe a licença dele, inclusive comercial. Jogar, transmitir ao vivo ou gravar vídeo
 usando uma ponte no próprio Ergon é uso pessoal, mesmo com a transmissão monetizada.
 
+Os SDKs da Ponte e os exemplos (codigo-fonte/ponte/sdk e codigo-fonte/ponte/examples, publicados como @ergon/bridge e
+ergon-bridge) são MIT, com a licença em cada pasta. O Ergon falso (ponte/falso) e o contrato (openapi.yaml,
+asyncapi.yaml) seguem a licença do Ergon. O MIT não dá direito ao nome nem à marca "Ergon".
+
+The Bridge SDKs and examples (codigo-fonte/ponte/sdk and codigo-fonte/ponte/examples, published as @ergon/bridge and
+ergon-bridge) are MIT licensed; the license is in each folder. The fake Ergon (ponte/falso) and the contract stay under
+Ergon's license. The MIT license grants no right to the "Ergon" name or logo.
+
 Componentes de terceiros
 ------------------------
 

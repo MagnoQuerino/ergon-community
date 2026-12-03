@@ -47,7 +47,7 @@ export function PontesPanel() {
         <div className="row row--wrap">
           <button type="button" className="btn btn--sm" onClick={() => void fazer(async () => setCodigo(await api.post('/api/pontes/codigo')))}>{t('conexoes.pontes.parear')}</button>
           {r.data && !r.data.ouvindo && <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.post('/api/pontes/ligar'))}>{t('conexoes.pontes.ligar')}</button>}
-          {r.data?.ouvindo && <span className="muted small">{t('conexoes.pontes.oauth', { endereco: `http://127.0.0.1:${r.data.porta}/ponte/v1/mcp` })}</span>}
+          {r.data?.ouvindo && <span className="muted small">{t('conexoes.pontes.oauth', { endereco: `http://127.0.0.1:${r.data.porta}/bridge/v1/mcp` })}</span>}
         </div>
       )}
       <ReleDoWorld />

@@ -1,0 +1,17 @@
+{
+  "name": "@ergon/bridge",
+  "version": "1.0.0",
+  "description": "The Ergon Bridge SDK: take the Ergon team into a game, a robot, the car or a voice assistant.",
+  "type": "module",
+  "main": "./ergon-bridge.mjs",
+  "exports": { ".": "./ergon-bridge.mjs" },
+  "files": ["ergon-bridge.mjs", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "license": "MIT",
+  "author": "The Ergon authors",
+  "homepage": "https://github.com/MagnoQuerino/ergon-community/blob/main/docs/BRIDGES.md",
+  "repository": { "type": "git", "url": "git+https://github.com/MagnoQuerino/ergon-community.git", "directory": "codigo-fonte/ponte/sdk/js" },
+  "bugs": "https://github.com/MagnoQuerino/ergon-community/issues",
+  "keywords": ["ergon", "bridge", "ai-agents", "mcp", "robot", "game", "sdk"],
+  "publishConfig": { "access": "public", "provenance": true }
+}

@@ -20,6 +20,7 @@ import { baseDaPonte, type DepsOAuth, registrarOAuth } from './oauth.ts';
 import { Vistos, abrir, dentroDaJanela, selar } from './selado.ts';
 import { exigirFace, ligarWebSocket, registrarFaces } from './faces.ts';
 import { retrato, type Pendente } from './estado.ts';
+import { caminhoEmPortugues, emIngles, erroEmIngles, eventoEmIngles, paraIngles, paraPortugues, reescrever } from './ingles.ts';
 
 export interface DepsServidorPonte {
   db: Db;
@@ -59,7 +60,8 @@ const reqId = () => `ponte-${crypto.randomBytes(12).toString('hex')}`;
 
 export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   // forceCloseConnections: fechar a ponte não espera os fluxos de eventos (SSE) abertos
-  const app = Fastify({ logger: false, bodyLimit: 64 * 1024, forceCloseConnections: true });
+  // rewriteUrl: /bridge/v1/… (inglês, o padrão) vira /ponte/v1/… antes da rota; a resposta sai na língua do caminho
+  const app = Fastify({ logger: false, bodyLimit: 64 * 1024, forceCloseConnections: true, rewriteUrl: (raw) => reescrever(raw) });
 
   // DNS rebinding e páginas da web: o Host tem de ser o da ponte; pedido com Origin de navegador não entra
   app.addHook('onRequest', async (req) => {
@@ -70,16 +72,26 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     if (req.headers.origin && !mesmaOrigem) throw new HttpError(403, 'origem', 'A Ponte não atende páginas da web.');
     if (d.limpo() && req.url.split('?')[0] !== '/ponte/v1/compat') throw new HttpError(503, 'modo_limpo', 'O Ergon está no modo limpo (testar sem pontes e mods): as pontes voltam quando a pessoa desligar o modo limpo em Ajuda.');
   });
+  // o que é da Ponte (fora as faces que seguem padrões de fora: MCP, OpenAI e OAuth) fala as duas línguas
+  const daPonte = (url: string) => url.startsWith('/ponte/v1/') && !url.startsWith('/ponte/v1/mcp') && !url.startsWith('/ponte/v1/openai/');
+  app.addHook('preValidation', async (req) => {
+    const caminho = req.url.split('?')[0];
+    if (!daPonte(caminho)) return;
+    if (req.body && typeof req.body === 'object') req.body = paraPortugues(req.body, { tipoDaPonte: caminho === '/ponte/v1/parear' });
+    if (req.query && typeof req.query === 'object') req.query = paraPortugues(req.query);
+  });
+  app.addHook('preSerialization', async (req, _reply, payload) => (emIngles(req.raw) && daPonte(req.url.split('?')[0]) ? paraIngles(payload) : payload));
   app.setErrorHandler((err, req, reply) => {
     // MCP sem token: o cliente descobre o OAuth pelos metadados (RFC 9728)
     if (err instanceof HttpError && err.status === 401 && req.url.startsWith('/ponte/v1/mcp')) {
-      reply.header('www-authenticate', `Bearer resource_metadata="${baseDaPonte(req)}/.well-known/oauth-protected-resource"`);
+      reply.header('www-authenticate', `Bearer resource_metadata="${baseDaPonte(req)}/.well-known/oauth-protected-resource${emIngles(req.raw) ? '/bridge' : '/ponte'}/v1/mcp"`);
     }
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
+    const enviar = (status: number, error: string, message: string) => reply.status(status).send(emIngles(req.raw) ? erroEmIngles(error, message) : { error, message });
+    if (err instanceof HttpError) return enviar(err.status, err.code, err.message);
     const e = err as { statusCode?: number; validation?: unknown; message: string };
-    if (e.validation) return reply.status(400).send({ error: 'validacao', message: e.message });
-    if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: 'pedido', message: e.message });
-    return reply.status(500).send({ error: 'interno', message: 'A Ponte não conseguiu agora.' });
+    if (e.validation) return enviar(400, 'validacao', e.message);
+    if (e.statusCode && e.statusCode < 500) return enviar(e.statusCode, 'pedido', e.message);
+    return enviar(500, 'interno', 'A Ponte não conseguiu agora.');
   });
 
   /** A ponte do token e a sessão de quem pareou. */
@@ -169,6 +181,7 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     if (!String(req.headers.accept ?? '').includes('text/event-stream')) return d.pontes.eventos(p.workspace_id, p.user_id, q.desde ?? null, q.limite);
     // SSE: manda o que houver desde o cursor e segue mandando; o id de cada evento é o cursor de reconexão
     const fechar = d.pontes.abrirFluxo(p.id);
+    const ingles = emIngles(req.raw);
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -177,7 +190,10 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     const valendo = () => { const a = d.pontes.aindaVale(req.headers.authorization); return !!a && !d.limpo() && publica(a).faces.includes('eventos'); };
     const mandar = () => {
       const r = d.pontes.eventos(p.workspace_id, p.user_id, cursor, 200);
-      for (const e of r.eventos) res.write(`id: ${e.id}\nevent: ${e.tipo}\ndata: ${JSON.stringify(e)}\n\n`);
+      for (const e of r.eventos) {
+        const x = ingles ? eventoEmIngles(e) : e;
+        res.write(`id: ${e.id}\nevent: ${'type' in x ? x.type : e.tipo}\ndata: ${JSON.stringify(x)}\n\n`);
+      }
       cursor = r.proximo;
     };
     const fim = () => { clearInterval(t); fechar(); };
@@ -202,7 +218,8 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     // terceiros nunca bloqueia ninguém: é dado)
     if (b.origem !== 'terceiro' && d.freio(p.workspace_id, p.user_id, b.texto, `ponte "${p.nome}"`) === 'bloqueou') {
       d.pontes.registrar(p.workspace_id, p.id, p.user_id, 'seguranca', { texto: b.texto.slice(0, 200) }, 'bloqueou');
-      return { bloqueado: true, mensagem: 'Ergon bloqueado para você. Para desbloquear, entre no app do Ergon com a sua senha. O que estava em andamento continua.' };
+      return { bloqueado: true, mensagem: emIngles(req.raw) ? 'Ergon is locked for you. To unlock it, sign in to the Ergon app with your password. What was in progress keeps going.'
+        : 'Ergon bloqueado para você. Para desbloquear, entre no app do Ergon com a sua senha. O que estava em andamento continua.' };
     }
     // o agente: pelo id ou pelo nome; sem ele, o coordenador
     const ativos = d.db.all<{ id: string; name: string; coordinator: number }>("SELECT id, name, coordinator FROM agents WHERE workspace_id = ? AND status = 'active'", p.workspace_id);
@@ -337,18 +354,24 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
   const vistos = new Vistos();
   app.post('/ponte/v1/selado', { bodyLimit: 256 * 1024 }, async (req, reply) => {
     const b = (req.body ?? {}) as { parear?: { n?: string; c?: string }; k?: string; n?: string; c?: string };
+    const ingles = emIngles(req.raw);
+    const saida = (x: unknown) => (ingles ? paraIngles(x) : x);
     const via = req.headers['x-ergon-via'] === 'rele' ? 'rele' : 'local';
     if (b.parear) {
       const aberto = d.pontes.abrirPareamento<{ nome?: string; tipo?: string; teclado?: boolean; chave?: string }>(b.parear);
       if (!aberto) throw new HttpError(400, 'codigo', 'Código inválido ou vencido: gere outro no Ergon (Conexões › Pontes).');
-      const x = aberto.dado;
+      const x = paraPortugues(aberto.dado, { tipoDaPonte: true }) as typeof aberto.dado;
       if (typeof x.chave !== 'string' || typeof x.nome !== 'string' || !(TIPOS_DE_PONTE as readonly string[]).includes(String(x.tipo))) throw new HttpError(400, 'validacao', 'Pareamento selado incompleto.');
       const r = d.pontes.parear({ codigo: aberto.codigo, nome: x.nome.slice(0, 60), tipo: x.tipo as PonteRow['tipo'], teclado: x.teclado !== false }, via);
       const minha = d.pontes.combinarChave(r.ponte.id, x.chave);
-      return selar(aberto.chave, 'parear:r', { token: r.token, ponte: r.ponte, chave: minha, kid: r.ponte.id });
+      return selar(aberto.chave, 'parear:r', saida({ token: r.token, ponte: r.ponte, chave: minha, kid: r.ponte.id }));
     }
     const chave = typeof b.k === 'string' ? d.pontes.chaveSelada(b.k) : null;
-    const dentro = chave ? abrir<{ t?: number; metodo?: string; caminho?: string; corpo?: unknown; cabecalhos?: Record<string, string> }>(chave, b.k!, b) : null;
+    type Dentro = { t?: number; metodo?: string; caminho?: string; corpo?: unknown; cabecalhos?: Record<string, string> };
+    const aberto = chave ? abrir<Record<string, unknown>>(chave, b.k!, b) : null;
+    // method/path/body/headers (inglês) ou metodo/caminho/corpo/cabecalhos; o corpo segue como veio (a rota de dentro traduz)
+    const dentro: Dentro | null = aberto ? { t: aberto.t as number, metodo: (aberto.metodo ?? aberto.method) as string, caminho: (aberto.caminho ?? aberto.path) as string,
+      corpo: 'corpo' in aberto ? aberto.corpo : aberto.body, cabecalhos: (aberto.cabecalhos ?? aberto.headers) as Record<string, string> } : null;
     if (!chave || !dentro) throw new HttpError(401, 'selado', 'Envelope que não abre: pareie de novo.');
     if (!dentroDaJanela(dentro.t) || !vistos.novo(String(b.n))) throw new HttpError(401, 'selado', 'Envelope repetido ou fora da hora.');
     // o caminho normalizado tem de ser o mesmo que veio (nada de ".." nem "%2F" para sair da Ponte)
@@ -356,7 +379,8 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     let caminho = '';
     try { const u = new URL(bruto, 'http://ponte'); caminho = u.pathname + u.search === bruto && !/%2f|%2e|%5c|\.\.|\\/i.test(u.pathname) ? bruto : ''; } catch { caminho = ''; }
     const metodo = String(dentro.metodo ?? 'GET').toUpperCase();
-    if (!caminho.startsWith('/ponte/v1/') || caminho.startsWith('/ponte/v1/selado') || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo)) throw new HttpError(400, 'caminho', 'Caminho fora da Ponte.');
+    const emPt = caminhoEmPortugues(caminho).url;
+    if (!emPt.startsWith('/ponte/v1/') || emPt.startsWith('/ponte/v1/selado') || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo)) throw new HttpError(400, 'caminho', 'Caminho fora da Ponte.');
     const cab = dentro.cabecalhos ?? {};
     if (String(cab.accept ?? '').includes('text/event-stream')) throw new HttpError(400, 'fluxo', 'Pelo canal selado, busque os eventos com ?desde= (lista).');
     const r = await app.inject({ method: metodo as 'GET', url: caminho, payload: dentro.corpo === undefined ? undefined : JSON.stringify(dentro.corpo),
@@ -364,7 +388,8 @@ export function servidorDaPonte(d: DepsServidorPonte): FastifyInstance {
     let corpo: unknown = null;
     try { corpo = r.body ? JSON.parse(r.body) : null; } catch { corpo = r.body; }
     reply.header('cache-control', 'no-store');
-    return selar(chave, `${b.k}:r`, { status: r.statusCode, corpo });
+    // o corpo já vem na língua do caminho de dentro; o envelope, na do caminho de fora
+    return selar(chave, `${b.k}:r`, ingles ? { status: r.statusCode, body: corpo } : { status: r.statusCode, corpo });
   });
 
   registrarOAuth(app, { db: d.db, pontes: d.pontes, conferir: d.conferir, segundoFator: d.segundoFator, hosts: d.hosts });

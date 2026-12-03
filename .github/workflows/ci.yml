@@ -97,4 +97,6 @@ jobs:
       - name: Catálogo de pontes da comunidade (esquema)
         run: node ponte/conferir-catalogo.mjs
       - name: SDK Python da Ponte contra o Ergon falso
-        run: python3 -I ponte/sdk/python/test_ergon_ponte.py
+        run: python3 -I ponte/sdk/python/test_ergon_bridge.py
+      - name: SDKs e exemplos da Ponte (MIT) sem nada do app
+        run: node ponte/conferir-sdk.mjs

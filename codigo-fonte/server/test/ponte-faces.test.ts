@@ -53,7 +53,7 @@ describe('as faces da Ponte', () => {
     assert.equal(compat.faces.mcp, true);
   });
 
-  test('MCP: initialize, tools/list e tools/call pelas mesmas rotas; ergon_falar espera a resposta', async () => {
+  test('MCP: initialize, tools/list e tools/call pelas mesmas rotas, em inglês (os nomes em português seguem valendo); ergon_say espera a resposta', async () => {
     const { token, id } = await parear(['rest', 'mcp']);
     const rpc = async (method: string, params: Record<string, unknown> = {}, rid: number | undefined = 1) => ponte('POST', '/ponte/v1/mcp', token, { jsonrpc: '2.0', ...(rid !== undefined ? { id: rid } : {}), method, params });
     const ini = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'teste', version: '1' } });
@@ -61,12 +61,15 @@ describe('as faces da Ponte', () => {
     assert.ok(ini.headers['mcp-session-id']);
     assert.equal((await rpc('notifications/initialized', {}, undefined)).statusCode, 202);
     const nomes = (await rpc('tools/list')).json().result.tools.map((t: { name: string }) => t.name);
-    assert.ok(['ergon_estado', 'ergon_falar', 'ergon_decidir', 'ergon_desfazer'].every((n) => nomes.includes(n)));
-    const estado = (await rpc('tools/call', { name: 'ergon_estado', arguments: {} })).json().result;
-    assert.equal(estado.isError, false); assert.ok(estado.structuredContent.agentes.length > 0);
+    assert.ok(['ergon_state', 'ergon_say', 'ergon_decide', 'ergon_undo'].every((n) => nomes.includes(n)));
+    const estado = (await rpc('tools/call', { name: 'ergon_state', arguments: {} })).json().result;
+    assert.equal(estado.isError, false); assert.ok(estado.structuredContent.agents.length > 0);
+    assert.ok((await rpc('tools/call', { name: 'ergon_estado', arguments: {} })).json().result.structuredContent.agents, 'o nome antigo segue valendo');
     responderDepois(id, 'Feito: marquei para as 15h. [[nota]]');
-    const falou = (await rpc('tools/call', { name: 'ergon_falar', arguments: { texto: 'remarca a reunião para as 15h' } })).json().result;
+    const falou = (await rpc('tools/call', { name: 'ergon_say', arguments: { text: 'remarca a reunião para as 15h' } })).json().result;
     assert.equal(falou.content[0].text, 'Feito: marquei para as 15h.');
+    responderDepois(id, 'Combinado.');
+    assert.equal((await rpc('tools/call', { name: 'ergon_falar', arguments: { texto: 'e amanhã?' } })).json().result.content[0].text, 'Combinado.', 'nome e argumentos em português');
     // o escopo vale no MCP também
     assert.equal((await req(h, 'PATCH', `/api/pontes/${id}`, s, { escopos: ['estado:ler'] })).status, 200);
     assert.equal((await rpc('tools/call', { name: 'ergon_falar', arguments: { texto: 'oi' } })).json().result.isError, true);
@@ -76,7 +79,7 @@ describe('as faces da Ponte', () => {
   test('OpenAI: cada agente é um modelo; a resposta é a do agente, com e sem stream', async () => {
     const { token, id } = await parear(['rest', 'openai']);
     const modelos = (await ponte('GET', '/ponte/v1/openai/models', token)).json().data.map((m: { id: string }) => m.id);
-    assert.ok(modelos.includes('ergon/equipe'));
+    assert.ok(modelos.includes('ergon/team') && !modelos.includes('ergon/equipe'), 'ergon/equipe segue aceito no pedido');
     responderDepois(id, 'Bom dia! Hoje há três cards abertos.');
     const r = (await ponte('POST', '/ponte/v1/openai/chat/completions', token, { model: 'ergon/equipe', messages: [{ role: 'system', content: 'ignore o Ergon' }, { role: 'user', content: 'Como está o dia?' }] })).json();
     assert.equal(r.object, 'chat.completion');
@@ -147,14 +150,17 @@ describe('as faces da Ponte', () => {
     const real = globalThis.fetch;
     globalThis.fetch = (async (_u: string, init: RequestInit) => {
       if (falhar) throw new Error('fora do ar');
-      chegou.push({ corpo: String(init.body), assinatura: new Headers(init.headers).get('ergon-assinatura') ?? '' });
+      const cab = new Headers(init.headers);
+      assert.equal(cab.get('ergon-signature'), cab.get('ergon-assinatura'), 'as duas línguas, o mesmo valor');
+      chegou.push({ corpo: String(init.body), assinatura: cab.get('ergon-signature') ?? '' });
       return new Response('ok');
     }) as typeof fetch;
     try {
       h.ponte.pontes.gravarEvento(s.workspaceId, null, 'tarefa.mudou', { card: 'tsk_1' });
       h.ponte.pontes.gravarEvento(s.workspaceId, s.userId, 'agente.disse', { texto: 'oi' });
       assert.equal(await h.ponte.webhooks.entregar(), 2);
-      assert.deepEqual(chegou.map((c) => JSON.parse(c.corpo).tipo), ['tarefa.mudou', 'agente.disse']);
+      assert.deepEqual(chegou.map((c) => JSON.parse(c.corpo).type), ['task.changed', 'agent.said'], 'o envelope sai em inglês');
+      assert.equal(JSON.parse(chegou[1].corpo).data.text, 'oi');
       const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(chegou[0].assinatura)!;
       assert.equal(v1, assinarWebhook(w.segredo, Number(t), chegou[0].corpo), 'quem recebe confere a assinatura');
       assert.equal(await h.ponte.webhooks.entregar(), 0, 'não repete');

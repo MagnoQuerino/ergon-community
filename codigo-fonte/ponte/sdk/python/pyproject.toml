@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ergon-bridge"
+version = "1.0.0"
+description = "The Ergon Bridge SDK: take the Ergon team into a game, a robot, the car or a voice assistant."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "The Ergon authors" }]
+keywords = ["ergon", "bridge", "ai-agents", "mcp", "robot", "sdk"]
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: OS Independent"]
+dependencies = []
+
+[project.optional-dependencies]
+sealed = ["cryptography>=42"]
+
+[project.urls]
+Homepage = "https://github.com/MagnoQuerino/ergon-community/blob/main/docs/BRIDGES.md"
+Source = "https://github.com/MagnoQuerino/ergon-community/tree/main/codigo-fonte/ponte/sdk/python"
+
+[tool.setuptools]
+py-modules = ["ergon_bridge"]
