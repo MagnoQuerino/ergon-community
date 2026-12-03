@@ -557,6 +557,21 @@ const rotinas = {
   'precisa.web': "Pesquisa na web",
   'precisa.arquivos': "Leitura de documentos",
   'precisa.planilhas': "Leitura de planilhas",
+  // rc.51 (padronização): o cartão de rotina com modelo, o histórico como linha do tempo e os erros no modelo comum
+  'cartao.quando': 'Quando',
+  'cartao.leDe': 'Lê de',
+  'cartao.entrega': 'Entrega',
+  'cartao.ultima': 'Última',
+  'cartao.ajustes': 'Ajustes',
+  'cartao.gatilho.schedule': 'No horário',
+  'cartao.gatilho.manual': 'Quando você pedir',
+  'historico.linhaDoTempo': 'Execuções',
+  'erro.ativar': 'A rotina não foi ativada',
+  'erro.executar': 'A rotina não rodou',
+  'erro.execucao': 'A execução falhou',
+  'erro.salvar': 'Não foi salvo',
+  'erro.acao': 'Não deu certo',
+  'erro.desfazer': 'Não desfez',
 } as const satisfies Area;
 
 export default rotinas;

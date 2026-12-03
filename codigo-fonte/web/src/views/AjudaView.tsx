@@ -9,6 +9,7 @@ import { IntegridadePanel } from '../components/IntegridadePanel.tsx';
 import { Chamados } from '../components/Chamados.tsx';
 import { categoriaDoEndereco } from '../lib/relato.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
+import { ComeceAqui } from '../components/ComeceAqui.tsx';
 
 /**
  * Ajuda: manuais curtos de como fazer as coisas, mais "problemas comuns e como contornar". A coordenação também
@@ -17,7 +18,8 @@ import { CenaCabecalho } from '../arte/Cena.tsx';
  * do dicionário na hora de mostrar: a troca de idioma redesenha e a busca procura no idioma da tela.
  */
 /** coord e reviewer: quem faz hoje; ex: nomes reais de colegas para os exemplos de frases */
-interface Ctx { coord: string; reviewer: string; ex: [string, string, string]; go: (v: View, hash?: string) => void }
+/** passo: abre a tela de um passo do "Comece aqui" ('conversa': a conversa com quem coordena); ia: a conta de IA conectada */
+interface Ctx { coord: string; reviewer: string; ex: [string, string, string]; go: (v: View, hash?: string) => void; passo: (ir: View | 'conversa') => void; ia: boolean }
 interface Article { id: string; title: () => string; icon: string; keywords: () => string; body: (c: Ctx) => ReactNode }
 
 const Go = ({ c, v, hash, children }: { c: Ctx; v: View; hash?: string; children: ReactNode }) => <button className="link" onClick={() => c.go(v, hash)}>{children}</button>;
@@ -31,19 +33,19 @@ const LINHA_MANIFESTO = 'ERGON_MANIFESTO_URL=https://…/latest.json';
 
 const ARTICLES: Article[] = [
   { id: 'inicio', title: () => t('ajuda.inicio.titulo'), icon: 'compass', keywords: () => t('ajuda.inicio.palavras'),
+    // rc.51 (ponto 14): os passos viram cartões do modelo ("Comece aqui"); a explicação fica embaixo, para quem quiser ler
     body: (c) => <>
-      <p>{t('ajuda.inicio.p1')}</p>
-      <ol>
-        <li>{tn('ajuda.inicio.passo1', {
+      <ComeceAqui coord={c.coord} iaConectada={c.ia} onIr={c.passo} />
+      <details className="help__mais">
+        <summary>{t('ajuda.inicio.titulo')}</summary>
+        <p>{t('ajuda.inicio.p1')}</p>
+        <p>{tn('ajuda.inicio.passo1', {
           conecte: <b>{t('ajuda.inicio.passo1Conecte')}</b>,
           link: <Go c={c} v="conexoes">{t('ajuda.lugar.conexoesContasIa')}</Go>,
           aviso: <i>{t('geral.alerta.semIa')}</i>,
-        })}</li>
-        <li>{tn('ajuda.inicio.passo2', { converse: <b>{t('ajuda.inicio.passo2Converse', { nome: c.coord })}</b> })}</li>
-        <li>{tn('ajuda.inicio.passo3', { ative: <b>{t('ajuda.inicio.passo3Ative')}</b>, link: <Go c={c} v="rotinas">{t('ajuda.lugar.rotinas')}</Go> })}</li>
-        <li>{tn('ajuda.inicio.passo4', { ajuste: <b>{t('ajuda.inicio.passo4Ajuste')}</b> })}</li>
-      </ol>
-      <p>{tn('ajuda.inicio.p2', { link: <Go c={c} v="tarefas">{t('ajuda.lugar.tarefas')}</Go> })}</p>
+        })}</p>
+        <p>{tn('ajuda.inicio.p2', { link: <Go c={c} v="tarefas">{t('ajuda.lugar.tarefas')}</Go> })}</p>
+      </details>
     </> },
   { id: 'conversar', title: () => t('ajuda.conversar.titulo'), icon: 'chat', keywords: () => t('ajuda.conversar.palavras'),
     body: (c) => <>
@@ -200,7 +202,7 @@ const PROBLEMS: Array<{ id: string; q: () => string; a: (c: Ctx) => ReactNode; k
 ];
 
 /** onRedo só para quem pode refazer a equipe (o proprietário do workspace) */
-export function AjudaView({ state, onGo, onTour, onRedo }: { state: AppState; onGo: (v: View) => void; onTour: () => void; onRedo?: () => void }) {
+export function AjudaView({ state, onGo, onPasso, onTour, onRedo }: { state: AppState; onGo: (v: View) => void; onPasso?: (ir: View | 'conversa') => void; onTour: () => void; onRedo?: () => void }) {
   const t = useT();
   const idioma = useIdioma();
   const prefs = usePrefs();
@@ -215,6 +217,8 @@ export function AjudaView({ state, onGo, onTour, onRedo }: { state: AppState; on
     reviewer: state.team.reviewer?.name ?? t('ajuda.pagina.semRevisor'),
     ex: examplesOf(state.team.others),
     go: (v, hash) => { if (hash) history.replaceState(null, '', `#${hash}`); onGo(v); },
+    passo: (ir) => { if (onPasso) onPasso(ir); else if (ir !== 'conversa') onGo(ir); },
+    ia: state.executor.mode !== 'simulated',
   };
   const term = q.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const match = (s: string) => !term || s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').includes(term);

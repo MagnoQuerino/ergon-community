@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { ErroCartao } from './ErroCartao.tsx';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { RECURSOS, type ConectorCatalogo, type Conectores } from '../lib/recursos.ts';
 import { Icon } from './Icon.tsx';
@@ -15,13 +16,13 @@ export function ConectoresProntos({ dono }: { dono: boolean }) {
   const c = useResource<Conectores>(`${RECURSOS}/conectores`, ['agents.changed']);
   const [filtro, setFiltro] = useState('');
   const [aberto, setAberto] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok'; text: string } | { kind: 'error'; text: unknown } | null>(null);
   const instalados = new Map((c.data?.servidores ?? []).map((s) => [s.nome, s]));
   const escrita = new Set(c.data?.escrita ?? []);
   const termo = filtro.trim().toLowerCase();
   const lista = (c.data?.catalogo ?? []).filter((x) => !termo || x.nome.includes(termo) || x.descricao.toLowerCase().includes(termo));
   const fazer = async (f: () => Promise<unknown>, ok?: string) => {
-    try { await f(); setMsg(ok ? { kind: 'ok', text: ok } : null); c.reload(); } catch (x) { setMsg({ kind: 'error', text: errMsg(x) }); }
+    try { await f(); setMsg(ok ? { kind: 'ok', text: ok } : null); c.reload(); } catch (x) { setMsg({ kind: 'error', text: x }); }
   };
   const entrar = async (nome: string) => {
     try {
@@ -29,14 +30,14 @@ export function ConectoresProntos({ dono }: { dono: boolean }) {
       if (!r.endereco) { setMsg({ kind: 'error', text: r.erro || t('conexoes.prontos.entrarFalhou') }); return; }
       window.open(r.endereco, '_blank', 'noopener');
       setMsg({ kind: 'ok', text: t('conexoes.prontos.entrarAberto') });
-    } catch (x) { setMsg({ kind: 'error', text: errMsg(x) }); }
+    } catch (x) { setMsg({ kind: 'error', text: x }); }
   };
   return (
     <section className="conn-group" id="conn-prontos">
       <h3>{t('conexoes.prontos.titulo')}</h3>
       <p className="muted small">{t('conexoes.prontos.texto')}</p>
       <p className="hint"><Icon name="lock" size={12} /> {t('conexoes.prontos.trava')}</p>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      {msg && (msg.kind === 'error' ? <ErroCartao titulo={t('conexoes.erro.acao')} erro={msg.text} /> : <p className="ok" role="status">{msg.text}</p>)}
       {!c.data ? <p className="muted small">{c.error ?? t('conexoes.prontos.lendo')}</p> : (
         <>
           <input className="conn-search" value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder={t('conexoes.prontos.filtrar')} aria-label={t('conexoes.prontos.filtrar')} />

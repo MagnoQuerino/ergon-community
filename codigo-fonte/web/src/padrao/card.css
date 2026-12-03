@@ -1,0 +1,66 @@
+/*
+ * rc.51, padronização — frente CARD E DOCUMENTO: o card aberto (cabeçalho fixo e quatro abas), o quadro (selos do
+ * dicionário de estados) e os documentos (versões e revisão com o "O que muda"). Só os tokens de styles.css: vale nos
+ * temas claro, escuro e alto contraste; no celular, nada rola de lado.
+ */
+
+/* ——— o card aberto: o cabeçalho fica fixo em cima enquanto a aba rola ——— */
+.tdet__fixo {
+  position: sticky; top: 0; z-index: 3;
+  /* o painel (.drawer) tem 14px 16px de respiro: o cabeçalho ocupa a largura toda e cobre o que rola por baixo */
+  margin: -14px -16px 0; padding: 14px 16px 0;
+  background: var(--panel);
+}
+.tdet__fixo .tdet__status { margin: 8px 0 6px; }
+.tdet__cab { min-width: 0; }
+.tdet__cab > * { min-width: 0; max-width: 100%; }
+.tdet__quem, .tdet__passo { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
+.tdet__quem > svg, .tdet__passo > svg { flex: none; }
+.tdet__quem { color: var(--ink); font-weight: 600; }
+.tdet__passo { overflow-wrap: anywhere; }
+/* o próximo passo que pede você: leva à aba Entrega, onde estão os botões */
+.tdet__passo--acao {
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  color: var(--atencao-texto); background: transparent; border: 0; padding: 2px 0; text-align: left;
+  text-decoration: underline; text-decoration-color: var(--atencao-borda); text-underline-offset: 3px;
+}
+.tdet__passo--acao:hover { text-decoration-color: currentColor; }
+.tdet__passo--acao:focus-visible { outline: 2px solid var(--marca-borda-forte); outline-offset: 2px; border-radius: 4px; }
+.tdet__titulo-campo { margin-top: 8px; }
+
+/* as abas: o mesmo desenho do "Mostrar detalhes" (painel-detalhes__abas), encostadas nas bordas do painel */
+.tdet__abas { margin: 4px -16px 0; padding: 0 10px; }
+.tdet__abas [role="tab"] { display: inline-flex; align-items: center; gap: 6px; }
+.tdet__abas [role="tab"]:focus-visible { outline: 2px solid var(--marca-borda-forte); outline-offset: -2px; border-radius: 6px 6px 0 0; }
+.tdet__aba-n {
+  font-size: 11px; font-weight: 600; line-height: 1; padding: 2px 6px; border-radius: 999px;
+  color: var(--neutro-texto); background: var(--neutro-suave); border: 1px solid var(--neutro-borda);
+}
+.tdet__aba { padding-top: 12px; min-width: 0; }
+.tdet__aba > :first-child { margin-top: 0; }
+/* a primeira seção da aba não repete a linha que as abas já desenham */
+.tdet__aba > .block:first-child { border-top: 0; padding-top: 0; }
+.tdet__aba .tlog { margin: 0; }
+.tdet__conversas { gap: 8px; margin-top: 10px; }
+.cx--aba { margin-top: 0; }
+.tdet__fixo .erro-cartao { margin: 6px 0; }
+
+@media (max-width: 640px) {
+  .tdet__fixo { padding-top: 10px; margin-top: -14px; }
+  .tdet__abas [role="tab"] { padding: 10px 10px; }
+}
+
+/* ——— o quadro: o selo do card é o do dicionário de estados, um pouco menor que o do card aberto ——— */
+.task__estado { display: inline-flex; min-width: 0; max-width: 100%; }
+.task__estado .estado { font-size: 11.5px; padding: 1px 8px 1px 6px; gap: 4px; overflow: hidden; text-overflow: ellipsis; }
+.task__estado .estado > svg { flex: none; }
+.quadro__sync { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+
+/* ——— documentos: as versões e os pedidos de revisão com o "O que muda" ——— */
+.doc__versoes .muda, .rdoc .muda { margin-top: 8px; }
+.doc__versoes-muda { margin-top: 8px; max-height: min(50vh, 420px); overflow: auto; overscroll-behavior: contain; }
+.doc__versoes-muda .muda__antes, .doc__versoes-muda .muda__depois, .doc__versoes-muda .muda__igual { white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc__versoes-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.doc__versoes-lista li { flex-wrap: wrap; }
+.rdoc__muda { margin-top: 6px; }
+.rdoc__estado .estado { font-size: 11.5px; }

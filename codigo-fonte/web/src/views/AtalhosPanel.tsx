@@ -64,7 +64,7 @@ export function AtalhosPanel() {
   };
 
   return (
-    <section className="card atalhos">
+    <section className="card atalhos" id="cfg-atalhos">
       <h3><Icon name="grid" size={16} /> {t('configuracoes.atalhos.titulo')}</h3>
       <p className="muted small">{t('configuracoes.atalhos.texto')}</p>
       <div className="atalhos__topo">

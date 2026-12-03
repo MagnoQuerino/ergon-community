@@ -16,6 +16,7 @@
 import crypto from 'node:crypto';
 import type { Config } from '../../config.ts';
 import type { Db } from '../../db/db.ts';
+import { avisarNaConversa, esperandoNoErgon, textoDoAvisoNoCanal, type AvisoDaConversa } from '../aviso-conversa.ts';
 import { HttpError, id as novoId, now } from '../../lib/util.ts';
 import { log } from '../../lib/log.ts';
 import { CLOSED_VALUE } from '../../security/fields.ts';
@@ -323,10 +324,8 @@ export class Canais {
     if (!r || !Number(r.atrasada) || !r.sent_at) return notaCanal(v.canal) + ext;
     return `${notaCanal(v.canal)}${ext}\n${notaDeAtrasoCanal(v.canal, dataHora(r.sent_at, workspaceTz(this.d.db, v.workspace_id)))}`;
   }
-  private notaNaConversa(ws: string, conv: string, texto: string): void {
-    this.d.db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, run_id, created_at) VALUES (?, ?, ?, 'system', ?, 'local', NULL, ?)`,
-      novoId('msg'), ws, conv, this.d.db.seal(ws, texto), now());
-    this.d.bus.publish(ws, 'messages.changed', { conversationId: conv });
+  private notaNaConversa(ws: string, conv: string, texto: string, aviso: AvisoDaConversa): void {
+    avisarNaConversa(this.d.db, this.d.bus, ws, conv, texto, aviso, { limite: 400_000 });
   }
 
   // ------------------------------------------------------------------------------------------------ o que chega do motor
@@ -386,7 +385,8 @@ export class Canais {
     if (!v || !this.d.db.workspaceOpen(v.workspace_id)) return;
     const conv = this.conversa(v);
     const quem = this.d.db.get<{ nome: string | null; username: string }>('SELECT display_name AS nome, username FROM users WHERE id = ?', p.aprovadoPor);
-    this.notaNaConversa(v.workspace_id, conv, `Sistema — o pedido abaixo chegou pelo ${nomeDoCanal(v.canal)} e foi aprovado no app por ${quem ? quem.nome || quem.username : 'quem administra o workspace'}.`);
+    this.notaNaConversa(v.workspace_id, conv, `Sistema — o pedido abaixo chegou pelo ${nomeDoCanal(v.canal)} e foi aprovado no app por ${quem ? quem.nome || quem.username : 'quem administra o workspace'}.`,
+      { c: 'pedidoAprovadoNoApp', v: { canal: nomeDoCanal(v.canal), quem: quem ? quem.nome || quem.username : '' } });
     if (this.entregarNaConversa(v, p.text, `aprovado:${p.proposalId}`, null, null)) return;
     this.enfileirar(v, 'texto', { texto: msg(readLang(this.d.db, v.user_id), 'canal.aprovado') });
     if (!ehCanalLocal(v.canal)) this.digitar.add(`${v.user_id}|${v.canal}`);
@@ -407,9 +407,11 @@ export class Canais {
         if (!v.primeira_em) {
           this.d.db.run('UPDATE canais_vinculos SET primeira_em = ? WHERE user_id = ? AND canal = ?', now(), v.user_id, v.canal);
           const nome = v.nome && v.nome !== CLOSED_VALUE ? v.nome : 'sem nome';
+          const temNome = !!v.nome && v.nome !== CLOSED_VALUE;
           this.notaNaConversa(v.workspace_id, conv, ehCanalLocal(v.canal)
             ? `Sistema — primeira mensagem pelo número da equipe no WhatsApp, de ${nome} (liberado em ${dataHora(v.created_at, workspaceTz(this.d.db, v.workspace_id))}). Se não foi você que liberou este telefone, tire em Conexões › WhatsApp.`
-            : this.notaPrimeira(v, nome));
+            : this.notaPrimeira(v, nome),
+            { c: ehCanalLocal(v.canal) ? 'primeiraMensagemEquipe' : 'primeiraMensagem', v: { canal: ehCanalLocal(v.canal) ? 'WhatsApp' : NOME_CANAL[v.canal as NomeCanal], nome: temNome ? v.nome! : '', quando: v.created_at } });
         }
         sendMessage(this.d.db, this.d.bus, this.d.executor, v.workspace_id, v.user_id, conv, texto.slice(0, this.d.cfg.maxInputChars), crid,
           this.d.cfg.maxConversationMessages, this.d.cfg.maxInputChars, { queue: true });
@@ -485,8 +487,8 @@ export class Canais {
   /** Toda resposta nova da equipe na conversa do canal volta ao canal, com quem fala à frente. */
   private encaminharRespostas(v: VinculoRow): void {
     if (!v.conversation_id) return;
-    const msgs = this.d.db.all<{ rid: number; role: string; content: string; run_id: string | null; agente: string | null }>(
-      `SELECT m.rowid AS rid, m.role, m.content, m.run_id, COALESCE(ra.name, ca.name) AS agente FROM messages m
+    const msgs = this.d.db.all<{ rid: number; role: string; content: string; run_id: string | null; agente: string | null; aviso: string | null }>(
+      `SELECT m.rowid AS rid, m.role, m.content, m.run_id, m.aviso, COALESCE(ra.name, ca.name) AS agente FROM messages m
          JOIN conversations c ON c.id = m.conversation_id LEFT JOIN agents ca ON ca.id = c.agent_id
          LEFT JOIN runs r ON r.id = m.run_id LEFT JOIN agents ra ON ra.id = r.agent_id
         WHERE m.conversation_id = ? AND m.rowid > ? ORDER BY m.rowid LIMIT 50`, v.conversation_id, Number(v.cursor_rowid));
@@ -495,7 +497,8 @@ export class Canais {
       if (m.content === CLOSED_VALUE) break;
       ultimo = Number(m.rid);
       if (!(m.role === 'agent' || (m.role === 'system' && m.run_id))) continue;
-      const texto = textoParaTeams(m.content, 3500);
+      // o aviso do sistema com código (rc.51): a palavra do estado da tela, no idioma da pessoa
+      const texto = textoParaTeams(m.role === 'system' ? textoDoAvisoNoCanal(readLang(this.d.db, v.user_id), m.aviso, m.content) : m.content, 3500);
       const quem = m.role === 'agent' && m.agente && m.agente !== CLOSED_VALUE ? m.agente.replace(/[*_`[\]\n]/g, '').trim().slice(0, 60) : 'Sistema';
       if (texto) this.enfileirar(v, 'texto', { texto: `**${quem}:** ${texto}` });
       // os blocos visuais vão também como imagem, onde o canal mostra (até 4 por mensagem); o texto já leva os números
@@ -636,10 +639,10 @@ export class Canais {
     if (resto.length) {
       const linhas = resto.slice(0, 10).map((x) => `• ${textoParaTeams(x.texto, 300)}`);
       if (resto.length > 10) linhas.push(`• E mais ${resto.length - 10} no Ergon.`);
-      this.enfileirar(v, 'texto', { texto: `${resto.length === 1 ? 'Precisa de você no Ergon:' : `Precisa de você no Ergon (${resto.length}):`}\n${linhas.join('\n')}` });
+      this.enfileirar(v, 'texto', { texto: `${esperandoNoErgon(readLang(this.d.db, userId), resto.length)}:\n${linhas.join('\n')}` });
     }
     for (const x of decisoes) {
-      if (!this.d.db.get('SELECT 1 AS x FROM canais_cartoes WHERE proposal_id = ? AND user_id = ? AND canal = ?', x.proposta!.id, userId, canal)) this.cartao(v, x.proposta!, 'Precisa de você no Ergon');
+      if (!this.d.db.get('SELECT 1 AS x FROM canais_cartoes WHERE proposal_id = ? AND user_id = ? AND canal = ?', x.proposta!.id, userId, canal)) this.cartao(v, x.proposta!, esperandoNoErgon(readLang(this.d.db, userId)));
     }
     for (const k of vivos) this.d.db.run('UPDATE canais_avisados SET sent = 1, at = ? WHERE user_id = ? AND canal = ? AND item = ?', now(), userId, canal, k);
     janela.push(this.agora());

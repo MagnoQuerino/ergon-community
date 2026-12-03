@@ -1,11 +1,16 @@
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { inDesktopApp, rollbackInDesktopApp } from '../lib/desktop.ts';
 import { anteriores, textoVersoesAnteriores, voltaNaLista } from '../lib/atualizacoes.ts';
 import { savePrefs, usePrefs } from '../lib/prefs.ts';
 import type { VersionInfo } from '../lib/types.ts';
 import { fmtData, fmtDataHora, tn, useT } from '../i18n/index.ts';
+import { Estado } from '../components/Estado.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { PadraoMuda } from '../components/PadraoMuda.tsx';
+import { estadoDaAtualizacao } from '../lib/estados-ajustes.ts';
+import { AvisoDaTela, type Aviso } from '../components/AvisoDaTela.tsx';
 
 const dia = (iso: string | null) => (iso ? fmtData(iso, { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
@@ -25,8 +30,8 @@ export function AtualizacoesPanel({ admin }: { admin: boolean }) {
   const desktop = inDesktopApp();
   const voltaPeloApp = rollbackInDesktopApp();
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const [backup, setBackup] = useState<{ busy: boolean; text: string | null; err: boolean }>({ busy: false, text: null, err: false });
+  const [msg, setMsg] = useState<Aviso | null>(null);
+  const [backup, setBackup] = useState<{ busy: boolean; text: string | null; err: unknown }>({ busy: false, text: null, err: null });
   const [voltar, setVoltar] = useState(false);
   if (!v.data) return null;
   const d = v.data;
@@ -38,23 +43,28 @@ export function AtualizacoesPanel({ admin }: { admin: boolean }) {
       setMsg(r.updateAvailable && r.latest ? null : r.latest ? { kind: 'ok', text: t('configuracoes.atual.maisRecente') }
         : { kind: 'error', text: r.configured ? t('configuracoes.atual.semConsulta') : t('configuracoes.atual.naoConsulta') });
       v.reload();
-    } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); } finally { setBusy(false); }
+    } catch (e) { setMsg({ kind: 'error', text: e }); } finally { setBusy(false); }
   };
   const fazerBackup = async () => {
-    setBackup({ busy: true, text: null, err: false });
+    setBackup({ busy: true, text: null, err: null });
     try {
       await api.post('/api/admin/backup');
-      setBackup({ busy: false, err: false, text: t('configuracoes.atual.backupFeito') });
-    } catch (e) { setBackup({ busy: false, err: true, text: errMsg(e) }); }
+      setBackup({ busy: false, err: null, text: t('configuracoes.atual.backupFeito') });
+    } catch (e) { setBackup({ busy: false, err: e, text: null }); }
   };
   const nova = d.updateAvailable && d.latest ? d.latest : null;
   const teste = d.version.includes('-');
   const canal = teste ? t('configuracoes.atual.canalTeste') : t('configuracoes.atual.canalEstavel');
+  // rc.51 (ponto 4): o estado da versão numa palavra do dicionário
+  const estado = estadoDaAtualizacao(d, busy);
 
   return (
     <>
-      <section className="card">
-        <h3>{t('configuracoes.atual.titulo')}</h3>
+      <section className="card" id="cfg-atual">
+        <div className="row sec-toggle">
+          <h3>{t('configuracoes.atual.titulo')}</h3>
+          {estado && <Estado e={estado} />}
+        </div>
         <p>{d.build !== 'dev'
           ? tn('configuracoes.atual.linhaBuild', { versao: <b>{d.version}</b>, build: d.build, canal })
           : tn('configuracoes.atual.linha', { versao: <b>{d.version}</b>, canal })}
@@ -73,23 +83,21 @@ export function AtualizacoesPanel({ admin }: { admin: boolean }) {
         <div className="row">
           <button className="btn" onClick={() => void verificar()}>{busy ? t('configuracoes.atual.verificando') : t('configuracoes.atual.verificar')}</button>
         </div>
-        {msg && <p className={msg.kind === 'ok' ? 'ok' : 'error'} role="status">{msg.text}</p>}
+        <AvisoDaTela msg={msg} titulo={t('configuracoes.erro.verificar')} onFechar={() => setMsg(null)} />
       </section>
 
-      <section className="card">
+      <section className="card" id="cfg-atual-aviso">
         <div className="row sec-toggle">
-          <h3>{t('configuracoes.atual.avisoTitulo')}</h3>
+          <h3>{t('configuracoes.op.avisoVersao.rotulo')}</h3>
           <button role="switch" aria-checked={prefs.updateNotice} aria-label={t('configuracoes.atual.avisoAria')} className={`switch ${prefs.updateNotice ? 'switch--on' : ''}`}
             onClick={() => savePrefs({ updateNotice: !prefs.updateNotice })}>
             <span className="switch__knob" /><span className="switch__txt">{prefs.updateNotice ? t('configuracoes.comum.ligado') : t('configuracoes.comum.desligado')}</span>
           </button>
         </div>
-        {prefs.updateNotice
-          ? <p>{t('configuracoes.atual.avisoLigado')}</p>
-          : <p>{t('configuracoes.atual.avisoDesligado')}</p>}
+        <PadraoMuda op="avisoVersao" mais={prefs.updateNotice ? t('configuracoes.atual.avisoLigado') : t('configuracoes.atual.avisoDesligado')} />
       </section>
 
-      <section className="card">
+      <section className="card" id="cfg-atual-voltar">
         <h3>{t('configuracoes.atual.voltarTitulo')}</h3>
         <p>{tn('configuracoes.atual.voltarTexto', { atencao: <b>{t('configuracoes.atual.atencao')}</b> })}</p>
         {admin && (
@@ -97,7 +105,8 @@ export function AtualizacoesPanel({ admin }: { admin: boolean }) {
             <button className="btn" onClick={() => void fazerBackup()}>{backup.busy ? t('configuracoes.atual.fazendoBackup') : t('configuracoes.comum.fazerBackup')}</button>
           </div>
         )}
-        {backup.text && <p className={backup.err ? 'error' : 'ok'} role="status">{backup.text}</p>}
+        {backup.text && <p className="ok" role="status">{backup.text}</p>}
+        {backup.err != null && <ErroCartao titulo={t('configuracoes.erro.backup')} erro={backup.err} onTentarDeNovo={() => void fazerBackup()} />}
         {!voltar ? (
           <div className="row"><button className="btn" onClick={() => { setVoltar(true); if (!d.previous?.length) void verificar(); }}>{t('configuracoes.atual.verAnteriores')}</button></div>
         ) : d.previous && d.previous.length > 0 ? (

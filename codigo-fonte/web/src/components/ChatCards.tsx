@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useT, tn } from '../i18n/index.ts';
-import { ApiError, api, errMsg } from '../lib/api.ts';
+import { ApiError, api } from '../lib/api.ts';
 import { openCard, openConversation } from '../lib/open.ts';
 import type { Proposal, RequestPayload } from '../lib/types.ts';
 import { ACAO, FILEIRA } from '../lib/cartoes-acoes.ts';
 import { textoCurto, useEnvio } from '../lib/envio.ts';
 import { Icon } from './Icon.tsx';
+import { ErroDaConversa } from './ErroDaConversa.tsx';
 import { Selo } from './Selo.tsx';
 
 /* Cartões da conversa: pedidos dos cards, permissões, perguntas com opções e notas do sistema. */
@@ -38,7 +39,7 @@ export function RequestCard({ p, onDone }: { p: Proposal; onDone: () => void }) 
   const [text, setText] = useState('');
   const [back, setBack] = useState(false);
   const { indo, enviar } = useEnvio();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // o campo só com espaços: o clique (ou o Enter) avisa aqui no cartão, em vez de não fazer nada
   const [aviso, setAviso] = useState(false);
   if (!r) return null;
@@ -47,7 +48,7 @@ export function RequestCard({ p, onDone }: { p: Proposal; onDone: () => void }) 
     setErr(null); setAviso(false);
     await api.post(`/api/proposals/${p.id}/respond`, note ? { action, text: note } : { action });
     setText(''); setBack(false); onDone();
-  }, true).catch((e) => setErr(errMsg(e)));
+  }, true).catch((e: unknown) => setErr(e));
   const rotulo = (acao: string, texto: string) => (indo === acao ? (acao === 'approve' ? t('conversas.proposta.aprovando') : t('conversas.proposta.enviando')) : texto);
   const open = <button type="button" className={`${ACAO.leve} card-acts__fim`} onClick={() => openCard(r.taskId)}>{t('conversas.pedido.abrirCard', { numero: r.number })}</button>;
   // p.result: o que o servidor registrou ao responder
@@ -82,7 +83,7 @@ export function RequestCard({ p, onDone }: { p: Proposal; onDone: () => void }) 
           {open}
         </div>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </div>
   );
 }
@@ -92,12 +93,12 @@ export function PermissionCard({ p, onDone, onReject }: { p: Proposal; onDone: (
   const t = useT();
   const [password, setPassword] = useState('');
   const { indo, enviar } = useEnvio();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   return (
     <form className="perm-card" onSubmit={(e) => {
       e.preventDefault();
       void enviar('autorizar', async () => { setErr(null); await api.post(`/api/proposals/${p.id}/authorize`, { password }); setPassword(''); onDone(); }, true)
-        .catch((x) => setErr(x instanceof ApiError && x.code === 'invalid_login' ? t('conversas.permissao.senhaErrada') : errMsg(x)));
+        .catch((x) => setErr(x instanceof ApiError && x.code === 'invalid_login' ? t('conversas.permissao.senhaErrada') : x));
     }}>
       <div className="perm-card__head"><Icon name="lock" size={16} /> <b>{t('conversas.permissao.titulo')}</b></div>
       <p className="perm-card__what">{p.summary}</p>
@@ -107,7 +108,7 @@ export function PermissionCard({ p, onDone, onReject }: { p: Proposal; onDone: (
         <button className={ACAO.principal} aria-busy={!!indo}>{indo ? t('conversas.permissao.conferindo') : t('conversas.permissao.autorizar')}</button>
         <button type="button" className={ACAO.secundario} onClick={() => { if (!indo) onReject(); }}>{t('conversas.permissao.recusar')}</button>
       </div>
-      {err && <p className="error">{err}</p>}
+      <ErroDaConversa erro={err} />
     </form>
   );
 }
@@ -140,17 +141,17 @@ export function QuestionCard({ p, onDone }: { p: Proposal; onDone: () => void })
   const [showOther, setShowOther] = useState(false);
   const [marcadas, setMarcadas] = useState<string[]>([]);
   const { indo, enviar } = useEnvio();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // qual: a opção (ou o botão) que diz "Enviando…"; respondida, a trava segura até o cartão virar "respondida"
   const [aviso, setAviso] = useState(false);
   const answer = (qual: string, a: string, varias?: string[]) => {
     // "Outra resposta" só com espaços: avisa no cartão (o required do navegador só barra o campo vazio)
     if (textoCurto(a)) { setAviso(true); return; }
     void enviar(qual, async () => { setErr(null); await api.post(`/api/proposals/${p.id}/answer`, { answer: a.trim(), ...(varias?.length ? { answers: varias } : {}) }); onDone(); }, true)
-      .catch((e) => setErr(errMsg(e)));
+      .catch((e: unknown) => setErr(e));
   };
   const naoResponder = () => void enviar('nao', async () => { setErr(null); await api.post(`/api/proposals/${p.id}`, { decision: 'reject' }); onDone(); }, true)
-    .catch((e) => setErr(errMsg(e)));
+    .catch((e: unknown) => setErr(e));
   const enviando = t('conversas.proposta.enviando');
   if (p.status !== 'proposed') return (
     <div className="question-card question-card--done"><span className="question-card__q">{p.summary}</span>
@@ -186,7 +187,7 @@ export function QuestionCard({ p, onDone }: { p: Proposal; onDone: () => void })
         </form>
       )}
       {showOther && aviso && <p className="error small" role="alert">{t('tarefa.escrevaResposta')}</p>}
-      {err && <p className="error" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </div>
   );
 }
@@ -205,19 +206,19 @@ export function SecretCard({ p, onDone }: { p: Proposal; onDone: () => void }) {
   const [valor, setValor] = useState('');
   const [guardar, setGuardar] = useState(false);
   const { indo, enviar } = useEnvio();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   if (p.status !== 'proposed') return (
     <div className="perm-card perm-card--done"><Icon name="lock" size={14} /> {sudo ? t('conversas.segredo.feitoSudo') : t('conversas.segredo.feito', { nome: d.nome ?? '' })}{' '}
       <Selo icone={p.status === 'applied' ? 'check' : 'x'} tom={p.status === 'applied' ? 'ok' : undefined}>{p.status !== 'applied' ? t('conversas.segredo.recusado')
         : sudo ? (p.result === SUDO_GUARDADA ? t('conversas.segredo.guardada') : t('conversas.segredo.soEste')) : t('conversas.segredo.guardadaComo', { nome: d.nome ?? '' })}</Selo></div>
   );
   const recusar = () => void enviar('recusar', async () => { setErr(null); await api.post(`/api/proposals/${p.id}`, { decision: 'reject' }); onDone(); }, true)
-    .catch((e) => setErr(errMsg(e)));
+    .catch((e: unknown) => setErr(e));
   return (
     <form className="perm-card perm-card--segredo" autoComplete="off" onSubmit={(e) => {
       e.preventDefault(); if (!valor) return;
       void enviar('entregar', async () => { setErr(null); await api.post(`/api/proposals/${p.id}/segredo`, { valor, ...(sudo ? { guardar } : {}) }); setValor(''); onDone(); }, true)
-        .catch((x) => setErr(errMsg(x)));
+        .catch((x: unknown) => setErr(x));
     }}>
       <div className="perm-card__head"><Icon name={sudo ? 'shield' : 'key'} size={16} /> <b>{sudo ? t('conversas.segredo.tituloSudo', { nome: d.agente ?? '' }) : t('conversas.segredo.titulo', { nome: d.agente ?? '', chave: d.nome ?? '' })}</b></div>
       {d.motivo && <p className="perm-card__what">{d.motivo}</p>}
@@ -232,7 +233,7 @@ export function SecretCard({ p, onDone }: { p: Proposal; onDone: () => void }) {
       {sudo && (
         <label className="row small"><input type="checkbox" checked={guardar} onChange={(e) => setGuardar(e.target.checked)} /> {t('conversas.segredo.guardarSudo')}</label>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </form>
   );
 }

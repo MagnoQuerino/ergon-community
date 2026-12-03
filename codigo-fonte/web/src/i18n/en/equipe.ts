@@ -684,6 +684,10 @@ const equipe: Traducao<typeof pt> = {
   'preset.varejo.papel.fidias': "Posters, offers and materials",
   'preset.varejo.papel.hesiodo': "Bills payable, expiry dates and deadlines",
   'preset.varejo.papel.euclides': "Cash and invoice reconciliation",
+  'erro.lista': "The team list did not open",
+  'erro.grupos': "The groups did not open",
+  'erro.criar': "The agent was not created",
+  'erro.distribuir': "The distribution did not go through",
 };
 
 export default equipe;

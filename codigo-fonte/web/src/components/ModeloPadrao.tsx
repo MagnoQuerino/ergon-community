@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { ErroCartao } from './ErroCartao.tsx';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import type { ModelCatalog } from '../lib/types.ts';
 import { ModelSelect } from './AgentProfile.tsx';
@@ -13,7 +14,7 @@ import { useT } from '../i18n/index.ts';
 export function ModeloPadrao({ onChanged }: { onChanged?: () => void }) {
   const t = useT();
   const catalog = useResource<ModelCatalog>('/api/ai/models', ['ai.changed']);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok'; text: string } | { kind: 'error'; text: unknown } | null>(null);
   const [def, setDef] = useState<{ model: string | null; provider: string | null }>({ model: null, provider: null });
   const [confirm, setConfirm] = useState<string | null>(null);
   useEffect(() => { if (catalog.data) setDef({ model: catalog.data.default.model, provider: catalog.data.default.provider }); }, [catalog.data]);
@@ -26,7 +27,7 @@ export function ModeloPadrao({ onChanged }: { onChanged?: () => void }) {
       if (!r.ok && r.confirmMessage) { setConfirm(r.confirmMessage); return; }
       setConfirm(null); setMsg({ kind: 'ok', text: t('conexoes.modelo.alterado') });
       catalog.reload(); onChanged?.();
-    } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); }
+    } catch (e) { setMsg({ kind: 'error', text: e }); }
   };
   // sem conta conectada, não há o que escolher: a seção fica de fora até a primeira conta
   if (catalog.error || (catalog.data && !catalog.data.providers.length)) return null;
@@ -36,7 +37,7 @@ export function ModeloPadrao({ onChanged }: { onChanged?: () => void }) {
         <b>{t('conexoes.modelo.titulo')}</b>
         <span className="muted small">{t('conexoes.modelo.texto')}</span>
       </div>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      {msg && (msg.kind === 'error' ? <ErroCartao titulo={t('conexoes.erro.salvar')} erro={msg.text} /> : <p className="ok" role="status">{msg.text}</p>)}
       <div className="row row--wrap">
         <ModelSelect catalog={catalog.data} value={def.model} provider={def.provider} allowDefault={false} onChange={(model, provider) => { setDef({ model, provider }); setConfirm(null); }} />
         <button className="btn btn--primary" disabled={!def.model || (def.model === catalog.data?.default.model && def.provider === catalog.data?.default.provider)} onClick={() => void salvar()}>{t('conexoes.acao.salvar')}</button>

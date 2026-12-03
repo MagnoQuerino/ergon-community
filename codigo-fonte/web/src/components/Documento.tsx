@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { parseMarkdown, type Block } from '../lib/markdown.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { useSurface } from '../lib/surface.ts';
 import { size } from '../lib/files.ts';
@@ -16,7 +16,8 @@ import { AgentAvatar } from './AgentAvatar.tsx';
 import { useEscuro, varsDaCor } from '../lib/cores-agentes.ts';
 import { Icon } from './Icon.tsx';
 import { inl } from './Markdown.tsx';
-import { RevisarDocumento } from './RevisarDocumento.tsx';
+import { MudancaDaVersao, RevisarDocumento } from './RevisarDocumento.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 import { fmtData, fmtDataHora, useIdioma, useT } from '../i18n/index.ts';
 
 interface DocResp { texto: string; filename: string; modelo: ModeloDoc; modeloEscolhido: string | null; identidade: Identidade; versao: number }
@@ -56,7 +57,7 @@ export function Documento({ fonte, modo = 'dialogo', onClose, revisar = true, mo
   const [sel, setSel] = useState<{ x: number; y: number; texto: string } | null>(null);
   const [versoes, setVersoes] = useState(false);
   const [imprimindo, setImprimindo] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   const corpoRef = useRef<HTMLDivElement>(null);
 
   const texto = artId ? doc.data?.texto ?? null : (fonte as { texto: string }).texto;
@@ -105,7 +106,7 @@ export function Documento({ fonte, modo = 'dialogo', onClose, revisar = true, mo
 
   const trocarModelo = async (m: string) => {
     if (!artId) return;
-    try { await api.put(`/api/artifacts/${artId}/modelo`, { modelo: m || null }); doc.reload(); } catch (e) { setErro(errMsg(e)); }
+    try { await api.put(`/api/artifacts/${artId}/modelo`, { modelo: m || null }); doc.reload(); } catch (e) { setErro(e); }
   };
   const imprimir = () => {
     flushSync(() => setImprimindo(true));
@@ -145,8 +146,8 @@ export function Documento({ fonte, modo = 'dialogo', onClose, revisar = true, mo
 
   const corpo = (
     <div className="doc__mesa" ref={corpoRef}>
-      {erro && <p className="error doc__erro" role="alert">{erro}</p>}
-      {doc.error ? <p className="error">{t('documentos.doc.naoAbriu')}</p> : carregando ? <p className="muted doc__abrindo">{t('documentos.doc.abrindo')}</p> : papel(false)}
+      {!!erro && <div className="doc__erro"><ErroCartao titulo={t('documentos.doc.naoDeu')} erro={erro} /></div>}
+      {doc.error ? <ErroCartao titulo={t('documentos.doc.naoAbriu')} erro={doc.error} onTentarDeNovo={doc.reload} /> : carregando ? <p className="muted doc__abrindo">{t('documentos.doc.abrindo')}</p> : papel(false)}
       {sel && !balao && (
         <button type="button" className="btn btn--sm btn--primary doc__selbtn" style={{ left: sel.x, top: sel.y }}
           onMouseDown={(e) => e.preventDefault()} onClick={() => { setTrecho(sel.texto); setBalao(true); setSel(null); }}>
@@ -288,13 +289,20 @@ function bloco(b: Block, k: string, refs: boolean): ReactNode {
   }
 }
 
-/** As versões: desfazer a última edição ou voltar a qualquer uma (vira a mais nova; nada se perde). */
-function Versoes({ artId, onClose, onErro }: { artId: string; onClose: () => void; onErro: (e: string) => void }) {
+/**
+ * As versões: desfazer a última edição ou voltar a qualquer uma (vira a mais nova; nada se perde). rc.51 (ponto 13):
+ * cada versão mostra o que trouxe no "O que muda" (contra a anterior), e voltar a uma mostra antes o que vai mudar
+ * no documento de hoje, para confirmar.
+ */
+function Versoes({ artId, onClose, onErro }: { artId: string; onClose: () => void; onErro: (e: unknown) => void }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   useSurface(ref, { onClose, outside: true });
   const v = useResource<{ atual: number; versoes: Array<{ n: number; tamanho: number; autor: string; nota: string; em: string }> }>(`/api/artifacts/${artId}/versoes`, ['artifacts.changed']);
-  const fazer = async (url: string) => { try { await api.post(url); v.reload(); } catch (e) { onErro(errMsg(e)); } };
+  const [vendo, setVendo] = useState<number | null>(null); // a versão aberta no "O que mudou"
+  const [voltando, setVoltando] = useState<number | null>(null); // "Voltar a esta": o que muda, antes de confirmar
+  const fazer = async (url: string) => { try { await api.post(url); setVoltando(null); setVendo(null); v.reload(); } catch (e) { onErro(e); } };
+  const atual = v.data?.atual ?? 1;
   useLayoutEffect(() => { ref.current?.focus(); }, []);
   return (
     <div ref={ref} className="doc__versoes" role="dialog" aria-label={t('documentos.doc.versoes')} tabIndex={-1}>
@@ -308,7 +316,18 @@ function Versoes({ artId, onClose, onErro }: { artId: string; onClose: () => voi
             <span className="doc__vn">{t('documentos.doc.versao', { n: x.n })}</span>
             <span className="doc__vnota">{x.nota === 'original' ? t('documentos.doc.versaoOriginal') : x.nota}<small>{fmtDataHora(x.em)}</small></span>
             {x.n === v.data?.atual ? <em>{t('documentos.doc.versaoAtual')}</em>
-              : <button type="button" className="btn btn--sm btn--ghost" onClick={() => void fazer(`/api/artifacts/${artId}/versoes/${x.n}/restaurar`)}>{t('documentos.doc.voltarA')}</button>}
+              : <button type="button" className="btn btn--sm btn--ghost" aria-expanded={voltando === x.n} onClick={() => { setVendo(null); setVoltando((n) => (n === x.n ? null : x.n)); }}>{t('documentos.doc.voltarA')}</button>}
+            {x.n > 1 && <button type="button" className="linkish small" aria-expanded={vendo === x.n} onClick={() => { setVoltando(null); setVendo((n) => (n === x.n ? null : x.n)); }}>{t('documentos.doc.oQueMudou')}</button>}
+            {vendo === x.n && <div className="doc__versoes-muda"><MudancaDaVersao artId={artId} de={x.n - 1} para={x.n} /></div>}
+            {voltando === x.n && (
+              <div className="doc__versoes-muda" role="group" aria-label={t('documentos.doc.voltarA')}>
+                <MudancaDaVersao artId={artId} de={atual} para={x.n} titulo={t('documentos.doc.seVoltar', { n: x.n })} />
+                <div className="doc__versoes-acoes">
+                  <button type="button" className="btn btn--sm btn--primary" onClick={() => void fazer(`/api/artifacts/${artId}/versoes/${x.n}/restaurar`)}><Icon name="undo" size={13} /> {t('documentos.doc.confirmarVolta', { n: x.n })}</button>
+                  <button type="button" className="btn btn--sm" onClick={() => setVoltando(null)}>{t('documentos.doc.fechar')}</button>
+                </div>
+              </div>
+            )}
           </li>
         ))}
       </ol>

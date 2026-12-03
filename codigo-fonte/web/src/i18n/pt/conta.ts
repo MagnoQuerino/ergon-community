@@ -488,6 +488,16 @@ const conta = {
   'freio.adicionar': 'Adicionar',
   'freio.remover': 'Remover',
   'freio.bloquearAgora': 'Bloquear sistema',
+  // ——— rc.51 (padronização): o modelo de erro ———
+  'erro.entrar': "Não deu para entrar",
+  'erro.criar': "A conta não foi criada",
+  'erro.recuperar': "A senha não foi trocada",
+  'erro.salvar': "A mudança não foi salva",
+  'erro.frase': "A frase não foi confirmada",
+  'erro.destrancar': "Não deu para destrancar",
+  'erro.workspace': "O workspace não mudou",
+  'erro.baixar': "Os dados não foram baixados",
+  'erro.carregar': "Não deu para abrir",
 } as const satisfies Area;
 
 export default conta;

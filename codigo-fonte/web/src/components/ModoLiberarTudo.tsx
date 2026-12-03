@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useT } from '../i18n/index.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { ErroCartao } from './ErroCartao.tsx';
+import { api } from '../lib/api.ts';
 import { useSurface } from '../lib/surface.ts';
 import { AtivarAcessoTotal } from './AcessoTotal.tsx';
 
@@ -17,13 +18,13 @@ export function ModoLiberarTudo({ estado, onMudou }: { estado: EstadoLiberar | n
   const t = useT();
   const [pergunta, setPergunta] = useState<null | 'meu' | 'workspace'>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const e = estado;
   const proibido = !!e?.liberarTudoProibido;
   const meu = !!e?.liberarTudoMeu || !!e?.liberarTudo;
   const enviar = async (rota: string, on: boolean, semAviso?: boolean) => {
     setOcupado(true); setErr(null);
-    try { await api.put(rota, { on, ...(semAviso ? { semAviso: true } : {}) }); onMudou(); } catch (x) { setErr(errMsg(x)); } finally { setOcupado(false); }
+    try { await api.put(rota, { on, ...(semAviso ? { semAviso: true } : {}) }); onMudou(); } catch (x) { setErr(x); } finally { setOcupado(false); }
   };
   // quem administra liga pelo cartão "Ativar acesso total?" (a senha uma vez libera o Terminal e o resto à equipe
   // inteira); quem não administra liga só o "Liberar tudo" dos próprios pedidos
@@ -52,7 +53,7 @@ export function ModoLiberarTudo({ estado, onMudou }: { estado: EstadoLiberar | n
           <label className="check"><input type="checkbox" checked={proibido} disabled={ocupado} onChange={(x) => void enviar('/api/conexoes/liberar-tudo/proibir', x.target.checked)} /> {t('conexoes.liberar.proibir')}</label>
         </div>
       )}
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
       {pergunta === 'meu' && e?.administra && <AtivarAcessoTotal semAviso={!!e.liberarTudoSemAviso} onCancelar={() => setPergunta(null)} onFeito={() => { setPergunta(null); onMudou(); }} />}
       {pergunta && !(pergunta === 'meu' && e?.administra) && <ConfirmarLiberar ocupado={ocupado} onCancelar={() => setPergunta(null)}
         onLigar={async (semAviso) => { await enviar(pergunta === 'meu' ? '/api/conexoes/liberar-tudo/meu' : '/api/conexoes/liberar-tudo', true, semAviso); setPergunta(null); }} />}

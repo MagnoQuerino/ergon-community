@@ -1,21 +1,11 @@
 import type { Agent, AgentTool, ModelCatalog, ModelEntry } from '../lib/types.ts';
-import { nomeDaFerramenta, notaDaFerramenta } from '../i18n/sementes.ts';
-import { fmtNumero, t, tn, useT } from '../i18n/index.ts';
+import { fmtNumero, t, useT } from '../i18n/index.ts';
+import { FichaLinhas, ModeloDaFicha } from './FichaAgente.tsx';
 
 export const TOOL_BADGE: Record<AgentTool['status'], string> = {
   'disponível': 'badge--ok', 'parcial': 'badge--warn', 'desligada': 'badge--plan', 'bloqueada': 'badge--plan', 'preparado': 'badge--sim', 'planejado': 'badge--plan',
   'atualizando': 'badge--warn',
 };
-/** O estado da ferramenta (o servidor manda em português, como código) no idioma da tela. */
-const TOOL_STATUS = {
-  'disponível': 'equipe.ferramenta.disponivel', 'parcial': 'equipe.ferramenta.parcial', 'desligada': 'equipe.ferramenta.desligada',
-  'bloqueada': 'equipe.ferramenta.bloqueada', 'preparado': 'equipe.ferramenta.preparado', 'planejado': 'equipe.ferramenta.planejado',
-  'atualizando': 'equipe.ferramenta.atualizando',
-} as const satisfies Record<AgentTool['status'], string>;
-const toolStatusLabel = (s: AgentTool['status']): string => (TOOL_STATUS[s] ? t(TOOL_STATUS[s]) : s);
-const HINT_LABEL = {
-  ponta: 'equipe.modelo.ponta', intermediário: 'equipe.modelo.intermediario', econômico: 'equipe.modelo.economico',
-} as const satisfies Record<NonNullable<Agent['model_hint']>, string>;
 const TIER_LABEL = {
   grátis: 'equipe.faixa.gratis', econômico: 'equipe.faixa.economico', intermediário: 'equipe.faixa.intermediario', ponta: 'equipe.faixa.ponta',
 } as const satisfies Record<NonNullable<ModelEntry['tier']>, string>;
@@ -35,32 +25,15 @@ export function modelName(id: string | null, catalog?: ModelCatalog | null, prov
 /** O que o perfil mostra: só existe no perfil completo (GET /api/agents/:id), não nas linhas leves das listas. */
 export type ProfileFields = Pick<Agent, 'bio' | 'skills' | 'tools' | 'model' | 'model_hint'>;
 
-/** Perfil do agente: bio, métodos, ferramentas (com o estado real) e o modelo que ele usa. */
+/**
+ * Perfil do agente na conversa (rc.51, padronização, ponto 8): a mesma ficha de todo lugar (components/FichaAgente.tsx),
+ * com o que a conversa já tem — história, modelo, ferramentas em chips com os ícones do catálogo e métodos.
+ */
 export function AgentProfile({ agent, compact }: { agent: ProfileFields; compact?: boolean }) {
-  const t = useT();
   if (!agent.bio && !agent.skills.length && !agent.tools.length) return null;
   return (
     <div className={`profile ${compact ? 'profile--compact' : ''}`}>
-      {agent.bio && <p className="profile__bio">{agent.bio}</p>}
-      {agent.skills.length > 0 && (
-        <div className="profile__row" aria-label={t('equipe.perfil.metodos')}>
-          <span className="profile__label">{t('equipe.perfil.metodos')}</span>
-          {agent.skills.map((s) => <span key={s} className="skill">{s}</span>)}
-        </div>
-      )}
-      {agent.tools.length > 0 && (
-        <div className="profile__row" aria-label={t('equipe.perfil.ferramentas')}>
-          <span className="profile__label">{t('equipe.perfil.ferramentas')}</span>
-          {agent.tools.map((x) => (
-            // i18n-ok: 'disponível' é o código do estado que o servidor manda, não texto de tela
-            <span key={x.id} className={`badge ${TOOL_BADGE[x.status]}`} title={`${toolStatusLabel(x.status)}: ${notaDaFerramenta(x.id, x.note)}`}>{nomeDaFerramenta(x.id, x.label)}{x.status !== 'disponível' ? ` · ${toolStatusLabel(x.status)}` : ''}</span>
-          ))}
-        </div>
-      )}
-      <p className="profile__model">
-        {tn('equipe.perfil.modelo', { nome: <strong>{modelName(agent.model)}</strong> })}
-        {!agent.model && agent.model_hint && !compact && <span className="muted">{t('equipe.perfil.indicado', { tipo: t(HINT_LABEL[agent.model_hint]) })}</span>}
-      </p>
+      <FichaLinhas d={{ bio: agent.bio, modelo: <ModeloDaFicha model={agent.model} hint={compact ? null : agent.model_hint} />, ferramentas: agent.tools, metodos: agent.skills }} />
     </div>
   );
 }

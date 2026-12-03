@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from './api.ts';
+import { api, errMsg } from './api.ts';
 
 // Uma única conexão SSE por aba/workspace; componentes assinam tipos de evento e recarregam dados.
 type Handler = (type: string, data: unknown) => void;
@@ -84,7 +84,7 @@ export function useResource<T>(url: string | null, types: string[]): { data: T |
     setLoading(true);
     // as buscas de um endereço terminam na ordem em que foram pedidas: mostra a mais nova que chegar
     fetchShared<T>(url, fresh).then((d) => { cache.set(url, d); if (curUrl.current === url && my > shown.current) { shown.current = my; setData(d); setError(null); } })
-      .catch((e: Error) => { if (my === seq.current) setError(e.message); })
+      .catch((e: unknown) => { if (my === seq.current) setError(errMsg(e)); }) // o porquê já no modelo de erro (lib/erro-tela.ts)
       .finally(() => { if (my === seq.current) setLoading(false); });
   }, [url]);
   useEffect(() => { setData(url ? (cache.get(url) as T | undefined) ?? null : null); load(); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { api, errMsg } from '../../lib/api.ts';
+import { ErroCartao } from '../../components/ErroCartao.tsx';
+import { api } from '../../lib/api.ts';
 import { useResource } from '../../lib/live.ts';
 import { fmtDataHora, useT } from '../../i18n/index.ts';
 
@@ -25,18 +26,18 @@ export const useConexoesNuvem = () => useResource<Tela>('/api/world/nuvem/conexo
 export function TrocaDaNuvem({ d, aoConfirmar }: { d: Tela; aoConfirmar: () => void }) {
   const t = useT();
   const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   if (!d.trocaNuvem) return null;
   const confirmar = async () => {
     if (ocupado) return;
     setOcupado(true); setErro(null);
-    try { await api.post('/api/world/nuvem/conexoes/confirmar-nuvem', {}); aoConfirmar(); } catch (e) { setErro(errMsg(e)); } finally { setOcupado(false); }
+    try { await api.post('/api/world/nuvem/conexoes/confirmar-nuvem', {}); aoConfirmar(); } catch (e) { setErro(e); } finally { setOcupado(false); }
   };
   return (
     <div className="hint warn conn-nuvem__troca" role="alert">
       <b>{t('conexoes.nuvem.trocaTitulo')}</b>
       <span className="small">{t('conexoes.nuvem.trocaTexto', { quando: fmtDataHora(d.trocaNuvem.desde) })}</span>
-      {erro && <span className="error small">{erro}</span>}
+      {erro != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={erro} />}
       <p className="row row--wrap"><button className="btn btn--sm btn--primary" disabled={ocupado} onClick={() => void confirmar()}>{t('conexoes.nuvem.trocaConfirmar')}</button></p>
     </div>
   );
@@ -53,13 +54,13 @@ export default function ConexoesNuvem() {
   const r = useConexoesNuvem();
   const [confirmando, setConfirmando] = useState(false);
   const [ocupado, setOcupado] = useState<string | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   const d = r.data;
   if (!d || !d.disponivel) return null;
   const fazer = async (chave: string, fn: () => Promise<unknown>) => {
     if (ocupado) return; // o clique duplo não manda duas vezes
     setOcupado(chave); setErro(null);
-    try { await fn(); r.reload(); } catch (e) { setErro(errMsg(e)); } finally { setOcupado(null); }
+    try { await fn(); r.reload(); } catch (e) { setErro(e); } finally { setOcupado(null); }
   };
   const vao = d.contas.filter((c) => !c.motivo && c.usar).length;
   const nome = (c: ContaNaNuvem) => (c.nome && c.nome !== c.app ? `${c.app} · ${c.nome}` : c.app);
@@ -83,7 +84,7 @@ export default function ConexoesNuvem() {
           <TrocaDaNuvem d={d} aoConfirmar={r.reload} />
           {d.semAparelho && <p className="muted small" role="status">{t('conexoes.nuvem.semAparelho')}</p>}
           {d.erro && <p className="warn small" role="status">{t('conexoes.nuvem.erro')}</p>}
-          {erro && <p className="error" role="alert">{erro}</p>}
+          {erro != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={erro} />}
           {!d.aceite && (confirmando ? (
             <div className="conn-nuvem__confirma" role="group" aria-labelledby="conn-nuvem-confirma">
               <p id="conn-nuvem-confirma"><b>{t('conexoes.nuvem.confirmarTitulo', { n: vao })}</b></p>

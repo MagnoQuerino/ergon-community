@@ -489,6 +489,16 @@ const conta: Traducao<typeof pt> = {
   'freio.adicionar': 'Add',
   'freio.remover': 'Remove',
   'freio.bloquearAgora': 'Lock system',
+  // ——— rc.51 (padronização): the error model ———
+  'erro.entrar': "Couldn't sign in",
+  'erro.criar': "The account wasn't created",
+  'erro.recuperar': "The password wasn't changed",
+  'erro.salvar': "The change wasn't saved",
+  'erro.frase': "The phrase wasn't confirmed",
+  'erro.destrancar': "Couldn't unlock",
+  'erro.workspace': "The workspace didn't change",
+  'erro.baixar': "The data wasn't downloaded",
+  'erro.carregar': "Couldn't open",
 };
 
 export default conta;

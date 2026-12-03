@@ -757,6 +757,15 @@ const servidor: Traducao<typeof pt> = {
   'consumo.nota.credits': 'Account with credits: the cost shows up when the provider reports the amount charged; the balance is in the account portal.',
   'consumo.nota.api': 'API key: the cost shows up when the provider reports the amount charged for each run.',
   'consumo.nota.none': 'No AI account connected: the team does not work on requests, no usage.',
+  'central.filtro': "Filter by type",
+  'central.todos': "All",
+  'central.salas': "Rooms",
+  'central.equipe': "Team",
+  'central.conversaCom': "Chat with {nome}",
+  'central.naoAbriu': "Could not open the requests",
+  'central.naoFoi': "The decision did not go through",
+  'atividade.erro': "Could not show the activity",
+  'atividade.acaoErro': "That did not work",
 };
 
 export default servidor;

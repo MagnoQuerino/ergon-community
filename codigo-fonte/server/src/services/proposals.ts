@@ -9,6 +9,7 @@ import type { Grau } from '../../../shared/grau.ts';
 import { modeloDoCartao, type ModeloCartao } from './cartao-modelo.ts';
 import { modeloDaTarefa } from './resumo-tarefa.ts';
 import type { Db } from '../db/db.ts';
+import { avisarNaConversa } from './aviso-conversa.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../lib/util.ts';
 import { emPt, junto, reconhecer, textoDoResultado, tx, type Texto } from '../lib/textos.ts';
 import { audit, type Bus } from './bus.ts';
@@ -322,9 +323,8 @@ export function recordProposals(db: Db, bus: Bus, workspaceId: string, ctx: { co
     return ok;
   });
   if (missing.length && ctx.conversationId) {
-    db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)`,
-      id('msg'), workspaceId, ctx.conversationId, db.seal(workspaceId, `Sistema — ${missing.length === 1 ? `o card #${missing[0]} não está no quadro` : `os cards ${missing.map((n) => `#${n}`).join(', ')} não estão no quadro`} (não existem ou já saíram): nada a cancelar.`), now());
-    bus.publish(workspaceId, 'messages.changed', { conversationId: ctx.conversationId });
+    avisarNaConversa(db, bus, workspaceId, ctx.conversationId, `Sistema — ${missing.length === 1 ? `o card #${missing[0]} não está no quadro` : `os cards ${missing.map((n) => `#${n}`).join(', ')} não estão no quadro`} (não existem ou já saíram): nada a cancelar.`,
+      { c: 'cardsForaDoQuadro', v: { n: missing.length, cards: missing.map((n) => `#${n}`).join(', ') } });
   }
   if (!items.length) return 0;
   db.tx(() => {

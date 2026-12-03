@@ -6,6 +6,7 @@
 import type { ComponentType } from 'react';
 import type { Identidade, ModeloDoc } from '../../../shared/entregaveis.ts';
 import { corDeTitulo } from '../../../shared/entregaveis.ts';
+import type { LinhaQueMuda } from './o-que-muda.ts';
 
 export type { Identidade, ModeloDoc } from '../../../shared/entregaveis.ts';
 
@@ -55,6 +56,51 @@ export function trechosMudados(antes: readonly string[] | null, depois: readonly
     const n = conta.get(t) ?? 0;
     if (n > 0) conta.set(t, n - 1); else if (t.trim()) out.add(i);
   });
+  return out;
+}
+
+/**
+ * Duas versões, trecho a trecho, no formato do "O que muda" (rc.51, peça 6; lib/o-que-muda.ts). Os trechos iguais se
+ * alinham pela maior sequência comum; entre dois trechos iguais, o que saiu e o que entrou viram pares "muda" (na
+ * ordem), e a sobra é "sai" ou "nova". `rotulo` dá o nome da linha pelo número do trecho (na versão nova; o que sai,
+ * pelo número que tinha). Documento muito grande para o alinhamento compara posição a posição.
+ */
+export function mudancaEntreTextos(antes: readonly string[], depois: readonly string[], rotulo: (n: number) => string): LinhaQueMuda[] {
+  const a = antes.filter((x) => x.trim()); const b = depois.filter((x) => x.trim());
+  type Passo = { tipo: 'igual' | 'sai' | 'nova'; i: number; j: number };
+  const passos: Passo[] = [];
+  if (a.length * b.length > 4_000_000) {
+    for (let k = 0; k < Math.max(a.length, b.length); k++) {
+      if (k < a.length && k < b.length) {
+        if (a[k] === b[k]) passos.push({ tipo: 'igual', i: k, j: k }); else { passos.push({ tipo: 'sai', i: k, j: k }); passos.push({ tipo: 'nova', i: k, j: k }); }
+      } else if (k < a.length) passos.push({ tipo: 'sai', i: k, j: b.length }); else passos.push({ tipo: 'nova', i: a.length, j: k });
+    }
+  } else {
+    // a maior sequência comum, de trás para frente (lcs[i][j]: de a[i..] e b[j..])
+    const lcs = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    let i = 0; let j = 0;
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) { passos.push({ tipo: 'igual', i, j }); i++; j++; }
+      else if (j < b.length && (i >= a.length || lcs[i][j + 1] >= lcs[i + 1][j])) { passos.push({ tipo: 'nova', i, j }); j++; }
+      else { passos.push({ tipo: 'sai', i, j }); i++; }
+    }
+  }
+  // entre dois iguais: os que saíram e os que entraram, em pares
+  const out: LinhaQueMuda[] = [];
+  let k = 0;
+  while (k < passos.length) {
+    const p = passos[k];
+    if (p.tipo === 'igual') { out.push({ campo: `t${out.length}`, rotulo: rotulo(p.j + 1), antes: a[p.i], depois: b[p.j], tipo: 'igual' }); k++; continue; }
+    const sai: Passo[] = []; const nova: Passo[] = [];
+    while (k < passos.length && passos[k].tipo !== 'igual') { (passos[k].tipo === 'sai' ? sai : nova).push(passos[k]); k++; }
+    for (let m = 0; m < Math.max(sai.length, nova.length); m++) {
+      const s = sai[m]; const n = nova[m];
+      if (s && n) out.push({ campo: `t${out.length}`, rotulo: rotulo(n.j + 1), antes: a[s.i], depois: b[n.j], tipo: 'muda' });
+      else if (s) out.push({ campo: `t${out.length}`, rotulo: rotulo(s.i + 1), antes: a[s.i], depois: null, tipo: 'sai' });
+      else out.push({ campo: `t${out.length}`, rotulo: rotulo(n.j + 1), antes: null, depois: b[n.j], tipo: 'nova' });
+    }
+  }
   return out;
 }
 

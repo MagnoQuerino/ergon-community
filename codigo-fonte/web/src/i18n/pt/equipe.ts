@@ -690,6 +690,10 @@ const equipe = {
   'preset.varejo.papel.fidias': "Cartazes, ofertas e materiais",
   'preset.varejo.papel.hesiodo': "Contas a pagar, validades e prazos",
   'preset.varejo.papel.euclides': "Conferência de caixa e notas",
+  'erro.lista': "A lista da equipe não abriu",
+  'erro.grupos': "Os grupos não abriram",
+  'erro.criar': "O agente não foi criado",
+  'erro.distribuir': "A distribuição não foi",
 } as const satisfies Area;
 
 export default equipe;

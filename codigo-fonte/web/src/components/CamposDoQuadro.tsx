@@ -5,11 +5,12 @@
  * (services/campos.ts): a tela só mostra o que ele responde.
  */
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useT } from '../i18n/index.ts';
 import { PALETA, corDaPaleta } from '../lib/cartao-tela.ts';
 import type { CampoQuadro, OpcaoCampo, TipoCampo } from '../lib/types.ts';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 
 const TIPOS: TipoCampo[] = ['text', 'number', 'date', 'select', 'labels', 'person'];
 const TIPO_ROTULO = { text: 'quadro.campos.tipo.text', number: 'quadro.campos.tipo.number', date: 'quadro.campos.tipo.date', select: 'quadro.campos.tipo.select', labels: 'quadro.campos.tipo.labels', person: 'quadro.campos.tipo.person' } as const;
@@ -67,16 +68,16 @@ export function CamposDoQuadro({ quadroId, campos, onMudou }: { quadroId: string
   const [apagando, setApagando] = useState<string | null>(null);
   const [novo, setNovo] = useState('');
   const [tipo, setTipo] = useState<TipoCampo>('text');
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const fazer = async (f: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await f(); onMudou(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); } };
+  const fazer = async (f: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await f(); onMudou(); } catch (e) { setErr(e); } finally { setBusy(false); } };
   const ordem = [...campos].sort((a, b) => a.position - b.position);
   const noCartao = ordem.filter((c) => c.showOnCard && c.type !== 'labels').length;
 
   return (
     <section className="campos" aria-labelledby="campos-t">
       <h4 id="campos-t">{t('quadro.campos.titulo')}</h4>
-      {err && <p className="error small" role="alert">{err}</p>}
+      {!!err && <ErroCartao titulo={t('quadro.erro.naoDeu')} erro={err} />}
       {!ordem.length && <p className="muted small">{t('quadro.campos.nenhum')}</p>}
       <ul className="campos__lista">
         {ordem.map((c, i) => (

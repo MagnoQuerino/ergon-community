@@ -25,6 +25,7 @@
  * e "Aplicar correções" devolve o parecer ao autor.
  */
 import type { Db } from '../db/db.ts';
+import { avisarNaConversa, type AvisoDaConversa } from './aviso-conversa.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../lib/util.ts';
 import { audit, type Bus } from './bus.ts';
 import { comentar as comentarNoCard } from './cartao.ts';
@@ -173,10 +174,8 @@ export class Comandos {
     for (const [k, v] of Object.entries(campos)) { sets.push(`${k} = ?`); args.push(k === 'nota' && typeof v === 'string' ? this.db.seal(ws, clip(v, 20_000)) : (v as string | number | null)); }
     this.db.run(`UPDATE comandos SET ${sets.join(', ')} WHERE id = ?`, ...args, cmdId);
   }
-  private nota(ws: string, conversationId: string, texto: string): void {
-    this.db.run("INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)",
-      id('msg'), ws, conversationId, this.db.seal(ws, clip(texto, 100_000)), now());
-    this.bus.publish(ws, 'messages.changed', { conversationId });
+  private nota(ws: string, conversationId: string, texto: string, aviso: AvisoDaConversa): void {
+    avisarNaConversa(this.db, this.bus, ws, conversationId, texto, aviso, { limite: 100_000 });
   }
 
   /** O que está ligado (e o que terminou há pouco) nesta conversa ou neste card: a tela mostra com o botão de parar. */
@@ -338,7 +337,7 @@ export class Comandos {
     try { await this.executor.steer(ws, r.id, userId, clip(texto, 4000)); }
     catch (e) { if (e instanceof HttpError && e.status === 409) return false; throw e; }
     audit(this.db, this.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: 'comando.comentar', targetType: 'run', targetId: r.id, evidence: { run: r.id }, result: clip(texto, 300) });
-    if (r.conversation_id) this.nota(ws, r.conversation_id, TX.comentario[this.lingua(userId)](texto));
+    if (r.conversation_id) this.nota(ws, r.conversation_id, TX.comentario[this.lingua(userId)](texto), { c: 'comentarioEntregue', v: { trecho: clip(texto, 4000) } });
     if (r.task_id) this.bus.publish(ws, 'tasks.changed', { id: r.task_id });
     return true;
   }
@@ -454,7 +453,7 @@ export class Comandos {
     const pedido = `Aplique as correções desta revisão independente (de ${quem}) ao seu trabalho e entregue de novo, dizendo o que mudou. A revisão é um parecer: confira cada ponto; se discordar de algum, diga por quê.\n\n${clip(parecer, 40_000)}`;
     let runId: string | null;
     if (c.conversation_id) {
-      this.nota(ws, c.conversation_id, TX.correcoes[this.lingua(userId)](quem));
+      this.nota(ws, c.conversation_id, TX.correcoes[this.lingua(userId)](quem), { c: 'correcoesPedidas', v: { quem } });
       runId = this.d.naConversa ? this.d.naConversa(ws, userId, c.conversation_id, pedido, `corr-${c.id.slice(-24)}-${c.updated_at.replace(/\D/g, '').slice(-10)}`, null).runId
         : this.d.enviar(ws, userId, c.conversation_id, pedido, `corr-${c.id.slice(-24)}`, null).runId;
     } else runId = this.d.devolver(ws, userId, c.task_id!, pedido).runId;

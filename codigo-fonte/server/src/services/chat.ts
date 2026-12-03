@@ -1,6 +1,9 @@
 import { docsComoTexto } from '../../../shared/caminhos.ts';
 import { visuaisComoTexto } from '../../../shared/visuais/texto.ts';
 import type { Db } from '../db/db.ts';
+import { avisarNaConversa } from './aviso-conversa.ts';
+import { andamentoDasRespostas } from './andamento.ts';
+import { lerAviso } from '../../../shared/avisos-conversa.ts';
 import { HttpError, clip, id, notFound, now } from '../lib/util.ts';
 import { applyDecision } from './actions.ts';
 import type { Bus } from './bus.ts';
@@ -81,7 +84,7 @@ function hasDefaultTitle(db: Db, conv: ConversationRow): boolean {
 export function listMessages(db: Db, workspaceId: string, userId: string, conversationId: string) {
   getConversation(db, workspaceId, userId, conversationId);
   const rows = db.all<{ id: string } & Record<string, unknown>>(
-    `SELECT m.id, m.role, m.content, m.mode, m.run_id, m.created_at, m.queued, m.reply_to, m.comando, r.status AS run_status
+    `SELECT m.id, m.role, m.content, m.mode, m.run_id, m.created_at, m.queued, m.reply_to, m.comando, m.aviso, r.status AS run_status
        FROM messages m LEFT JOIN runs r ON r.id = m.run_id
       WHERE m.conversation_id = ? AND m.workspace_id = ? ORDER BY m.created_at, m.id LIMIT 500`, conversationId, workspaceId);
   const files = attachmentsOf(db, workspaceId, rows.map((r) => r.id));
@@ -97,6 +100,11 @@ export function listMessages(db: Db, workspaceId: string, userId: string, conver
   const marks = new Set(db.all<{ message_id: string }>('SELECT message_id FROM message_marks WHERE user_id = ? AND workspace_id = ?', userId, workspaceId).map((m) => m.message_id));
   // rc.50 (itens 4 e 7): a marca do comando (quem executou, a rodada, o veredito) vai como objeto; sem marca, nada
   for (const r of rows) { if (r.comando) { try { r.comando = JSON.parse(String(r.comando)); } catch { r.comando = null; } } if (!r.comando) delete r.comando; }
+  // rc.51 (padronização, ponto 1): o aviso do sistema vai com o código (a tela traduz); sem código, o texto de sempre
+  for (const r of rows) { const a = r.aviso ? lerAviso(r.aviso) : null; if (a) r.aviso = a; else delete r.aviso; }
+  // rc.51 (ponto 2): o andamento de cada resposta (o que o agente fez, por tipo), para a linha de andamento da tela
+  const andamento = andamentoDasRespostas(db, workspaceId, rows.filter((r) => r.role === 'agent' && r.run_id).map((r) => String(r.run_id)));
+  for (const r of rows) { const x = r.role === 'agent' && r.run_id ? andamento.get(String(r.run_id)) : undefined; if (x?.length) r.andamento = x; }
   return rows.map((r) => ({ ...r, ...(files.has(r.id) ? { attachments: files.get(r.id) } : {}), ...(delivered.get(r.id)?.length ? { cards: delivered.get(r.id) } : {}), ...(marks.has(r.id) ? { marked: 1 } : {}) }));
 }
 
@@ -250,8 +258,7 @@ function handOver(db: Db, bus: Bus, executor: RunExecutor, workspaceId: string, 
   const quoted = db.get<{ content: string; role: string }>('SELECT q.content, q.role FROM messages m JOIN messages q ON q.id = m.reply_to WHERE m.id = ?', messageId);
   const quote = quoted ? `A pessoa está respondendo a esta mensagem ${quoted.role === 'user' ? 'dela' : 'sua'}: “${clip(quoted.content.replace(/\s+/g, ' '), 2000)}”` : null;
   if (!opts.plain && acted) {
-    db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)`,
-      id('msg'), workspaceId, conversationId, db.seal(workspaceId, `Sistema — ${result.summary}`), now());
+    avisarNaConversa(db, null, workspaceId, conversationId, `Sistema — ${result.summary}`, { c: 'acaoFeita', v: { resumo: result.summary } }, { limite: 400_000 });
   }
   const run = executor.enqueue({
     workspaceId, agentId: conv.agent_id, conversationId, kind: 'chat', input: [content, attachmentLine(files)].filter(Boolean).join('\n'),

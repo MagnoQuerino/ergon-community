@@ -21,6 +21,7 @@ import { instructionsFor, type RunExecutor, type RunRow } from './runs.ts';
 import type { ResultRow } from './results.ts';
 import { activeTeam, coordinatorOf, findMember, routeTo } from './team.ts';
 import { avisoSemCartao, separarLinhaParaVoce } from './resumo-tarefa.ts';
+import { avisarNaConversa, type AvisoDaConversa } from './aviso-conversa.ts';
 
 export interface PlanStep { agent: string; task: string }
 /**
@@ -265,7 +266,11 @@ export class Purpose {
     audit(this.db, null, { workspaceId: ws, actorType: 'agent', actorId: r.agent_id, action: 'task.plan', targetType: 'task', targetId: t.id,
       evidence: { conversationId: r.conversation_id, runId: r.id, steps: steps.map((s) => `${s.member.name}: ${clip(s.task, 160)}`) },
       result: `${deliverer} planejou ${steps.length} etapa(s): ${steps.map((s) => s.member.name).join(' → ')} → entrega na conversa` });
-    if (!opts.quiet) this.note(ws, r.conversation_id, `Sistema — card #${t.number} com o plano em ${steps.length} etapa(s):\n${steps.map((s, i) => `${i + 1}. ${s.member.name}: ${clip(s.task, 140)}`).join('\n')}\nQuando terminar, ${deliverer} entrega aqui.`);
+    if (!opts.quiet) {
+      const lista = steps.map((s, i) => `${i + 1}. ${s.member.name}: ${clip(s.task, 140)}`).join('\n');
+      this.note(ws, r.conversation_id, `Sistema — card #${t.number} com o plano em ${steps.length} etapa(s):\n${lista}\nQuando terminar, ${deliverer} entrega aqui.`,
+        { c: 'planoDoCard', v: { numero: Number(t.number), n: steps.length, quem: deliverer, lista } });
+    }
     return { taskId: t.id, number: Number(t.number), title: named.title, steps: steps.map((s) => ({ name: s.member.name, task: s.task })) };
   }
 
@@ -299,11 +304,9 @@ export class Purpose {
     return null;
   }
 
-  /** Nota do sistema na conversa (bloco tracejado). */
-  note(workspaceId: string, conversationId: string, text: string): void {
-    this.db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)`,
-      id('msg'), workspaceId, conversationId, this.db.seal(workspaceId, clip(text, 4000)), now());
-    this.bus.publish(workspaceId, 'messages.changed', { conversationId });
+  /** Nota do sistema na conversa: com `aviso`, a linha de evento que a tela traduz (o texto fica para os canais e o histórico). */
+  note(workspaceId: string, conversationId: string, text: string, aviso: AvisoDaConversa | null = null): void {
+    avisarNaConversa(this.db, this.bus, workspaceId, conversationId, text, aviso);
   }
 
   /** Mensagem do agente da conversa (sem modelo): um pedido repassado aparece como dele, nunca como do usuário. */
@@ -404,7 +407,8 @@ export class Purpose {
       'SELECT t.number, a.name FROM tasks t LEFT JOIN agents a ON a.id = t.agent_id WHERE t.origin_run_id = ? AND t.completed = 0 AND t.archived = 0 ORDER BY t.number', t.origin_run_id) : [];
     if (t && rest.length) {
       const who = this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', t.agent_id ?? '')?.name ?? 'O colega';
-      this.note(workspaceId, link.conversationId, `Sistema — ${who} terminou o card #${t.number}. Faltam: ${rest.map((x) => `#${x.number}${x.name ? ` (${x.name})` : ''}`).join(', ')}.`);
+      const faltam = rest.map((x) => `#${x.number}${x.name ? ` (${x.name})` : ''}`).join(', ');
+      this.note(workspaceId, link.conversationId, `Sistema — ${who} terminou o card #${t.number}. Faltam: ${faltam}.`, { c: 'cardTerminou', v: { quem: who, numero: Number(t.number), faltam } });
     }
     this.dispatch(workspaceId, link.conversationId);
   }

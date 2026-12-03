@@ -15,6 +15,10 @@ import { cardClick } from '../lib/cardClick.ts';
 import { fmtData, fmtLista, fmtNumero, t, tn, useIdioma, useT, type Chave } from '../i18n/index.ts';
 import { semNuvem, type NuvemNoCartao } from '../lib/nuvem-cartao.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
+import { Estado } from '../components/Estado.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { estadoDe } from '../lib/estados.ts';
+import { ajustesDaRotina, estadoDaUltima, iconeDoGatilho, porDia } from '../lib/rotina-cartao.ts';
 
 /** rc.50: o tamanho de um ajuste de rotina (server/src/services/rotina-ajustes.ts, AJUSTE_MAX) */
 const AJUSTE_MAX = 4000;
@@ -35,11 +39,11 @@ type Rotulo = { [K in Chave]: Parameters<typeof t<K>>['length'] extends 1 ? K : 
 
 const DAYS = [0, 1, 2, 3, 4, 5, 6].map((i) => `rotinas.dia.${i}` as Rotulo);
 const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return 'America/Sao_Paulo'; } })();
-const STATUS: Record<RoutineRunStatus, { label: Rotulo; cls: string }> = {
-  queued: { label: 'rotinas.status.queued', cls: 'badge--warn' }, gathering: { label: 'rotinas.status.gathering', cls: 'badge--warn' }, running: { label: 'rotinas.status.running', cls: 'badge--warn' },
-  succeeded: { label: 'rotinas.status.succeeded', cls: 'badge--ok' }, skipped: { label: 'rotinas.status.skipped', cls: '' }, failed: { label: 'rotinas.status.failed', cls: 'badge--err' },
-  cancelled: { label: 'rotinas.status.cancelled', cls: '' }, missed: { label: 'rotinas.status.missed', cls: 'badge--warn' },
-};
+/** O selo de uma execução: a palavra do dicionário de estados (rc.51; lib/estados.ts). */
+function SeloDaExecucao({ status }: { status: RoutineRunStatus }) {
+  const e = estadoDe('execucao', status);
+  return e ? <Estado e={e} /> : null;
+}
 const when = (iso: string | null) => (iso ? fmtData(iso, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) || '—' : '—');
 const MODES: Record<string, Rotulo> = { manual: 'rotinas.modo.manual', schedule: 'rotinas.modo.schedule', event: 'rotinas.modo.event', condition: 'rotinas.modo.condition' };
 
@@ -101,17 +105,17 @@ function RecommendCard({ coordName, coordNameInicio }: { coordName: string; coor
   const t = useT();
   const st = useResource<RecommendState>('/api/routines/recommend', ['routines.changed']);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: true; text: string } | { ok: false; text: unknown } | null>(null);
   const s = st.data;
   const toggle = async () => {
     if (!s) return;
     setBusy(true); setMsg(null);
-    try { await api.put('/api/routines/recommend', { enabled: !s.enabled }); st.reload(); } catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(false); }
+    try { await api.put('/api/routines/recommend', { enabled: !s.enabled }); st.reload(); } catch (e) { setMsg({ ok: false, text: e }); } finally { setBusy(false); }
   };
   const analyze = async () => {
     setBusy(true); setMsg(null);
     try { await api.post('/api/routines/recommend/run'); st.reload(); setMsg({ ok: true, text: t('rotinas.rec.analisando', { nome: coordNameInicio }) }); }
-    catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(false); }
+    catch (e) { setMsg({ ok: false, text: e }); } finally { setBusy(false); }
   };
   return (
     <section className={`card feature ${s?.enabled ? 'feature--on' : 'feature--rec'} rt-rec`}>
@@ -131,7 +135,7 @@ function RecommendCard({ coordName, coordNameInicio }: { coordName: string; coor
           <span className="hint">{s.needsAi ? t('rotinas.rec.conecteIa') : t('rotinas.rec.ultima', { ultima: when(s.last), proxima: when(s.next) })}</span>
         </div>
       )}
-      {msg && <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>}
+      {msg && (msg.ok ? <p className="ok" role="status">{msg.text}</p> : <ErroCartao titulo={t('rotinas.erro.acao')} erro={msg.text} />)}
     </section>
   );
 }
@@ -227,7 +231,7 @@ function TemplateDrawer({ tpl, coordName, onClose, onGo, onInstalled }: { tpl: R
   // pede o pedido na hora (objetivo, ata, documento): não roda sozinha logo depois de ativar
   const asksInput = !!tpl.input && !!(tpl.input.text?.required || tpl.input.files?.required || tpl.input.oneOf);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const ref = useRef<HTMLElement>(null);
   const close = () => { if (keepTyped(!!extra.trim() || Object.values(params).some((v) => v.length), t('rotinas.ativar.descartar'))) onClose(); };
   useSurface(ref, { onClose: close, outside: true });
@@ -238,7 +242,7 @@ function TemplateDrawer({ tpl, coordName, onClose, onGo, onInstalled }: { tpl: R
     try {
       const r = await api.post<Routine>('/api/routines', { template: tpl.key, extra: extra.trim(), tz: TZ, adapt: true, ...(specs.length ? { params } : {}) });
       onInstalled(r.id);
-    } catch (e) { setErr(errMsg(e)); setBusy(false); }
+    } catch (e) { setErr(e); setBusy(false); }
   };
 
   const ajuste = [
@@ -287,7 +291,7 @@ function TemplateDrawer({ tpl, coordName, onClose, onGo, onInstalled }: { tpl: R
       <label className="field">{t('rotinas.ativar.contar')}
         <textarea rows={2} maxLength={AJUSTE_MAX} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder={t('rotinas.ativar.contarEx')} />
       </label>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('rotinas.erro.ativar')} erro={err} />}
       {lacking.length > 0 && <p className="hint warn">{t('rotinas.ativar.preencha', { campos: lacking.map((p) => p.label).join(', ') })}</p>}
       <div className="row row--wrap">
         <button className="btn btn--primary" disabled={busy} onClick={() => void install()}>{busy ? t('rotinas.ativar.ativando') : tpl.installed.length ? t('rotinas.ativar.outra') : t('rotinas.ativar.ativar')}</button>
@@ -334,39 +338,62 @@ function Mine({ list, focusId, coord, onOpenAgent, onSetup, reload, onLibrary }:
   );
 }
 
-function RoutineCard({ r, coord, onOpenAgent, onSetup, onEdit, reload }: { r: Routine; coord: { id: string; name: string } | null; onOpenAgent: OpenAgent; onSetup: () => void; onEdit: () => void; reload: () => void }) {
+/** Onde a rotina entrega: na conversa, em arquivo e, quando há, as saídas (planilha, apresentação). */
+function entregaDa(r: Routine): string {
+  const onde = fmtLista(r.config.deliver.map((d) => (d === 'conversa' ? t('rotinas.entrega.conversa') : t('rotinas.entrega.arquivo'))));
+  return r.outputs.length ? t('rotinas.entrega.com', { onde, saidas: r.outputs.map((o) => rotulo(OUTPUT, o)).join(', ') }) : onde;
+}
+
+/**
+ * O cartão de rotina com modelo (rc.51, padronização, ponto 6): o gatilho com ícone, quando, de onde lê, para onde entrega,
+ * a última execução com o selo do dicionário e os ajustes em lista. O card inteiro abre a edição; os botões de baixo
+ * continuam fazendo só o deles.
+ */
+export function RoutineCard({ r, coord, onOpenAgent, onSetup, onEdit, reload }: { r: Routine; coord: { id: string; name: string } | null; onOpenAgent: OpenAgent; onSetup: () => void; onEdit: () => void; reload: () => void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await fn(); reload(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); } };
-  const st = r.last ? STATUS[r.last.status] : null;
+  const [err, setErr] = useState<unknown>(null);
+  const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await fn(); reload(); } catch (e) { setErr(e); } finally { setBusy(false); } };
   const [ask, setAsk] = useState(false);
   const nuvem = useNuvemNoCartao(`rotina:${r.id}`);
   const runNow = () => (r.input ? setAsk(true) : act(() => api.post(`/api/routines/${r.id}/run`, { clientRequestId: requestId() })));
-  const linha = [
-    r.status === 'active' && r.nextRunAt ? `${horarioDaRotina(r.schedule, r.trigger)} · ${t('rotinas.cartao.proxima', { quando: when(r.nextRunAt) })}` : horarioDaRotina(r.schedule, r.trigger),
-    t('rotinas.cartao.executa', { nome: r.agentName ?? '—' }),
-    r.templateName ? '' : t('rotinas.cartao.criadaConversa'),
-  ].filter(Boolean).join(' · ');
+  const quando = r.status === 'active' && r.nextRunAt ? `${horarioDaRotina(r.schedule, r.trigger)} · ${t('rotinas.cartao.proxima', { quando: when(r.nextRunAt) })}` : horarioDaRotina(r.schedule, r.trigger);
+  const quem = [t('rotinas.cartao.executa', { nome: r.agentName ?? '—' }), r.templateName ? '' : t('rotinas.cartao.criadaConversa')].filter(Boolean).join(' · ');
+  // a rotina ligada não tem selo próprio: vale o da última execução (lib/estados.ts, CODIGOS.rotina)
+  const daRotina = estadoDe('rotina', r.status);
+  const ultima = estadoDaUltima(r);
+  const ajustes = ajustesDaRotina(r.config);
+  const gatilho = r.trigger.kind === 'schedule' ? t('rotinas.cartao.gatilho.schedule') : t('rotinas.cartao.gatilho.manual');
   return (
     // o card inteiro abre a edição (os detalhes da rotina); os botões de baixo continuam fazendo só o deles
-    <article id={`rotina-${r.id}`} className={`card rt-item card-click ${r.status === 'paused' ? 'rt-item--paused' : ''}`} onClick={cardClick(onEdit)}>
+    <article id={`rotina-${r.id}`} className={`card rt-item card-click rt-cartao ${r.status === 'paused' ? 'rt-item--paused' : ''}`} onClick={cardClick(onEdit)}>
       <header className="rt-item__head">
-        <div>
+        <span className="rt-cartao__selo" aria-hidden="true"><Icon name="k-rotina" size={18} /></span>
+        <div className="rt-cartao__titulo">
           <h3><button type="button" className="card-open" onClick={onEdit} aria-label={t('rotinas.cartao.verDetalhes', { nome: nomeDaRotina(r.name, r.template) })}>{nomeDaRotina(r.name, r.template)}</button></h3>
-          <p className="muted">
-            <Icon name="clock" size={12} /> {linha}
-          </p>
+          <p className="muted">{quem}</p>
         </div>
         {nuvem.selo && <span className={`badge ${nuvem.selo.tom === 'info' ? '' : `badge--${nuvem.selo.tom}`}`}>{nuvem.selo.texto}</span>}
-        <span className={`badge ${r.status === 'active' ? 'badge--ok' : r.status === 'setup' ? 'badge--warn' : ''}`}>{r.status === 'active' ? t('rotinas.estado.ativa') : r.status === 'setup' ? t('rotinas.estado.emPreparo') : t('rotinas.estado.pausada')}</span>
+        {daRotina && <Estado e={daRotina} />}
       </header>
-      <p className="rt-item__last">
-        {r.running ? <><span className="dot dot--green dot--pulse" /> {t('rotinas.cartao.executandoAgora')}</>
-          : r.last && st ? <><span className={`badge ${st.cls}`}>{t(st.label)}</span> {when(r.last.finished_at ?? r.last.created_at)} — {r.last.error ?? r.last.summary ?? ''}</>
-            : <span className="muted">{t('rotinas.cartao.naoExecutou')}</span>}
-      </p>
-      {r.config.extra && <p className="hint">{t('rotinas.cartao.ajuste', { texto: r.config.extra })}</p>}
+      <dl className="rt-cartao__fatos">
+        <div><dt><span className="rt-cartao__gatilho" title={gatilho} aria-label={gatilho} role="img"><Icon name={iconeDoGatilho(r.trigger)} size={14} /></span>{t('rotinas.cartao.quando')}</dt><dd>{quando}</dd></div>
+        <div><dt><Icon name="search" size={14} />{t('rotinas.cartao.leDe')}</dt><dd>{r.config.sourceLabels.length ? r.config.sourceLabels.join('; ') : '—'}</dd></div>
+        <div><dt><Icon name="send" size={14} />{t('rotinas.cartao.entrega')}</dt><dd>{entregaDa(r) || '—'}</dd></div>
+        <div><dt><Icon name="activity" size={14} />{t('rotinas.cartao.ultima')}</dt>
+          <dd className="rt-cartao__ultima">
+            {r.running ? <><Estado e="andamento" /> {t('rotinas.cartao.executandoAgora')}</>
+              : r.last && ultima ? <><Estado e={ultima} /> <span className="muted">{when(r.last.finished_at ?? r.last.created_at)}</span> <span className="rt-cartao__resumo">{r.last.error ?? r.last.summary ?? ''}</span></>
+                : <span className="muted">{t('rotinas.cartao.naoExecutou')}</span>}
+          </dd>
+        </div>
+      </dl>
+      {ajustes.length > 0 && (
+        <div className="rt-cartao__ajustes">
+          <span className="rt-cartao__rotulo"><Icon name="k-ajuste" size={14} />{t('rotinas.cartao.ajustes')}</span>
+          <ul>{ajustes.map((a, i) => <li key={i}>{a}</li>)}</ul>
+        </div>
+      )}
       {r.missing.length > 0 && <p className="hint warn">{t('rotinas.cartao.faltaConfigurar', { campos: r.missing.join(', ') })} <button className="link" onClick={onEdit}>{t('rotinas.cartao.configurar')}</button></p>}
       {r.proposes && <p className="hint">{r.proposes === 'tarefas' ? t('rotinas.cartao.propoeTarefas') : t('rotinas.cartao.propoeLancamentos')}</p>}
       <div className="row row--wrap">
@@ -380,7 +407,7 @@ function RoutineCard({ r, coord, onOpenAgent, onSetup, onEdit, reload }: { r: Ro
         <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => act(() => api.post(`/api/routines/${r.id}/duplicate`))}>{t('rotinas.cartao.duplicar')}</button>
         <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => { if (confirm(t('rotinas.cartao.removerConfirma', { nome: r.name }))) void act(() => api.del(`/api/routines/${r.id}`)); }}><Icon name="trash" size={13} /> {t('rotinas.cartao.remover')}</button>
       </div>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('rotinas.erro.acao')} erro={err} />}
       {nuvem.aviso && <p className="hint" role="status">{nuvem.aviso}</p>}
       {nuvem.nota && <p className="hint">{nuvem.nota}</p>}
       {!!nuvem.historico?.length && <details className="hint"><summary>{nuvem.historicoTitulo}</summary><ul className="small">{nuvem.historico.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
@@ -407,7 +434,7 @@ function RunDialog({ r, spec, onClose, onDone }: { r: Routine; spec: InputSpec; 
   const [text, setText] = useState('');
   const [files, setFiles] = useState<FileRef[]>([]);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [rid] = useState(requestId);
   const ref = useRef<HTMLElement>(null);
   const close = () => { if (keepTyped(!!text.trim() || files.length > 0, t('rotinas.executar.descartar'))) onClose(); };
@@ -417,7 +444,7 @@ function RunDialog({ r, spec, onClose, onDone }: { r: Routine; spec: InputSpec; 
   const go = async () => {
     setBusy(true); setErr(null);
     try { await api.post(`/api/routines/${r.id}/run`, { clientRequestId: rid, input: { ...(text.trim() ? { text: text.trim() } : {}), ...(files.length ? { files } : {}) } }); onDone(); }
-    catch (e) { setErr(errMsg(e)); setBusy(false); }
+    catch (e) { setErr(e); setBusy(false); }
   };
   return (
     <aside ref={ref} className="drawer rt-drawer" role="dialog" aria-label={t('rotinas.executar.aria', { nome: r.name })}>
@@ -436,7 +463,7 @@ function RunDialog({ r, spec, onClose, onDone }: { r: Routine; spec: InputSpec; 
         </>
       )}
       {spec.oneOf && <p className="hint">{t('rotinas.executar.basta')}</p>}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('rotinas.erro.executar')} erro={err} />}
       <div className="row"><button className="btn btn--primary" disabled={busy || !can} onClick={() => void go()}>{busy ? t('rotinas.executar.enviando') : t('rotinas.executar.executar')}</button><button className="btn btn--ghost" onClick={close}>{t('geral.comum.cancelar')}</button></div>
       <p className="hint">{t('rotinas.executar.seguranca')}</p>
     </aside>
@@ -532,7 +559,7 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
   const ints = useResource<Integration[]>('/api/integrations', ['integrations.changed']);
   const grupos = gruposDaRotina(ints.data ?? [], r.config.sources);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: true; text: string } | { ok: false; text: unknown } | null>(null);
   const versions = useResource<Array<{ version: number; name: string; schedule: string; note: string | null; created_at: string }>>(`/api/routines/${r.id}/versions`, ['routines.changed']);
   const usesStale = r.config.sources.includes('tarefas.paradas');
   const ref = useRef<HTMLElement>(null);
@@ -546,14 +573,13 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
     try {
       await api.patch(`/api/routines/${r.id}`, { name: name.trim() || r.name, trigger: { ...trigger, ...(trigger.kind === 'schedule' ? { tz: TZ } : {}) }, ...(JSON.stringify(ajustes.map((a) => a.trim()).filter(Boolean)) !== JSON.stringify(inicial) ? { ajustes: { substituir: ajustes.map((a) => a.trim()).filter(Boolean) } } : {}), ...(usesStale ? { staleDays: stale } : {}), ...(r.paramSpecs.length ? { params } : {}), ...(grupos.length || (r.config.contas ?? []).length ? { contas } : {}), tz: TZ });
       setMsg({ ok: true, text: t('rotinas.editar.salvo') }); reload(); versions.reload();
-    } catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(false); }
+    } catch (e) { setMsg({ ok: false, text: e }); } finally { setBusy(false); }
   };
   const restore = async (v: number) => {
     setBusy(true); setMsg(null);
     try { await api.post(`/api/routines/${r.id}/restore`, { version: v }); setMsg({ ok: true, text: t('rotinas.editar.voltou', { versao: v }) }); reload(); versions.reload(); }
-    catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(false); }
+    catch (e) { setMsg({ ok: false, text: e }); } finally { setBusy(false); }
   };
-  const onde = fmtLista(r.config.deliver.map((d) => (d === 'conversa' ? t('rotinas.entrega.conversa') : t('rotinas.entrega.arquivo'))));
   return (
     <aside ref={ref} className="drawer rt-drawer" role="dialog" aria-label={t('rotinas.editar.aria', { nome: r.name })}>
       <div className="drawer__head"><span className="badge">{t('rotinas.editar.versao', { versao: r.version })}</span><button className="icon-btn" onClick={close} aria-label={t('geral.comum.fechar')} title={t('geral.comum.fechar')}><Icon name="x" /></button></div>
@@ -596,11 +622,11 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
       <dl className="rt-facts">
         <dt>{t('rotinas.ficha.olha')}</dt><dd>{r.config.sourceLabels.join('; ')}</dd>
         <dt>{t('rotinas.ficha.usaModelo')}</dt><dd>{rotulo(CONDITION, r.config.condition)}</dd>
-        <dt>{t('rotinas.ficha.entregaCurta')}</dt><dd>{r.outputs.length ? t('rotinas.entrega.com', { onde, saidas: r.outputs.map((o) => rotulo(OUTPUT, o)).join(', ') }) : onde}</dd>
+        <dt>{t('rotinas.ficha.entregaCurta')}</dt><dd>{entregaDa(r)}</dd>
         {r.input && <><dt>{t('rotinas.ficha.aoExecutar')}</dt><dd>{t('rotinas.entrada.voce', { oque: inputHint(r.input) })}</dd></>}
       </dl>
       <p className="hint">{t('rotinas.editar.pecaMudar', { nome: coordName })}</p>
-      {msg && <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>}
+      {msg && (msg.ok ? <p className="ok" role="status">{msg.text}</p> : <ErroCartao titulo={t('rotinas.erro.salvar')} erro={msg.text} />)}
       <div className="row"><button className="btn btn--primary" disabled={busy || !dirty} onClick={() => void save()}>{t('rotinas.editar.salvar')}</button><button className="btn btn--ghost" onClick={close}>{t('rotinas.editar.fechar')}</button></div>
       <h4 className="rt-sub">{t('rotinas.editar.versoes')}</h4>
       <ul className="rt-versions">
@@ -617,13 +643,13 @@ function EditDrawer({ r, coordName, onClose, onDirty, reload }: { r: Routine; co
 
 // --- Histórico -------------------------------------------------------------------------------------------------
 
-function History({ routines, onOpenAgent }: { routines: Routine[]; onOpenAgent: OpenAgent }) {
+export function History({ routines, onOpenAgent }: { routines: Routine[]; onOpenAgent: OpenAgent }) {
   const t = useT();
   const [filter, setFilter] = useState('');
   const runs = useResource<RoutineRun[]>(`/api/routine-runs?limit=100${filter ? `&routineId=${filter}` : ''}`, ['routines.changed']);
   const [open, setOpen] = useState<string | null>(null);
   const linha = (x: RoutineRun) => [
-    when(x.started_at ?? x.created_at),
+    fmtData(x.started_at ?? x.created_at, { hour: '2-digit', minute: '2-digit' }),
     x.trigger === 'schedule' ? t('rotinas.historico.agendada') : t('rotinas.historico.pedida'),
     x.mode === 'local' ? t('rotinas.historico.semModelo') : x.agent ?? '',
     x.tokens ? t('rotinas.historico.consumo', { n: x.tokens }) : '',
@@ -640,19 +666,28 @@ function History({ routines, onOpenAgent }: { routines: Routine[]; onOpenAgent: 
         <span className="hint">{t('rotinas.historico.explica')}</span>
       </div>
       {!runs.data ? <Loading error={runs.error} /> : !runs.data.length ? <p className="muted">{t('rotinas.historico.nenhuma')}</p> : (
-        <div className="rt-runs">
-          {runs.data.map((x) => (
-            <div key={x.id} className={`rt-run ${open === x.id ? 'rt-run--open' : ''}`}>
-              <button className="rt-run__row" onClick={() => setOpen(open === x.id ? null : x.id)} aria-expanded={open === x.id}>
-                <span className={`badge ${STATUS[x.status].cls}`}>{t(STATUS[x.status].label)}</span>
-                {x.verdict && <span className={`badge ${VERDICT[x.verdict].cls}`} title={t('rotinas.historico.conferencia')}>{t(VERDICT[x.verdict].label)}</span>}
-                <b>{x.name}</b>
-                <span className="muted">{linha(x)}</span>
-                <span className="rt-run__sum">{x.error ?? x.summary ?? ''}</span>
-                <Icon name="chevron" size={14} />
-              </button>
-              {open === x.id && <RunDetail id={x.id} onOpenAgent={onOpenAgent} agentId={routines.find((r) => r.id === x.routine_id)?.agentId ?? null} />}
-            </div>
+        // rc.51: o histórico como linha do tempo, por dia; cada execução com o selo do dicionário e o resto no clique
+        <div className="rt-tempo" role="group" aria-label={t('rotinas.historico.linhaDoTempo')}>
+          {porDia(runs.data).map((g) => (
+            <section key={g.dia} className="rt-tempo__dia">
+              <h4 className="rt-tempo__data">{g.dia ? fmtData(`${g.dia}T12:00:00`, { weekday: 'long', day: '2-digit', month: 'long' }) : '—'}</h4>
+              <ol className="rt-runs">
+                {g.itens.map((x) => (
+                  <li key={x.id} className={`rt-run rt-tempo__item rt-tempo__item--${estadoDe('execucao', x.status) ?? 'fila'} ${open === x.id ? 'rt-run--open' : ''}`}>
+                    <span className="rt-tempo__marca" aria-hidden="true" />
+                    <button className="rt-run__row" onClick={() => setOpen(open === x.id ? null : x.id)} aria-expanded={open === x.id}>
+                      <SeloDaExecucao status={x.status} />
+                      {x.verdict && <span className={`badge ${VERDICT[x.verdict].cls}`} title={t('rotinas.historico.conferencia')}>{t(VERDICT[x.verdict].label)}</span>}
+                      <b>{x.name}</b>
+                      <span className="muted">{linha(x)}</span>
+                      <span className="rt-run__sum">{x.error ?? x.summary ?? ''}</span>
+                      <Icon name="chevron" size={14} />
+                    </button>
+                    {open === x.id && <RunDetail id={x.id} onOpenAgent={onOpenAgent} agentId={routines.find((r) => r.id === x.routine_id)?.agentId ?? null} />}
+                  </li>
+                ))}
+              </ol>
+            </section>
           ))}
         </div>
       )}
@@ -684,7 +719,7 @@ function RunDetail({ id, onOpenAgent, agentId }: { id: string; onOpenAgent: Open
   const x = d.data;
   return (
     <div className="rt-run__detail">
-      {x.output ? <div className="rt-output">{x.output}</div> : x.error ? <p className="error">{x.error}</p> : <p className="muted">{x.summary ?? t('rotinas.detalhe.semResultado')}</p>}
+      {x.output ? <div className="rt-output">{x.output}</div> : x.error ? <ErroCartao titulo={t('rotinas.erro.execucao')} erro={x.error} /> : <p className="muted">{x.summary ?? t('rotinas.detalhe.semResultado')}</p>}
       <div className="row row--wrap">
         {x.deliverables.map((dl) => dl.type === 'arquivo'
           ? <a key={dl.id} className="btn btn--sm" href={`/api/artifacts/${dl.id}/download`}><Icon name="folder" size={13} /> {dl.name}</a>
@@ -727,10 +762,10 @@ function RunDetail({ id, onOpenAgent, agentId }: { id: string; onOpenAgent: Open
 /** rc.51 (Livre ampliado): o que a execução fez sozinha, sem cartão, com Desfazer onde há volta. */
 function FeitoSozinha({ itens }: { itens: NonNullable<RoutineRunDetail['sozinha']> }) {
   const t = useT();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [desfeitos, setDesfeitos] = useState<string[]>([]);
   const desfazer = async (id: string) => {
-    try { await api.post(`/api/desfazer/${id}`, {}); setErr(null); setDesfeitos((d) => [...d, id]); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/api/desfazer/${id}`, {}); setErr(null); setDesfeitos((d) => [...d, id]); } catch (e) { setErr(e); }
   };
   return (
     <div className="rt-sozinha">
@@ -747,7 +782,7 @@ function FeitoSozinha({ itens }: { itens: NonNullable<RoutineRunDetail['sozinha'
           </li>
         ); })}
       </ul>
-      {err && <p className="error small" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('rotinas.erro.desfazer')} erro={err} />}
     </div>
   );
 }
@@ -799,7 +834,7 @@ function RoutineSetup({ id, fresh, onBack, onGo }: { id: string; fresh: boolean;
   // logo depois de ativar, a espera aparece por alguns segundos mesmo quando o ajuste é instantâneo (sem conta de IA)
   const [minDone, setMinDone] = useState(!fresh);
   useEffect(() => { if (fresh) { const timer = window.setTimeout(() => setMinDone(true), 3800); return () => clearTimeout(timer); } }, [fresh]);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<unknown>(null);
   const castKey = (st.data?.cast ?? []).join('|');
   const study = useMemo(() => studyPhrases(castKey ? castKey.split('|') : []), [castKey, idioma]); // eslint-disable-line react-hooks/exhaustive-deps
   const first = useMemo(() => FIRST.map((k) => t(k)), [idioma]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -822,7 +857,7 @@ function RoutineSetup({ id, fresh, onBack, onGo }: { id: string; fresh: boolean;
   );
   const again = async () => {
     if (r.input) { setDialog(true); return; }
-    setMsg(null); try { await api.post(`/api/routines/${r.id}/run`, { clientRequestId: requestId() }); st.reload(); } catch (e) { setMsg(errMsg(e)); }
+    setMsg(null); try { await api.post(`/api/routines/${r.id}/run`, { clientRequestId: requestId() }); st.reload(); } catch (e) { setMsg(e); }
   };
   const quemPergunta = agent?.name ?? t('rotinas.coordenacaoInicio');
   return (
@@ -830,7 +865,8 @@ function RoutineSetup({ id, fresh, onBack, onGo }: { id: string; fresh: boolean;
       <header className="rt-setup__head">
         <button className="btn btn--ghost btn--sm" onClick={onBack}>{t('rotinas.preparo.voltar')}</button>
         <h2>{nomeDaRotina(r.name, r.template)}</h2>
-        <span className={`badge ${ready ? 'badge--ok' : 'badge--warn'}`}>{ready ? t('rotinas.estado.ativa') : asking ? t('rotinas.estado.esperandoVoce') : t('rotinas.estado.emPreparo')}</span>
+        {/* rc.51: o selo do dicionário; pronta (ligada) não tem selo, como no cartão */}
+        {asking ? <Estado e="voce" /> : !ready ? <Estado e="andamento" /> : null}
       </header>
       <div className="rt-setup__grid">
         <section className="rt-setup__main">
@@ -868,13 +904,13 @@ function RoutineSetup({ id, fresh, onBack, onGo }: { id: string; fresh: boolean;
                 : <p className="muted">{t('rotinas.preparo.trabalhaPedido', { oque: r.input ? inputHint(r.input) : t('rotinas.entrada.escrevaPedido') })}</p>)
               : !firstRun || firstBusy ? <PhraseLoader phrases={first} size={56} every={2200} />
                 : firstRun.output ? <div className="rt-output">{firstRun.output}</div>
-                  : <p className={firstRun.error ? 'error' : 'muted'}>{firstRun.error ?? firstRun.summary ?? t('rotinas.detalhe.semResultado')}</p>}
+                  : firstRun.error ? <ErroCartao titulo={t('rotinas.erro.execucao')} erro={firstRun.error} /> : <p className="muted">{firstRun.summary ?? t('rotinas.detalhe.semResultado')}</p>}
               <div className="row row--wrap">
                 {firstRun?.deliverables.filter((d) => d.type === 'arquivo').map((d) => <a key={d.id} className="btn btn--sm" href={`/api/artifacts/${d.id}/download`}><Icon name="folder" size={13} /> {(d as { name: string }).name}</a>)}
                 {!r.missing.length && <button className={`btn btn--sm ${waitsUser ? 'btn--primary' : ''}`} onClick={() => void again()} disabled={!!firstBusy}><Icon name="send" size={13} /> {waitsUser ? t('rotinas.cartao.executarAgora') : t('rotinas.preparo.executarDeNovo')}</button>}
                 <button className="btn btn--sm btn--primary" onClick={onBack}>{t('rotinas.preparo.irMinhas')}</button>
               </div>
-              {msg && <p className="error" role="alert">{msg}</p>}
+              {msg != null && <ErroCartao titulo={t('rotinas.erro.executar')} erro={msg} />}
               {dialog && r.input && <RunDialog r={r} spec={r.input} onClose={() => setDialog(false)} onDone={() => { setDialog(false); onBack(); }} />}
             </div>
           )}

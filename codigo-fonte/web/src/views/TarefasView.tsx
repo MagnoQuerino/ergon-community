@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { daSemente } from '../i18n/sementes.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { useHashParam } from '../lib/route.ts';
 import { pushRecent } from '../lib/recents.ts';
@@ -12,6 +12,8 @@ import { fmtHora, tn, useT } from '../i18n/index.ts';
 import { comConta, nomeNaTela, temVariasContas } from '../lib/contas.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { Estado } from '../components/Estado.tsx';
 
 const pref = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const save = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* sem armazenamento */ } };
@@ -42,9 +44,9 @@ export function TarefasView({ onGo }: { onGo: (v: 'conexoes') => void }) {
   }, [opened?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [newTitle, setNewTitle] = useState('');
   const [newDue, setNewDue] = useState('');
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // conta: de qual das contas do aplicativo vem a lista ('' = a principal), quando há mais de uma
-  const [picking, setPicking] = useState<{ kind: string; conta: string; lists: Array<{ externalId: string; name: string }> | null; error?: string } | null>(null);
+  const [picking, setPicking] = useState<{ kind: string; conta: string; lists: Array<{ externalId: string; name: string }> | null; error?: unknown } | null>(null);
   const [syncing, setSyncing] = useState(false);
   // rc.41: criar quadro e organizar o atual (nome e colunas)
   const [novo, setNovo] = useState(false);
@@ -63,30 +65,30 @@ export function TarefasView({ onGo }: { onGo: (v: 'conexoes') => void }) {
     if (!boardId) return;
     if (!newTitle.trim()) { setErr(t('quadro.tarefas.escrevaTitulo')); return; }
     setErr(null);
-    try { await api.post('/api/tasks', { title: newTitle.trim(), boardId, ...(newDue ? { dueOn: newDue } : {}) }); setNewTitle(''); setNewDue(''); view.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post('/api/tasks', { title: newTitle.trim(), boardId, ...(newDue ? { dueOn: newDue } : {}) }); setNewTitle(''); setNewDue(''); view.reload(); } catch (e) { setErr(e); }
   };
   const move = async (taskId: string, columnId: string) => {
     const card = view.data?.tasks.find((x) => x.id === taskId);
     if (!card || card.column_id === columnId) return;
-    try { await api.patch(`/api/tasks/${taskId}`, { columnId, expectedRevision: card.revision }); view.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.patch(`/api/tasks/${taskId}`, { columnId, expectedRevision: card.revision }); view.reload(); } catch (e) { setErr(e); }
   };
   const toggle = async (card: TaskCard, completed: boolean) => {
-    try { await api.patch(`/api/tasks/${card.id}`, { completed, expectedRevision: card.revision }); view.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.patch(`/api/tasks/${card.id}`, { completed, expectedRevision: card.revision }); view.reload(); } catch (e) { setErr(e); }
   };
   const pick = async (kind: string, conta = '') => {
     setPicking({ kind, conta, lists: null });
     try { const r = await api.get<{ lists: Array<{ externalId: string; name: string }> }>(comConta(`/api/integrations/${kind}/lists`, conta)); setPicking({ kind, conta, lists: r.lists }); }
-    catch (e) { setPicking({ kind, conta, lists: [], error: errMsg(e) }); }
+    catch (e) { setPicking({ kind, conta, lists: [], error: e }); }
   };
   const mirrorList = async (kind: string, listId: string, conta = '') => {
     setErr(null); setSyncing(true);
     try { const r = await api.post<{ boardId: string }>('/api/boards/mirror', { kind, listId, ...(conta ? { conta } : {}) }); setPicking(null); boards.reload(); setBoardId(r.boardId); }
-    catch (e) { setErr(errMsg(e)); } finally { setSyncing(false); }
+    catch (e) { setErr(e); } finally { setSyncing(false); }
   };
   const sync = async () => {
     if (!boardId) return;
     setSyncing(true); setErr(null);
-    try { await api.post(`/api/boards/${boardId}/sync`); boards.reload(); view.reload(); } catch (e) { setErr(errMsg(e)); } finally { setSyncing(false); }
+    try { await api.post(`/api/boards/${boardId}/sync`); boards.reload(); view.reload(); } catch (e) { setErr(e); } finally { setSyncing(false); }
   };
 
   return (
@@ -128,11 +130,10 @@ export function TarefasView({ onGo }: { onGo: (v: 'conexoes') => void }) {
         <button className={`chip ${soMinhas ? 'chip--on' : ''}`} aria-pressed={soMinhas} title={t('quadro.tarefas.minhasDica')} onClick={() => { setSoMinhas((v) => { save('ergon.tarefas.minhas', v ? '' : '1'); return !v; }); }}>
           <Icon name="users" size={13} /> {t('quadro.tarefas.minhas')}
         </button>
-        {mirror && current && (
-          <span className={`badge ${current.sync_state === 'error' ? 'badge--err' : ''}`}>
-            {current.sync_state === 'error' ? t('quadro.tarefas.falhaAoLer', { erro: current.last_error ?? '' }) : t('quadro.tarefas.ligadaA', { app: SOURCE_LABEL[current.source ?? ''] ?? t('quadro.tarefas.aplicativo'), hora: current.last_synced_at ? fmtHora(current.last_synced_at) : '—' })}
-          </span>
-        )}
+        {/* rc.51: o estado da ligação com o selo do dicionário; a falha vem embaixo, no modelo de erro */}
+        {mirror && current && (current.sync_state === 'error'
+          ? <span className="quadro__sync" title={t('quadro.tarefas.falhaAoLer', { erro: current.last_error ?? '' })}><Estado e="falhou" /></span> // i18n-ok: código do dicionário de estados
+          : <span className="quadro__sync"><Estado e="conectado" /><span className="muted small">{t('quadro.tarefas.ligadaA', { app: SOURCE_LABEL[current.source ?? ''] ?? t('quadro.tarefas.aplicativo'), hora: current.last_synced_at ? fmtHora(current.last_synced_at) : '—' })}</span></span>)}
         {mirror && <button className="btn btn--sm" onClick={sync} disabled={syncing}>{syncing ? t('quadro.tarefas.atualizando') : t('quadro.tarefas.atualizarAgora')}</button>}
         {(
           <form className="row grow" onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -142,6 +143,10 @@ export function TarefasView({ onGo }: { onGo: (v: 'conexoes') => void }) {
           </form>
         )}
       </div>
+      {mirror && current?.sync_state === 'error' && (
+        <ErroCartao titulo={t('quadro.tarefas.naoLeu', { app: SOURCE_LABEL[current.source ?? ''] ?? t('quadro.tarefas.aplicativo') })} erro={new Error(current.last_error ?? '')}
+          acoes={<button className="btn btn--sm" onClick={sync} disabled={syncing}>{syncing ? t('quadro.tarefas.atualizando') : t('quadro.tarefas.atualizarAgora')}</button>} />
+      )}
       {caiu && (
         <p className="warn">{t('quadro.tarefas.conexaoCaiu', { nome: caiu.name })} <button className="linkish" onClick={() => onGo('conexoes')}>{t('quadro.tarefas.reconectar')}</button></p>
       )}
@@ -151,7 +156,7 @@ export function TarefasView({ onGo }: { onGo: (v: 'conexoes') => void }) {
       {picking && (
         <section className="card picklist">
           <div className="row"><strong>{t('quadro.tarefas.qualLista', { app: SOURCE_LABEL[picking.kind] ?? picking.kind })}</strong><span className="grow" /><button className="btn btn--sm btn--ghost" onClick={() => setPicking(null)}>{t('quadro.tarefas.fechar')}</button></div>
-          {picking.error && <p className="error">{picking.error}</p>}
+          {!!picking.error && <ErroCartao titulo={t('quadro.tarefas.listasNaoVieram')} erro={picking.error} />}
           {!picking.lists && <p className="muted">{t('quadro.tarefas.lendoListas')}</p>}
           <div className="row row--wrap">
             {picking.lists?.map((l) => <button key={l.externalId} className="chip" disabled={syncing} onClick={() => mirrorList(picking.kind, l.externalId, picking.conta)}>{l.name}</button>)}
@@ -159,7 +164,7 @@ export function TarefasView({ onGo }: { onGo: (v: 'conexoes') => void }) {
           </div>
         </section>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      {!!err && <ErroCartao titulo={t('quadro.erro.naoDeu')} erro={err} />}
       {novo && <NovoQuadro onFechar={() => setNovo(false)} onCriado={(id) => { setNovo(false); boards.reload(); setBoardId(id); setOpenTask(null); }} />}
       {view.data && soMinhas && !view.data.tasks.some((x) => x.card?.mine) && <p className="hint" role="status">{t('quadro.tarefas.nenhumaMinha')}</p>}
       {view.data && (

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import type { ModelCatalog } from '../lib/types.ts';
 import { RECURSOS, type Conselho, type PontoDeVolta, type RecursosEstado, type Vaga } from '../lib/recursos.ts';
@@ -7,6 +7,8 @@ import { Icon } from './Icon.tsx';
 import { useAjustes } from './AjustesEquipe.tsx';
 import { fmtDataHora, useT } from '../i18n/index.ts';
 import { Bloco, Sobre } from './Bloco.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { AvisoDaTela, type Aviso } from './AvisoDaTela.tsx';
 
 /**
  * Configurações › Capacidades da equipe: tudo o que a equipe de IA sabe fazer além das ferramentas, num lugar só. O que é
@@ -16,13 +18,13 @@ import { Bloco, Sobre } from './Bloco.tsx';
 export function CapacidadesPanel({ dono }: { dono: boolean }) {
   const t = useT();
   const e = useResource<RecursosEstado>(RECURSOS, ['agents.changed']);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   const salvar = async (p: Partial<Pick<RecursosEstado, 'checkpoints' | 'codigoInseguro' | 'limpeza'>>) => {
     try {
       const r = await api.put<{ reiniciar?: boolean }>(RECURSOS, p);
       setMsg(r.reiniciar ? { kind: 'ok', text: t('configuracoes.cap.reiniciar') } : null);
       e.reload();
-    } catch (x) { setMsg({ kind: 'error', text: errMsg(x) }); }
+    } catch (x) { setMsg({ kind: 'error', text: x }); }
   };
   const aj = useAjustes((x) => setMsg({ kind: 'error', text: x }));
   // motor fechado ou de antes: a seção diz por quê, sem botão esperando
@@ -42,7 +44,7 @@ export function CapacidadesPanel({ dono }: { dono: boolean }) {
     <section className="card cap-painel" id="capacidades">
       <h3>{t('configuracoes.cap.titulo')}</h3>
       <Sobre>{t('configuracoes.cap.texto')}</Sobre>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      <AvisoDaTela msg={msg} titulo={t('configuracoes.erro.salvar')} onFechar={() => setMsg(null)} />
 
       <Bloco id="cap-protecoes" icone="shield" titulo={t('configuracoes.cap.protecoes.titulo')} resumo={t('configuracoes.cap.resumo.protecoes', { n: nProt, total: 3 })}>
         <p className="muted small">{t('configuracoes.cap.protecoes.texto')}</p>
@@ -88,7 +90,7 @@ export function CapacidadesPanel({ dono }: { dono: boolean }) {
 }
 
 /** Configurações › Voz (rc.33): a voz do "Ouvir" (Piper, padrão, ou edge-tts) e o modelo da transcrição (base ou small). */
-function VozEscolhas({ dono, onErro }: { dono: boolean; onErro: (texto: string) => void }) {
+function VozEscolhas({ dono, onErro }: { dono: boolean; onErro: (erro: unknown) => void }) {
   const t = useT();
   const { a, salvar, aviso } = useAjustes(onErro);
   if (!a || a.vozFalar === undefined) return null; // servidor de antes: sem a escolha
@@ -118,7 +120,7 @@ function Voltar() {
   const t = useT();
   const pts = useResource<{ pontos: PontoDeVolta[] }>(`${RECURSOS}/checkpoints`, []);
   const [feito, setFeito] = useState<string | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   const [confirmar, setConfirmar] = useState<PontoDeVolta | null>(null);
   const lista = pts.data?.pontos ?? [];
   const voltar = async (p: PontoDeVolta) => {
@@ -127,7 +129,7 @@ function Voltar() {
       const r = await api.post<{ ok: boolean }>(`${RECURSOS}/checkpoints/voltar`, { pasta: p.pasta, id: p.id });
       if (r.ok) { setFeito(p.id); setErro(null); } else setErro(t('configuracoes.cap.voltar.naoVoltou'));
       pts.reload();
-    } catch (x) { setErro(errMsg(x)); }
+    } catch (x) { setErro(x); }
   };
   return (
     <div className="block">
@@ -149,7 +151,7 @@ function Voltar() {
           ))}
         </ul>
       )}
-      {erro && <p className="error" role="status">{erro}</p>}
+      {erro != null && <ErroCartao titulo={t('configuracoes.erro.voltar')} erro={erro} />}
     </div>
   );
 }
@@ -160,7 +162,7 @@ export function ConselhoCard({ dono }: { dono: boolean }) {
   const c = useResource<Conselho>(`${RECURSOS}/conselho`, []);
   const catalog = useResource<ModelCatalog>('/api/ai/models', ['ai.changed']);
   const [rascunho, setRascunho] = useState<{ opinam: Vaga[]; agrega: Vaga } | null>(null);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   const opcoes = (catalog.data?.providers ?? []).flatMap((p) => p.models.map((m) => ({ chave: `${p.id}|${m.id}`, rotulo: `${m.label} · ${p.name}`, vaga: { provider: p.id, model: m.id } })));
   const atual = rascunho ?? (c.data ? { opinam: c.data.opinam, agrega: c.data.agrega } : null);
   const chave = (v: Vaga) => `${v.provider}|${v.model}`;
@@ -168,14 +170,14 @@ export function ConselhoCard({ dono }: { dono: boolean }) {
   const salvar = async () => {
     if (!rascunho) return;
     try { await api.put(`${RECURSOS}/conselho`, rascunho); setRascunho(null); c.reload(); setMsg({ kind: 'ok', text: t('configuracoes.cap.conselho.salvo') }); }
-    catch (x) { setMsg({ kind: 'error', text: errMsg(x) }); }
+    catch (x) { setMsg({ kind: 'error', text: x }); }
   };
   const escolher = (valor: string) => opcoes.find((o) => o.chave === valor)?.vaga;
   return (
     <Bloco id="cfg-conselho" cartao titulo={t('configuracoes.cap.conselho.titulo')} resumo={atual ? t('configuracoes.cap.conselho.resumoCurto', { n: atual.opinam.length }) : null}>
       <Sobre>{t('configuracoes.cap.conselho.texto')}</Sobre>
       <p className="hint warn"><Icon name="coins" size={12} /> {t('configuracoes.cap.conselho.custo')}</p>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      <AvisoDaTela msg={msg} titulo={t('configuracoes.erro.salvar')} onFechar={() => setMsg(null)} />
       {!atual ? <p className="muted small">{c.error ?? t('configuracoes.cap.lendo')}</p> : !dono || !opcoes.length ? (
         <p className="small">{t('configuracoes.cap.conselho.resumo', { opinam: atual.opinam.map(rotulo).join(', ') || '—', agrega: rotulo(atual.agrega) })}
           {dono && !opcoes.length && <> <span className="muted">{t('configuracoes.cap.conselho.semModelos')}</span></>}</p>

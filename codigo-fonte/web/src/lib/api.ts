@@ -4,6 +4,7 @@
 import { idiomaAtual, t } from '../i18n/index.ts';
 import { anotarCodigoErro } from './relato.ts';
 import { traduzirResposta } from './textos-tela.ts';
+import { erroNaTela } from './erro-tela.ts';
 let csrf = '';
 export function setCsrf(t: string) { csrf = t; }
 
@@ -150,6 +151,12 @@ export function pedirConfirmacaoEmail(): void {
 /** A caixa de confirmação pergunta, ao aparecer, se veio de um pedido (e então toma o foco); vale uma vez. */
 export function tomarFocoEmail(): boolean { const v = focoEmail; focoEmail = false; return v; }
 
+/**
+ * O porquê do erro em uma linha, para a tela (rc.51, padronização, ponto 3: o caminho comum passa pelo modelo de erro de
+ * lib/erro-tela.ts). A frase de gente do servidor vai como está; o técnico (exceção, rede, inglês de biblioteca, o
+ * "HTTP 404" de reserva) vira a frase do código no idioma da tela. Quem quer o cartão inteiro usa <ErroCartao erro={e} />.
+ */
 export function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  const x = erroNaTela(e, idiomaAtual());
+  return x.porque ?? t(`geral.erro.${x.porqueCodigo}`);
 }

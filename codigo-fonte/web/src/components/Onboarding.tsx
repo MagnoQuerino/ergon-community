@@ -1,12 +1,15 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { t, tn, useT, type Chave } from '../i18n/index.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useSurface } from '../lib/surface.ts';
 import type { AiStatus, OnboardingOptions, OnboardingResult } from '../lib/types.ts';
 import { ErgonLogo, Loading, PhraseLoader } from '../brand/Brand.tsx';
 import { AcordandoIa, AiAccounts, sortear } from './AiAccounts.tsx';
 import { Icon } from './Icon.tsx';
 import { daSemente, textoDoPrimeiroAcesso } from '../i18n/sementes.ts';
+import { ComeceAqui } from './ComeceAqui.tsx';
+import type { View } from '../lib/types.ts';
+import { ErroCartao } from './ErroCartao.tsx';
 // o Ergon AI, a melhor escolha (módulo do Ergon World, se estiver nesta instalação)
 const eaiMod = Object.values(import.meta.glob<{ default: ComponentType }>('../views/world/ErgonAiConexoes.tsx'))[0];
 const ErgonAi = eaiMod ? lazy(eaiMod) : null;
@@ -51,18 +54,41 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type Step = 'use' | 'niche' | 'more' | 'ia' | 'building' | 'ready';
 const STEP_AT: Record<Step, number> = { use: 2, niche: 2, more: 2, ia: 3, building: 4, ready: 4 };
 
+/**
+ * rc.51 (ponto 14): cada pergunta com o cabeçalho do modelo de cartão (o ícone na cor da família, o passo em cima e o
+ * título com verbo), as mesmas famílias do "Comece aqui".
+ */
+const CAB_DO_PASSO: Record<'use' | 'niche' | 'more' | 'ia' | 'ready', { icone: string; familia: string }> = {
+  use: { icone: 'k-agente', familia: 'marca' }, niche: { icone: 'k-setor', familia: 'marca' }, more: { icone: 'k-tarefa', familia: 'info' },
+  ia: { icone: 'k-conta', familia: 'dourado' }, ready: { icone: 'e-feito', familia: 'sucesso' },
+};
+function CabDoPasso({ step, redo, children }: { step: keyof typeof CAB_DO_PASSO; redo?: boolean; children: ReactNode }) {
+  const t = useT();
+  const c = CAB_DO_PASSO[step];
+  return (
+    <div className={`onb-passo cmod--${c.familia}`}>
+      <span className="cmod__selo" aria-hidden="true"><Icon name={c.icone} size={24} /></span>
+      <div className="onb-passo__txt">
+        {!redo && step !== 'ready' && <span className="cmod__tipo">{t('ajuda.onb.passoDe', { n: STEP_AT[step] + 1, total: SETUP_STEPS.length })}</span>}
+        <h2 id="onb-title" className="onb__title">{children}</h2>
+      </div>
+    </div>
+  );
+}
+
 export function Onboarding({ displayName, workspaceName, redo, onFinish, onCancel }: {
   displayName: string;
   /** nome já dado ao workspace (criado pelo seletor): vem preenchido no nome da empresa/casa, editável */
   workspaceName?: string;
   /** refazer pela Ajuda: troca funções e setores; não volta às tarefas de demonstração */
   redo?: boolean;
-  onFinish: (r: { tour: boolean; result: OnboardingResult | null; goal: string }) => void;
+  /** ir: o passo do "Comece aqui" escolhido no fim (abre a tela dele) */
+  onFinish: (r: { tour: boolean; result: OnboardingResult | null; goal: string; ir?: View | 'conversa' }) => void;
   onCancel?: () => void;
 }) {
   useT();
   const [opts, setOpts] = useState<OnboardingOptions | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [step, setStep] = useState<Step>('use');
   // entrou com a conta do Ergon World no primeiro acesso: só os detalhes daqui (a IA); a equipe fica a que já veio
   const [soDetalhes, setSoDetalhes] = useState(false);
@@ -75,7 +101,7 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
   const [result, setResult] = useState<OnboardingResult | null>(null);
   const [ai, setAi] = useState<AiStatus | null>(null);
   const loadAi = () => { api.get<AiStatus>('/api/ai/status').then(setAi).catch(() => setAi(null)); };
-  useEffect(() => { api.get<OnboardingOptions>('/api/onboarding').then(setOpts).catch((e) => setErr(errMsg(e))); loadAi(); }, []);
+  useEffect(() => { api.get<OnboardingOptions>('/api/onboarding').then(setOpts).catch((e) => setErr(e)); loadAi(); }, []);
   const aiConnected = !!ai?.accounts.some((a) => a.connected);
   // O fluxo: conta → palavras → (carregamento, só se preciso) → perguntas → conectar a IA → interface. O motor de IA
   // da pessoa nasce com a conta e aquece enquanto ela anota as palavras; se ainda não estiver pronto quando as
@@ -107,11 +133,11 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
       // um instante de espera mesmo quando é rápido: dá tempo de ler que algo foi feito sob medida
       const [r] = await Promise.all([api.post<OnboardingResult>('/api/onboarding', body), wait(3200)]);
       setResult(r); setStep('ready');
-    } catch (e) { setErr(errMsg(e)); setStep(redo && aiConnected ? 'more' : 'ia'); }
+    } catch (e) { setErr(e); setStep(redo && aiConnected ? 'more' : 'ia'); }
   };
   const skip = async () => {
     setErr(null);
-    try { await api.post('/api/onboarding/skip'); onFinish({ tour: false, result: null, goal: '' }); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post('/api/onboarding/skip'); onFinish({ tour: false, result: null, goal: '' }); } catch (e) { setErr(e); }
   };
 
   const pickUse = (use: string) => {
@@ -130,11 +156,11 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
         </div>
         {!redo && <SetupSteps at={STEP_AT[step]} />}
 
-        {!opts ? <Loading error={err} /> : aiAcordando ? (
+        {!opts ? (err != null ? <ErroCartao titulo={t('ajuda.erro.carregar')} erro={err} /> : <Loading />) : aiAcordando ? (
           <section className="onb__building"><AcordandoIa desde={acordandoDesde.current} erro={ai?.motor?.error} renovando={ai?.motor?.state === 'renovando'} onRetry={() => { acordandoDesde.current = Date.now(); loadAi(); }} /></section>
         ) : step === 'use' ? (
           <section>
-            <h2 id="onb-title" className="onb__title">{redo ? t('ajuda.onb.refazerTitulo') : t('ajuda.onb.boasVindas', { nome: displayName })}</h2>
+            <CabDoPasso step="use" redo={redo}>{redo ? t('ajuda.onb.refazerTitulo') : t('ajuda.onb.boasVindas', { nome: displayName })}</CabDoPasso>
             <p className="muted">{redo ? t('ajuda.onb.refazerIntro') : t('ajuda.onb.intro')}</p>
             <h3 className="onb__q">{t('ajuda.onb.usoPergunta')}</h3>
             <div className="onb__grid">
@@ -145,12 +171,12 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
                 </button>
               ))}
             </div>
-            {err && <p className="error" role="alert">{err}</p>}
+            {err != null && <ErroCartao titulo={t('ajuda.erro.onb')} erro={err} />}
             {!redo && <button className="link onb__skip" onClick={skip}>{t('ajuda.onb.pular')}</button>}
           </section>
         ) : step === 'niche' ? (
           <section>
-            <h2 id="onb-title" className="onb__title">{personal ? t('ajuda.onb.nichoPessoal') : t('ajuda.onb.nicho')}</h2>
+            <CabDoPasso step="niche" redo={redo}>{personal ? t('ajuda.onb.nichoPessoal') : t('ajuda.onb.nicho')}</CabDoPasso>
             <p className="muted">{personal ? t('ajuda.onb.nichoPessoalIntro') : t('ajuda.onb.nichoIntro')}</p>
             <div className="onb__chips" role="radiogroup" aria-label={t('ajuda.onb.nichoAria')}>
               {opts.niches.map((n) => (
@@ -160,7 +186,7 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
             {f.niche === 'outro' && (
               <label className="field">{t('ajuda.onb.nichoOutro')}<input autoFocus maxLength={60} value={f.nicheOther} onChange={(e) => setF({ ...f, nicheOther: e.target.value })} placeholder={t('ajuda.onb.nichoOutroExemplo')} /></label>
             )}
-            {err && <p className="error" role="alert">{err}</p>}
+            {err != null && <ErroCartao titulo={t('ajuda.erro.onb')} erro={err} />}
             <div className="onb__nav">
               <button className="btn" onClick={() => setStep('use')}>{t('ajuda.onb.voltar')}</button>
               <button className="btn btn--primary" onClick={() => { if (!f.niche) { setErr(t('ajuda.onb.nichoFalta')); return; } setErr(null); setStep('more'); }}>{t('ajuda.onb.continuar')}</button>
@@ -168,7 +194,7 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
           </section>
         ) : step === 'more' ? (
           <section>
-            <h2 id="onb-title" className="onb__title">{t('ajuda.onb.quaseLa')}</h2>
+            <CabDoPasso step="more" redo={redo}>{t('ajuda.onb.quaseLa')}</CabDoPasso>
             <p className="muted">{t('ajuda.onb.quaseLaIntro')}</p>
             <label className="field">{personal ? t('ajuda.onb.espacoNome') : t('ajuda.onb.empresaNome')}
               <input maxLength={60} value={f.company} onChange={(e) => setF({ ...f, company: e.target.value })} placeholder={personal ? t('ajuda.onb.espacoExemplo') : t('ajuda.onb.empresaExemplo')} />
@@ -177,7 +203,7 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
               <textarea rows={2} maxLength={300} value={f.goal} onChange={(e) => setF({ ...f, goal: e.target.value })} placeholder={personal ? t('ajuda.onb.objetivoPessoalExemplo') : t('ajuda.onb.objetivoExemplo')} />
             </label>
             {redo && <p className="hint warn">{t('ajuda.onb.refazerAviso')}</p>}
-            {err && <p className="error" role="alert">{err}</p>}
+            {err != null && <ErroCartao titulo={t('ajuda.erro.onb')} erro={err} />}
             <div className="onb__nav">
               <button className="btn" onClick={() => setStep('niche')}>{t('ajuda.onb.voltar')}</button>
               {redo && aiConnected
@@ -187,12 +213,12 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
           </section>
         ) : step === 'ia' ? (
           <section>
-            <h2 id="onb-title" className="onb__title">{t('ajuda.onb.iaTitulo')}</h2>
+            <CabDoPasso step="ia" redo={redo}>{t('ajuda.onb.iaTitulo')}</CabDoPasso>
             <p className="muted">{tn('ajuda.onb.iaIntro', { nous: <b>{t('ajuda.onb.iaNous')}</b> })}</p>
             {ErgonAi && <Suspense fallback={null}><ErgonAi /></Suspense>}
             <AiAccounts pitch onChanged={loadAi} />
             {!aiConnected && <p className="hint">{t('ajuda.onb.iaSemConta')}</p>}
-            {err && <p className="error" role="alert">{err}</p>}
+            {err != null && <ErroCartao titulo={t('ajuda.erro.onb')} erro={err} />}
             <div className="onb__nav">
               {!soDetalhes && <button className="btn" onClick={() => setStep('more')}>{t('ajuda.onb.voltar')}</button>}
               {!aiConnected && <button className="btn btn--ghost" onClick={() => void (soDetalhes ? skip() : build())}>{t('ajuda.onb.conectarDepois')}</button>}
@@ -202,7 +228,7 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
           <section className="onb__building"><PhraseLoader phrases={[t(fraseEquipe)]} every={60_000} /></section>
         ) : result && (
           <section>
-            <h2 id="onb-title" className="onb__title">{t('ajuda.onb.prontaTitulo')}</h2>
+            <CabDoPasso step="ready" redo={redo}>{t('ajuda.onb.prontaTitulo')}</CabDoPasso>
             <p className="onb__preset"><b>{textoDoPrimeiroAcesso(`preset.${result.preset.key}.titulo`, result.preset.title)}</b> · {textoDoPrimeiroAcesso(`preset.${result.preset.key}.resumo`, result.preset.summary)}</p>
             <div className="onb__team">
               {bySector.map((s) => (
@@ -216,6 +242,8 @@ export function Onboarding({ displayName, workspaceName, redo, onFinish, onCance
               <Icon name="palette" size={20} />
               <p>{tn('ajuda.onb.convite', { coord: <b>{result.coordinator}</b>, nome: result.coordinator })}</p>
             </div>
+            {/* rc.51 (ponto 14): o que fazer agora, em cartões; cada um fecha as boas-vindas e abre a tela do passo */}
+            {!redo && <ComeceAqui compacto coord={result.coordinator} iaConectada={aiConnected} sem={['tarefas']} onIr={(ir) => onFinish({ tour: false, result, goal: f.goal.trim(), ir })} />}
             <div className="onb__nav">
               <button className="btn" onClick={() => onFinish({ tour: false, result, goal: f.goal.trim() })}>{redo ? t('ajuda.onb.fechar') : t('ajuda.onb.irDireto')}</button>
               <button className="btn btn--primary" autoFocus onClick={() => onFinish({ tour: true, result, goal: f.goal.trim() })}><Icon name="compass" size={16} /> {t('ajuda.onb.fazerTour')}</button>

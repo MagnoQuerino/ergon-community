@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { passkeyRegister, passkeysHere } from '../lib/passkey.ts';
 import type { Me, SecurityStatus } from '../lib/types.ts';
@@ -15,6 +15,11 @@ import { fmtDataHora, t as tr, tn, useT } from '../i18n/index.ts';
 import { EscolherAprovadores } from '../components/FluxoAprovacao.tsx';
 import { FreioPontes } from '../components/FreioPontes.tsx';
 import type { PessoaAprova, TipoCartao } from '../lib/cartao-tipo.ts';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { Estado } from '../components/Estado.tsx';
+import { PadraoMuda } from '../components/PadraoMuda.tsx';
+import { estadoDaReservaWorld } from '../lib/estados-ajustes.ts';
+import { AvisoDaTela, type Aviso } from '../components/AvisoDaTela.tsx';
 
 const when = (iso: string | null) => (iso ? fmtDataHora(iso) : '—');
 /** "Chrome · Windows" a partir do user agent (só para reconhecer a sessão). */
@@ -47,7 +52,7 @@ function LockCard({ s, busy, onSet }: { s: SecurityStatus; busy: boolean; onSet:
   const [ask, setAsk] = useState(false);
   const on = s.lock.enabled;
   return (
-    <section className="card">
+    <section className="card" id="cfg-seg-trava">
       <div className="row sec-toggle">
         <h3>{t('conta.seg.trancamento')}</h3>
         <button role="switch" aria-checked={on} aria-label={t('conta.seg.trancamentoAria')} className={`switch ${on ? 'switch--on' : ''}`}
@@ -55,9 +60,7 @@ function LockCard({ s, busy, onSet }: { s: SecurityStatus; busy: boolean; onSet:
           <span className="switch__knob" /><span className="switch__txt">{on ? t('conta.estado.ligado') : t('conta.estado.desligado')}</span>
         </button>
       </div>
-      {on
-        ? <p>{t('conta.seg.trancamentoLigadoTexto', { n: s.lock.sessionDays })}</p>
-        : <p>{t('conta.seg.trancamentoDesligadoTexto', { n: s.lock.sessionDays })}</p>}
+      <PadraoMuda op="trava" mais={on ? t('conta.seg.trancamentoLigadoTexto', { n: s.lock.sessionDays }) : t('conta.seg.trancamentoDesligadoTexto', { n: s.lock.sessionDays })} />
       {ask && (
         <div className="lock-warn" role="alertdialog" aria-label={t('conta.seg.desligarAria')}>
           <p>{tn('conta.seg.desligarAviso', { antes: <b>{t('conta.seg.antesDeDesligar')}</b> })}</p>
@@ -86,8 +89,7 @@ function RecWorld({ s, busy, onAct }: { s: SecurityStatus; busy: boolean; onAct:
   return (
     <li>
       <span className="sec-rec__nome"><Icon name="globe" size={14} /> {t('conta.rec.world')}</span>
-      {w && !w.stale ? <span className="badge badge--ok">{t('conta.seg.worldEmUso')}</span>
-        : w?.stale ? <span className="badge badge--warn">{t('conta.seg.worldMudou')}</span> : <span className="badge">{t('conta.seg.worldNaoUsada')}</span>}
+      <span title={w && !w.stale ? t('conta.seg.worldEmUso') : w?.stale ? t('conta.seg.worldMudou') : t('conta.seg.worldNaoUsada')}><Estado e={estadoDaReservaWorld(w)} /></span>
       <p className="sec-rec__texto muted small">{w && !w.stale ? t('conta.seg.worldTexto', { email: w.email }) : w?.stale ? t('conta.seg.worldMudouTexto') : t('conta.seg.worldSemTexto')}</p>
       {!w && !aberto && <button className="btn btn--sm" disabled={busy} onClick={() => setAberto(true)}>{t('conta.rec.worldUsar')}</button>}
       {w && !w.stale && !aberto && <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => onAct('rec-world-off', () => api.del('/api/security/recovery/world'), t('conta.seg.worldDesligada'))}>{t('conta.seg.worldDesligar')}</button>}
@@ -107,7 +109,7 @@ function RecWorld({ s, busy, onAct }: { s: SecurityStatus; busy: boolean; onAct:
 export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => void }) {
   const t = useT();
   const st = useResource<SecurityStatus>('/api/security/status', []);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
   const [rec, setRec] = useState<{ phrase: string; ask: number[] } | null>(null);
   const [totp, setTotp] = useState<{ secret: string; qr: string; code: string } | null>(null);
@@ -127,14 +129,14 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
 
   const act = async (label: string, fn: () => Promise<unknown>, ok?: string) => {
     setMsg(null); setBusy(label);
-    try { await fn(); if (ok) setMsg({ kind: 'ok', text: ok }); st.reload(); onChanged(); } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); } finally { setBusy(null); }
+    try { await fn(); if (ok) setMsg({ kind: 'ok', text: ok }); st.reload(); onChanged(); } catch (e) { setMsg({ kind: 'error', text: e }); } finally { setBusy(null); }
   };
-  if (!s) return <Loading error={st.error} />;
+  if (!s) return st.error ? <ErroCartao titulo={t('conta.erro.carregar')} erro={st.error} onTentarDeNovo={st.reload} /> : <Loading />;
   const here = passkeysHere(s.rpId);
 
   return (
     <>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      <AvisoDaTela msg={msg} titulo={t('conta.erro.salvar')} onFechar={() => setMsg(null)} />
 
       <section className="card">
         <h3>{t('conta.seg.protecao')}</h3>
@@ -159,7 +161,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
       {/* rc.47: a Lei DPDP da Índia (o dono do workspace responde pelos dados de quem usa) */}
       {me.role === 'owner' && <DpdpConfigCard onChanged={onChanged} />}
 
-      <section className="card">
+      <section className="card" id="cfg-seg-senha">
         <h3>{t('conta.senha.rotulo')}</h3>
         <form className="row row--wrap" onSubmit={(e) => {
           e.preventDefault();
@@ -177,7 +179,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
       <IdleLock minutes={s.idleMinutes} owner busy={busy === 'idle'} onSave={(m, label) => void act('idle', () => api.put('/api/security/idle', { minutes: m }), label)} />
 
       {/* rc.42: as duas reservas, lado a lado na mesma lista: a frase e a senha do Ergon World (uma basta) */}
-      <section className="card">
+      <section className="card" id="cfg-seg-recuperacao">
         {!rec && <h3>{t('conta.seg.recuperacao')}</h3>}
         {rec ? (
           <div className="sec-reveal"><RecoveryReveal r={rec} onDone={() => { setRec(null); setMsg({ kind: 'ok', text: t('conta.seg.fraseConfirmada') }); st.reload(); onChanged(); }} onCancel={() => setRec(null)} /></div>
@@ -187,8 +189,9 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
               {s.worldRecovery?.available && <RecWorld s={s} busy={!!busy} onAct={(label, fn, ok) => void act(label, fn, ok)} />}
               <li>
                 <span className="sec-rec__nome"><Icon name="pen" size={14} /> {isolated ? t('conta.seg.suaFrase') : t('conta.frase.titulo')}</span>
-                {(s.phrase ?? s.recovery) ? <span className="badge badge--ok">{t('conta.seg.confirmada')}</span>
-                  : s.recovery ? <span className="badge">{t('conta.seg.fraseNenhuma')}</span> : <span className="badge badge--warn">{t('conta.seg.semFrase')}</span>}
+                {/* rc.51 (ponto 4): o estado da frase numa palavra do dicionário (a palavra antiga fica no título; i18n-ok: códigos do estado) */}
+                {(s.phrase ?? s.recovery) ? <span title={t('conta.seg.confirmada')}><Estado e="feito" /></span>
+                  : s.recovery ? <span title={t('conta.seg.fraseNenhuma')}><Estado e="desligado" /></span> : <span title={t('conta.seg.semFrase')}><Estado e="voce" /></span>}
                 <p className="sec-rec__texto muted small">{(s.phrase ?? s.recovery) ? t('conta.seg.comFrase') : s.recovery ? t('conta.seg.fraseOpcional') : t('conta.seg.semFraseTexto')}</p>
                 <button className="btn btn--sm" disabled={!!busy} onClick={() => void act('frase', async () => setRec(await api.post('/api/security/recovery/new')))}>{(s.phrase ?? s.recovery) ? t('conta.seg.gerarNova') : t('conta.seg.gerar')}</button>
               </li>
@@ -198,11 +201,11 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="cfg-seg-totp">
         <h3>{t('conta.seg.autenticador')}</h3>
         {s.totp ? (
           <>
-            <p><span className="badge badge--ok">{t('conta.seg.ligadoSelo')}</span> {t('conta.seg.totpLigadoTexto')}</p>
+            <p><Estado e="conectado" /> {t('conta.seg.totpLigadoTexto')}</p>
             <button className="btn btn--sm btn--ghost" disabled={!!busy} onClick={() => void act('totp-off', () => api.del('/api/security/totp'), t('conta.seg.totpDesligadoOk'))}>{t('conta.seg.desligar')}</button>
           </>
         ) : totp ? (
@@ -223,7 +226,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="cfg-seg-passkeys">
         <h3>{t('conta.seg.passkeys')}</h3>
         <p className="muted small">{t('conta.seg.passkeysTexto')}</p>
         {s.passkeys.length > 0 && (
@@ -288,7 +291,7 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
         </section>
       )}
 
-      <section className="card">
+      <section className="card" id="cfg-seg-sessoes">
         <h3>{t('conta.seg.sessoes')}</h3>
         <ul className="sec-rows">
           {s.sessions.map((x) => (
@@ -351,8 +354,8 @@ function IdleLock({ minutes, owner, busy, onSave }: { minutes: number; owner: bo
 function NivelAprovacoes({ souDono }: { souDono: boolean }) {
   const t = useT();
   const r = useResource<{ nivel: 'livre' | 'equilibrado' | 'restrito' }>('/api/aprovacoes/nivel', ['audit.created']);
-  const [err, setErr] = useState<string | null>(null);
-  const mudar = async (nivel: string) => { setErr(null); try { await api.put('/api/aprovacoes/nivel', { nivel }); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const [err, setErr] = useState<unknown>(null);
+  const mudar = async (nivel: string) => { setErr(null); try { await api.put('/api/aprovacoes/nivel', { nivel }); r.reload(); } catch (e) { setErr(e); } };
   const atual = r.data?.nivel;
   return (
     <section className="card">
@@ -368,7 +371,7 @@ function NivelAprovacoes({ souDono }: { souDono: boolean }) {
         ))}
       </div>
       {!souDono && <p className="muted small">{t('conta.nivel.soDono')}</p>}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
     </section>
   );
 }
@@ -377,8 +380,8 @@ function NivelAprovacoes({ souDono }: { souDono: boolean }) {
 function Liberacoes() {
   const t = useT();
   const r = useResource<Array<{ id: string; tipo: string; escopo: 'conversa' | 'agente' | 'equipe'; agente: string | null; expires_at: string | null }>>('/api/liberacoes', ['proposals.changed', 'audit.created']);
-  const [err, setErr] = useState<string | null>(null);
-  const revogar = async (id: string) => { setErr(null); try { await api.del(`/api/liberacoes/${id}`); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const [err, setErr] = useState<unknown>(null);
+  const revogar = async (id: string) => { setErr(null); try { await api.del(`/api/liberacoes/${id}`); r.reload(); } catch (e) { setErr(e); } };
   return (
     <section className="card">
       <h3>{t('conta.liberacoes.titulo')}</h3>
@@ -393,7 +396,7 @@ function Liberacoes() {
           ))}
         </ul>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
     </section>
   );
 }
@@ -404,7 +407,7 @@ function FluxosAprovacao({ souDono }: { souDono: boolean }) {
   const t = useT();
   const pessoas = useResource<PessoaAprova[]>('/api/aprovacoes/pessoas', []).data ?? [];
   const r = useResource<Array<{ id: string; nome: string; ativo: boolean; descricao: string; escopo: { tipos?: TipoCartao[]; valorMin?: number } }>>('/api/aprovacoes/fluxos', ['audit.created']);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [novo, setNovo] = useState(false);
   const [nome, setNome] = useState('');
   const [tipos, setTipos] = useState<string[]>([]);
@@ -412,7 +415,7 @@ function FluxosAprovacao({ souDono }: { souDono: boolean }) {
   const [separacao, setSeparacao] = useState(false);
   const [ate, setAte] = useState('');
   const [subst, setSubst] = useState('');
-  const fazer = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); r.reload(); return true; } catch (e) { setErr(errMsg(e)); return false; } };
+  const fazer = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); r.reload(); return true; } catch (e) { setErr(e); return false; } };
   if (pessoas.length < 2) return null;
   return (
     <section className="card">
@@ -462,7 +465,7 @@ function FluxosAprovacao({ souDono }: { souDono: boolean }) {
         <button className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.put('/api/aprovacoes/ausencia', {}))}>{t('conta.fluxos.voltei')}</button>
       </div>
       {souDono && <p><a className="btn btn--sm btn--ghost" href="/api/aprovacoes/registro.csv" download>{t('conta.fluxos.registro')}</a></p>}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
     </section>
   );
 }
@@ -476,12 +479,12 @@ function ChavesDaEquipe() {
   const r = useResource<{ disponivel: boolean; sudo: boolean; chaves: Array<{ nome: string; motivo: string; quando: string; agente: string }> }>('/api/seguranca/chaves', ['audit.created']);
   const [apagar, setApagar] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const x = r.data;
   const confirmar = async () => {
     const nome = apagar; if (!nome) return;
     setBusy(true); setErr(null);
-    try { await api.del(`/api/seguranca/chaves/${nome}`); setApagar(null); r.reload(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await api.del(`/api/seguranca/chaves/${nome}`); setApagar(null); r.reload(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   return (
     <section className="card">
@@ -511,7 +514,7 @@ function ChavesDaEquipe() {
           <p>{t('conta.chaves.apagarCorpo')}</p>
         </ConfirmPopup>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
     </section>
   );
 }

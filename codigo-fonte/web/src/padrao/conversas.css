@@ -1,0 +1,78 @@
+/* rc.51, padronização: as telas da conversa (avisos do sistema, andamento do agente, erro, Salas). Só os tokens de
+   styles.css: claro, escuro e alto contraste saem dos mesmos nomes. */
+
+/* ---------- avisos do sistema na conversa (ponto 1): a linha de evento ocupa a largura da conversa ---------- */
+.msg--aviso { align-self: stretch; max-width: 100%; background: transparent; border: 0; padding: 0; box-shadow: none; }
+.aviso-conv { min-width: 0; }
+.aviso-conv .evento { margin: 2px 0; }
+.aviso-conv .evento__frase { overflow-wrap: anywhere; }
+.aviso-conv__linha { margin: 0 0 4px; white-space: pre-line; overflow-wrap: anywhere; color: var(--ink); }
+.aviso-conv .evento__corpo .cmd-marca { margin-bottom: 6px; }
+
+/* ---------- andamento do agente (ponto 2): uma linha por resposta, com os ícones do que fez ---------- */
+.andamento { margin: 0 0 6px; max-width: 100%; min-width: 0; }
+.andamento__linha { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 28px; padding: 3px 10px 3px 6px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
+.andamento__linha:hover { border-color: var(--borda-forte); color: var(--ink); }
+.andamento__linha:disabled { cursor: default; }
+.andamento__linha > svg:last-child { flex: none; transition: transform .15s; }
+.andamento__linha[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.andamento__icones { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.andamento__tipo { display: inline-flex; align-items: center; gap: 2px; height: 20px; min-width: 20px; padding: 0 4px; border-radius: 6px;
+  background: var(--info-suave); color: var(--info-texto); font-size: 12px; font-variant-numeric: tabular-nums; }
+.andamento__tipo small { font-size: 12px; font-weight: 600; }
+.andamento__tipo--falhou { background: var(--perigo-suave); color: var(--perigo-texto); }
+.andamento__tipo--resto { background: var(--neutro-suave); color: var(--neutro-texto); font-weight: 600; }
+.andamento__frase { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.andamento--vivo .andamento__linha { color: var(--ink); }
+.andamento__digitando { flex: none; }
+.andamento__corpo { margin: 6px 0 0 4px; }
+.andamento__passos { list-style: none; margin: 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); display: grid; gap: 4px; font-size: 13px; }
+.andamento__passos li { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); overflow-wrap: anywhere; }
+.andamento__passos li > svg { flex: none; margin-top: 2px; color: var(--info-texto); }
+.andamento__passos li.is-falhou > svg { color: var(--perigo-texto); }
+.msg--andamento { background: transparent; border: 0; padding: 0; box-shadow: none; }
+
+/* ---------- erro (ponto 3): o modelo de erro, compacto dentro da conversa ---------- */
+.conv-erro { margin: 6px 0; max-width: 100%; }
+.conv-erro .erro-cartao { padding: 10px 12px; gap: 8px; font-size: 13.5px; }
+
+/* ---------- estados (ponto 4): o selo do card e do comando na linha ---------- */
+.msg__card .estado, .cmd-bar__recentes .estado { vertical-align: middle; }
+
+/* ---------- Salas (ponto 11) ---------- */
+/* quem está aqui agora: o ponto verde no rosto */
+.sala-rosto { position: relative; }
+.sala-rosto--agora::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 999px;
+  background: var(--sucesso-ponto); border: 2px solid var(--panel); }
+.sala-membros__agora { color: var(--sucesso-texto); font-weight: 600; }
+/* a menção a você e a decisão fixada: a borda e o selo */
+.smsg--mencao { background: var(--atencao-suave); box-shadow: inset 3px 0 0 var(--atencao-cheio); }
+.smsg--mencao:hover, .smsg--mencao:focus-within { background: var(--atencao-suave); }
+.smsg--decidida { box-shadow: inset 3px 0 0 var(--sucesso-borda-forte); }
+.smsg--mencao.smsg--decidida { box-shadow: inset 3px 0 0 var(--atencao-cheio); }
+.smsg__selos { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px; }
+.smsg__selo { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid transparent; }
+.smsg__selo--mencao { background: var(--panel); color: var(--atencao-texto); border-color: var(--atencao-texto); }
+.smsg__selo--decidida { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+/* o que foi decidido, fixado no alto da sala */
+.sala-decisoes { margin: 6px 12px 2px; padding: 8px 10px; border: 1px solid var(--sucesso-borda); border-left: 3px solid var(--sucesso-borda-forte);
+  border-radius: 10px; background: var(--sucesso-suave-2); color: var(--ink); font-size: 13px; }
+.sala-decisoes__cab { display: flex; align-items: center; gap: 6px; color: var(--sucesso-texto); margin-bottom: 4px; }
+.sala-decisoes__n { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sala-decisoes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.sala-decisoes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: start; }
+.sala-decisoes li > small { grid-column: 1; }
+.sala-decisoes li > .icon-btn { grid-column: 2; grid-row: 1 / span 2; }
+.sala-decisoes__texto { all: unset; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink); }
+.sala-decisoes__texto:hover { text-decoration: underline; }
+.sala-decisoes__texto:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; border-radius: 4px; }
+/* os eventos da sala na linha de evento (a pílula tracejada de antes sai: a linha já tem o ícone e a cor) */
+.sala-evento, .sala-evento--cedeu { align-self: stretch; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: inherit; }
+.sala-evento .evento, .sala-aviso-linha .evento { margin: 2px 8px; }
+.sala-evento--cedeu .evento { border-left-color: var(--dourado-borda); }
+
+@media (max-width: 560px) {
+  .andamento__frase { white-space: normal; }
+  .sala-decisoes { margin: 6px 8px 2px; }
+}

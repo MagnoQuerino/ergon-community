@@ -758,6 +758,15 @@ const servidor = {
   'consumo.nota.credits': 'Conta com créditos: o custo aparece quando o provedor informa o valor cobrado; o saldo fica no portal da conta.',
   'consumo.nota.api': 'Chave de API: o custo aparece quando o provedor informa o valor cobrado de cada execução.',
   'consumo.nota.none': 'Sem conta de IA conectada: a equipe não trabalha nos pedidos, sem consumo.',
+  'central.filtro': "Filtrar por tipo",
+  'central.todos': "Todos",
+  'central.salas': "Salas",
+  'central.equipe': "Equipe",
+  'central.conversaCom': "Conversa com {nome}",
+  'central.naoAbriu': "Não deu para abrir os pedidos",
+  'central.naoFoi': "A decisão não foi",
+  'atividade.erro': "Não deu para mostrar a atividade",
+  'atividade.acaoErro': "Não deu certo",
 } as const satisfies Area;
 
 export default servidor;

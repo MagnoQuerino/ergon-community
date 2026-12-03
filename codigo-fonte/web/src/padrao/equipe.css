@@ -1,0 +1,95 @@
+/*
+ * rc.51 (padronização): Equipe, Cidade e "Aguardando você". Só tokens de styles.css (claro, escuro e alto contraste).
+ *  - a ficha do agente (ponto 8): components/FichaAgente.tsx
+ *  - a central "Aguardando você" (ponto 10): filtro por tipo e grupos por trabalho, components/DecisionsPanel.tsx
+ *  - a legenda da Cidade (ponto 12): components/LegendaCidade.tsx
+ */
+
+/* a família de cor de cada tipo do catálogo (as mesmas dos cartões: .cmod--*) */
+.dec-card--info, .central-filtro__op--info { --fa-s: var(--info-suave); --fa-t: var(--info-texto); --fa-b: var(--info-borda); }
+.dec-card--agua, .central-filtro__op--agua { --fa-s: var(--agua-suave); --fa-t: var(--agua-texto); --fa-b: var(--agua-borda); }
+.dec-card--sucesso, .central-filtro__op--sucesso { --fa-s: var(--sucesso-suave); --fa-t: var(--sucesso-texto); --fa-b: var(--sucesso-borda); }
+.dec-card--marca, .central-filtro__op--marca { --fa-s: var(--marca-suave); --fa-t: var(--marca-texto); --fa-b: var(--marca-borda); }
+.dec-card--dourado, .central-filtro__op--dourado { --fa-s: var(--dourado-suave); --fa-t: var(--dourado-texto); --fa-b: var(--dourado-borda); }
+.dec-card--urgente, .central-filtro__op--urgente { --fa-s: var(--urgente-suave); --fa-t: var(--urgente-texto); --fa-b: var(--urgente-borda); }
+.dec-card--neutro, .central-filtro__op--neutro { --fa-s: var(--neutro-suave); --fa-t: var(--neutro-texto); --fa-b: var(--neutro-borda); }
+.dec-card--atencao, .central-filtro__op--atencao { --fa-s: var(--atencao-suave); --fa-t: var(--atencao-texto); --fa-b: var(--atencao-borda); }
+.dec-card--perigo, .central-filtro__op--perigo { --fa-s: var(--perigo-suave); --fa-t: var(--perigo-texto); --fa-b: var(--perigo-borda); }
+
+/* ——— "Aguardando você": a central única ——— */
+.dec-card[class*="dec-card--"]:not(.dec-card--routine):not(.dec-card--muted) { border-left: 4px solid var(--fa-t, var(--line)); }
+.dec-card[class*="dec-card--"] .card-selo > svg { color: var(--fa-t, currentColor); }
+.central-filtro { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.central-filtro__op { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; max-width: 100%; }
+.central-filtro__op > svg { color: var(--fa-t, var(--muted)); flex: none; }
+.central-filtro__op:hover { background: var(--realce); }
+.central-filtro__op[aria-pressed="true"] { background: var(--fa-s, var(--marca-suave)); border-color: var(--fa-t, var(--marca-texto)); color: var(--fa-t, var(--marca-texto)); }
+.central-filtro__op:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.central-filtro__n { font-variant-numeric: tabular-nums; font-weight: 700; padding: 0 6px; border-radius: 999px; background: var(--panel-2); color: var(--ink); font-size: 11.5px; }
+.dec-grupo { min-width: 0; }
+.dec-grupo--varios { border: 1px dashed var(--line); border-radius: 12px; padding: 4px 8px; margin: 10px 0; }
+.dec-grupo--varios > .dec-card { margin: 6px 0; }
+.dec-grupo__cab { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 4px 2px; border: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer; }
+.dec-grupo__cab > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dec-grupo__cab > svg { color: var(--muted); flex: none; }
+button.dec-grupo__cab:hover > span { text-decoration: underline; }
+.dec-grupo__cab--fixo { cursor: default; }
+
+/* ——— a Central de Trabalho: cada lista com a palavra do dicionário ——— */
+.central__sub--estado { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.central__sub--estado .estado { font-size: 11.5px; text-transform: none; letter-spacing: 0; }
+
+/* ——— a ficha do agente ——— */
+.ficha-agente { display: grid; gap: 10px; min-width: 0; }
+.ficha-agente__cab { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ficha-agente__quem { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.ficha-agente__quem strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ficha-agente__estado:empty { display: none; }
+.ficha-agente__estado .estado { justify-self: start; }
+.ficha-agente__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.ficha__bio { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink); font-style: italic; }
+.ficha { display: grid; gap: 8px; margin: 0; }
+.ficha__linha { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; }
+.ficha__rot { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.ficha__rot > svg { flex: none; align-self: center; }
+.ficha__val { margin: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.ficha__chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.ficha-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2);
+  color: var(--ink); font: inherit; font-size: 12.5px; line-height: 1.5; max-width: 100%; }
+.ficha-chip > svg { color: var(--muted); flex: none; }
+.ficha-chip .estado { font-size: 11px; padding: 0 6px 0 4px; }
+.ficha-chip--parada { background: transparent; border-style: dashed; color: var(--muted); }
+.ficha-chip--papel { cursor: pointer; min-height: 30px; }
+.ficha-chip--papel:hover { background: var(--realce); }
+.ficha-chip--papel.is-on { background: var(--marca-suave); border-color: var(--marca-borda); color: var(--marca-texto); font-weight: 600; }
+.ficha-chip--papel.is-on > svg { color: var(--marca-texto); }
+.ficha-chip--papel:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.ficha__acao { display: inline-flex; align-items: center; gap: 6px; }
+.ficha__ouvir { width: 28px; height: 28px; }
+.ficha__val .erro-cartao { flex-basis: 100%; }
+@media (max-width: 560px) {
+  .ficha__linha { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .ficha-chip--papel { min-height: 40px; }
+}
+.awin__ficha { margin-bottom: 8px; }
+/* na Cidade, a ficha ocupa a gaveta da conversa */
+.ficha-drawer { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 14px 16px; }
+.ficha-drawer .ficha__linha { grid-template-columns: 112px minmax(0, 1fr); }
+@media (max-width: 560px) { .ficha-drawer { border-left: 0; border-top: 1px solid var(--line); } }
+
+/* ——— a legenda da Cidade ——— */
+.legenda-cidade { position: absolute; left: 12px; bottom: 12px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  max-width: calc(100% - 24px - var(--drawer, 0px)); padding: 4px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.legenda-cidade__botao { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.legenda-cidade__botao:hover { background: var(--realce); }
+.legenda-cidade__botao:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.legenda-cidade__lista { list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.legenda-cidade__lista li { display: inline-flex; align-items: center; gap: 5px; }
+.legenda-cidade__marca { flex: none; image-rendering: pixelated; }
+@media (max-width: 560px) {
+  .legenda-cidade { max-width: calc(100% - 24px); }
+  .legenda-cidade__lista { gap: 4px 8px; }
+}

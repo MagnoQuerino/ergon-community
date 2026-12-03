@@ -192,7 +192,7 @@ test('confirmação na conversa do canal vira cartão com Aprovar/Recusar; o bot
   await ateSair((x) => x.tipo === 'texto', 'a resposta não saiu');
   recordProposals(h.db, h.bus, s.workspaceId, { conversationId: conversa()!, runId: null }, [{ kind: 'sector_new', name: 'Comercial', description: 'Vendas' }]);
   const cartao = await ateSair((x) => x.tipo === 'cartao', 'o cartão não saiu');
-  assert.match(cartao.texto, /Precisa de você/);
+  assert.match(cartao.texto, /Esperando você/);
   assert.deepEqual(cartao.botoes.map((b: string[]) => b[0]), ['Aprovar', 'Recusar']);
   const pid = String(cartao.botoes[0][1]).slice(2);
   assert.ok(cartao.botoes.every((b: string[]) => Buffer.byteLength('erg:' + b[1]) <= 64), 'cabe no limite de 64 bytes do Telegram');
@@ -236,7 +236,7 @@ test('"Com você" vai ao canal ligado (avisos ligados por padrão; desligáveis)
   const app = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' ORDER BY created_at LIMIT 1", s.workspaceId)!;
   const conv = (await req(h, 'POST', '/api/conversations', s, { agentId: app.id })).json;
   recordProposals(h.db, h.bus, s.workspaceId, { conversationId: conv.id ?? conv.conversation?.id ?? null, runId: null }, [{ kind: 'sector_new', name: 'Jurídico', description: 'Contratos' }]);
-  const aviso = await ateSair((x) => x.tipo === 'cartao' && /Precisa de você no Ergon/.test(x.texto), 'o aviso de "Com você" não foi ao Telegram');
+  const aviso = await ateSair((x) => x.tipo === 'cartao' && /Esperando você no Ergon/.test(x.texto), 'o aviso de "Com você" não foi ao Telegram');
   assert.equal(aviso.botoes.length, 2, 'decisão do app também com os botões');
   // sem confirmação do motor (caiu no meio), o item volta depois do prazo
   recordProposals(h.db, h.bus, s.workspaceId, { conversationId: conv.id ?? conv.conversation?.id ?? null, runId: null }, [{ kind: 'sector_new', name: 'Compras', description: 'x' }]);

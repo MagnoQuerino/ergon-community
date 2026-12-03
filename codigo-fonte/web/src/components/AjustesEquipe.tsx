@@ -9,11 +9,13 @@ import { RESERVA_MAX, linhasDaConta, listaDeReserva, mover, nomeDaConta, nomeDoM
 import type { AjustesDaEquipe, ContaDeIa, ModeloReserva, Raciocinio } from '../lib/types.ts';
 import { fmtDataHora, tn, useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { PadraoMuda } from './PadraoMuda.tsx';
 
 type Salvar = (corpo: Record<string, unknown>) => Promise<void>;
 
 /** O estado dos ajustes (GET /api/team/ajustes) e o gravar (PUT), com o aviso do que ainda não chegou à equipe. */
-export function useAjustes(onError: (texto: string) => void): { a: AjustesDaEquipe | null; salvar: Salvar; aviso: string } {
+export function useAjustes(onError: (erro: unknown) => void): { a: AjustesDaEquipe | null; salvar: Salvar; aviso: string } {
   const t = useT();
   const r = useResource<AjustesDaEquipe>('/api/team/ajustes', ['agents.changed', 'ai.changed']);
   const [local, setLocal] = useState<AjustesDaEquipe | null>(null);
@@ -22,7 +24,7 @@ export function useAjustes(onError: (texto: string) => void): { a: AjustesDaEqui
     try {
       const novo = await api.put<AjustesDaEquipe>('/api/team/ajustes', corpo);
       setLocal((cur) => ({ ...novo, opcoes: cur?.opcoes }));
-    } catch (e) { onError(errMsg(e)); r.reload(); }
+    } catch (e) { onError(e); r.reload(); }
   };
   const a = local;
   const aviso = !a ? '' : a.atualizacao ? t('configuracoes.ajustes.atualizacao') : a.pendente ? t('configuracoes.ajustes.depois') : '';
@@ -48,9 +50,9 @@ export function ReservaCard({ a, salvar, aviso }: { a: AjustesDaEquipe | null; s
   const conexoes = <a href="#conexoes">{t('configuracoes.ajustes.reserva.conexoes')}</a>;
   const emUso = a?.reserva.emUso ?? [];
   return (
-    <section className="card">
+    <section className="card" id="cfg-reserva">
       <h3>{t('configuracoes.ajustes.reserva.titulo')}</h3>
-      <p className="muted small">{t('configuracoes.ajustes.reserva.texto')}</p>
+      <PadraoMuda op="reserva" mais={t('configuracoes.ajustes.reserva.texto')} />
       <div className="field field--limit">
         <label htmlFor="reserva-modo">{t('configuracoes.ajustes.reserva.modo')}</label>
         <select id="reserva-modo" value={modo} onChange={(e) => void salvar({ reserva: e.target.value === 'lista' ? { modo: 'lista', lista } : { modo: e.target.value } })} aria-describedby="reserva-aviso">
@@ -102,11 +104,12 @@ export function ReservaCard({ a, salvar, aviso }: { a: AjustesDaEquipe | null; s
   );
 }
 
-function Caixa({ id, ligada, rotulo, ajuda, extra, onMudar }: { id: string; ligada: boolean; rotulo: string; ajuda: string; extra?: ReactNode; onMudar: (v: boolean) => void }) {
+/** rc.51 (ponto 9): o rótulo curto e a linha "Padrão · o que muda" (op: a opção em lib/busca-config.ts); a ajuda inteira ao passar o mouse. */
+function Caixa({ id, op, ligada, rotulo, ajuda, extra, onMudar }: { id: string; op: string; ligada: boolean; rotulo: string; ajuda: string; extra?: ReactNode; onMudar: (v: boolean) => void }) {
   return (
-    <div className="compactar">
+    <div className="compactar" id={id}>
       <label className="check"><input type="checkbox" checked={ligada} onChange={(e) => onMudar(e.target.checked)} aria-describedby={`${id}-hint`} /> {rotulo}</label>
-      <p id={`${id}-hint`} className="hint">{ajuda}</p>
+      <PadraoMuda op={op} id={`${id}-hint`} mais={ajuda} />
       {extra}
     </div>
   );
@@ -115,15 +118,15 @@ function Caixa({ id, ligada, rotulo, ajuda, extra, onMudar }: { id: string; liga
 /** Configurações › Segurança: não treinar com os meus dados (ligado por padrão) e a busca privada (desligada por padrão). */
 export function PrivacidadeCard() {
   const t = useT();
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   const { a, salvar, aviso } = useAjustes(setErro);
   return (
     <section className="card">
       <h3>{t('configuracoes.ajustes.privacidade.titulo')}</h3>
-      {erro && <p className="error" role="alert">{erro}</p>}
-      <Caixa id="nao-treinar" ligada={a ? a.naoTreinar : true} rotulo={t('configuracoes.ajustes.naoTreinar.rotulo')} ajuda={t('configuracoes.ajustes.naoTreinar.ajuda')}
+      {erro != null && <ErroCartao titulo={t('configuracoes.erro.salvar')} erro={erro} />}
+      <Caixa id="nao-treinar" op="naoTreinar" ligada={a ? a.naoTreinar : true} rotulo={t('configuracoes.ajustes.naoTreinar.rotulo')} ajuda={t('configuracoes.ajustes.naoTreinar.ajuda')}
         onMudar={(v) => { setErro(null); void salvar({ naoTreinar: v }); }} />
-      <Caixa id="busca-privada" ligada={a ? a.buscaPrivada : false} rotulo={t('configuracoes.ajustes.buscaPrivada.rotulo')} ajuda={t('configuracoes.ajustes.buscaPrivada.ajuda')}
+      <Caixa id="busca-privada" op="buscaPrivada" ligada={a ? a.buscaPrivada : false} rotulo={t('configuracoes.ajustes.buscaPrivada.rotulo')} ajuda={t('configuracoes.ajustes.buscaPrivada.ajuda')}
         extra={a?.buscaPrivada && a.buscaPrivadaAguarda ? <p className="hint" role="status">{t('configuracoes.ajustes.buscaPrivada.aguarda')}</p> : null}
         onMudar={(v) => { setErro(null); void salvar({ buscaPrivada: v }); }} />
       {aviso && <p className="hint" role="status">{aviso}</p>}
@@ -134,7 +137,7 @@ export function PrivacidadeCard() {
 /** Andamento da equipe: "Anotar na memória depois da conversa" (ligado por padrão; a pessoa desliga para economizar). */
 export function MemoriaField({ a, salvar }: { a: AjustesDaEquipe | null; salvar: Salvar }) {
   const t = useT();
-  return <Caixa id="anotar-memoria" ligada={a ? a.anotarMemoria !== false : true} rotulo={t('configuracoes.ajustes.memoria.rotulo')} ajuda={t('configuracoes.ajustes.memoria.ajuda')}
+  return <Caixa id="anotar-memoria" op="memoria" ligada={a ? a.anotarMemoria !== false : true} rotulo={t('configuracoes.ajustes.memoria.rotulo')} ajuda={t('configuracoes.ajustes.memoria.ajuda')}
     onMudar={(v) => void salvar({ anotarMemoria: v })} />;
 }
 
@@ -146,11 +149,11 @@ export function RaciocinioField({ a, salvar }: { a: AjustesDaEquipe | null; salv
   const valor: Raciocinio = a && RACIOCINIOS.includes(a.raciocinio) ? a.raciocinio : 'high';
   return (
     <div className="field field--limit">
-      <label htmlFor="raciocinio">{t('configuracoes.ajustes.raciocinio.rotulo')}</label>
+      <label htmlFor="raciocinio">{t('configuracoes.op.raciocinio.rotulo')}</label>
       <select id="raciocinio" value={valor} onChange={(e) => void salvar({ raciocinio: e.target.value })} aria-describedby="raciocinio-hint">
         {RACIOCINIOS.map((r) => <option key={r} value={r}>{t(ROTULO_DO_RACIOCINIO[r])}</option>)}
       </select>
-      <small id="raciocinio-hint" className="muted">{t('configuracoes.ajustes.raciocinio.ajuda')}</small>
+      <PadraoMuda op="raciocinio" id="raciocinio-hint" mais={t('configuracoes.ajustes.raciocinio.ajuda')} />
     </div>
   );
 }
@@ -158,7 +161,7 @@ export function RaciocinioField({ a, salvar }: { a: AjustesDaEquipe | null; salv
 /** Andamento da equipe: "Arrumar competências sem uso" (desligado por padrão: é economia, não benefício). */
 export function ArrumarField({ a, salvar }: { a: AjustesDaEquipe | null; salvar: Salvar }) {
   const t = useT();
-  return <Caixa id="arrumar-competencias" ligada={a ? a.arrumarCompetencias : false} rotulo={t('configuracoes.ajustes.arrumar.rotulo')} ajuda={t('configuracoes.ajustes.arrumar.ajuda')}
+  return <Caixa id="arrumar-competencias" op="arrumar" ligada={a ? a.arrumarCompetencias : false} rotulo={t('configuracoes.ajustes.arrumar.rotulo')} ajuda={t('configuracoes.ajustes.arrumar.ajuda')}
     onMudar={(v) => void salvar({ arrumarCompetencias: v })} />;
 }
 
@@ -223,13 +226,13 @@ export function OrientarCampo({ rota, nome, compacto }: { rota: string; nome: st
   const t = useT();
   const [texto, setTexto] = useState('');
   const [indo, setIndo] = useState(false);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: unknown } | null>(null);
   const enviar = async () => {
     const recado = texto.trim();
     if (!recado || indo) return;
     setIndo(true); setMsg(null);
     try { await api.post(rota, { text: recado }); setTexto(''); setMsg({ kind: 'ok', text: t('configuracoes.ajustes.orientar.enviada', { nome }) }); }
-    catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); }
+    catch (e) { setMsg({ kind: 'error', text: e }); }
     finally { setIndo(false); }
   };
   return (
@@ -239,8 +242,8 @@ export function OrientarCampo({ rota, nome, compacto }: { rota: string; nome: st
         <input id={`orientar-${rota}`} className="input" value={texto} maxLength={4000} onChange={(e) => { setTexto(e.target.value); setMsg(null); }} placeholder={t('configuracoes.ajustes.orientar.exemplo')} aria-describedby={`orientar-${rota}-hint`} />
         <button className="btn btn--sm" aria-busy={indo}>{indo ? t('configuracoes.ajustes.orientar.enviando') : t('configuracoes.ajustes.orientar.enviar')}</button>
       </div>
-      {msg ? <p id={`orientar-${rota}-hint`} className={msg.kind === 'error' ? 'error' : 'hint'} role="status">{msg.text}</p>
-        : <p id={`orientar-${rota}-hint`} className="hint">{t('configuracoes.ajustes.orientar.ajuda')}</p>}
+      {msg?.kind === 'error' ? <div id={`orientar-${rota}-hint`}><ErroCartao titulo={t('configuracoes.erro.orientar')} erro={msg.text} /></div>
+        : <p id={`orientar-${rota}-hint`} className="hint" role={msg ? 'status' : undefined}>{msg ? String(msg.text) : t('configuracoes.ajustes.orientar.ajuda')}</p>}
     </form>
   );
 }

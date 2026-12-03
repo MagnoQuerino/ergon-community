@@ -28,6 +28,7 @@ import { CHUNK, areaHits, boxPoly, cityItems, drawGroundChunk, type AreaHit, typ
 import { agentSkinLook, comEtiquetasLegiveis, lookFromSkin, skinPack, skinPet, skinTheme, type ActiveSkin } from './skin.ts';
 import type { SkinData } from '../../../shared/skin.ts';
 import { sortItems, type Sortable } from './sort.ts';
+import { MARK_ROWS, corDaMarca } from './marcas.ts';
 import { THEMES, mix, type Theme, type ThemeId } from './theme.ts';
 import { paintFx, paintPet } from './cosmetics.ts';
 import { blob } from './props.ts';
@@ -112,11 +113,6 @@ const GROUP_DUR: Record<GroupKind, [number, number]> = {
 };
 const ANIM_MS = { open: 520, close: 460, switch: 420, build: 1300 };
 
-const MARK_ROWS: Record<'attention' | 'working' | 'waiting', string[]> = {
-  attention: ['.ooooo.', 'occgcco', 'occgcco', 'occgcco', 'occccco', 'occgcco', '.ooooo.', '...o...'],
-  working: ['.ooooo.', 'occccgo', 'occcgco', 'occgcco', 'ocgccco', 'occccco', '.ooooo.', '...o...'],
-  waiting: ['.ooooo.', 'ocgggco', 'occccgo', 'occggco', 'occccco', 'occgcco', '.ooooo.', '...o...'],
-};
 const BUBBLE_ROWS: Record<Exclude<Bubble, null>, string[]> = {
   talk: ['.ooooooo.', 'owwwwwwwo', 'owdwdwdwo', 'owwwwwwwo', '.oowooooo', '...oo....'],
   think: ['..ooooo..', '.owwwwwo.', 'owwdwdwwo', '.owwwwwo.', '..ooooo..', '..o......', '.o.......'],
@@ -1403,7 +1399,7 @@ export class IsoEngine {
       const o = occ.get(bb.id);
       poly([project(f.x0, h, f.z1), project(f.x1, h, f.z1), project(f.x1, 0, f.z1), project(f.x0, 0, f.z1)], th.houseWall[1]);
       poly([project(f.x1, h, f.z0), project(f.x1, h, f.z1), project(f.x1, 0, f.z1), project(f.x1, 0, f.z0)], th.houseWall[2]);
-      poly([project(f.x0, h, f.z0), project(f.x1, h, f.z0), project(f.x1, h, f.z1), project(f.x0, h, f.z1)], o?.waiting ? th.marks.waiting : o?.working ? th.teal[0] : th.roof[0]);
+      poly([project(f.x0, h, f.z0), project(f.x1, h, f.z0), project(f.x1, h, f.z1), project(f.x0, h, f.z1)], o?.waiting ? th.marks.attention : o?.working ? th.teal[0] : th.roof[0]);
     }
     // rótulos por região, em pixels da tela (nítidos)
     const items = [...this.town.buildings.values()].map((x) => ({ id: x.id, i: x.i, j: x.j, w: typeOf(x.kind)?.footprint[0] ?? 1, d: typeOf(x.kind)?.footprint[1] ?? 1 }));
@@ -1693,7 +1689,7 @@ export class IsoEngine {
       const s = this.floorState(b.id, w.level, occ); if (!s) return;
       g.save();
       if (s.working) { g.globalAlpha = 0.55 + 0.3 * Math.sin(now / 160 + i * 1.7); fillPoly(g, w.poly, th.teal[0]); }
-      else if (s.waiting) { g.globalAlpha = 0.45 + 0.35 * Math.sin(now / 300 + i); fillPoly(g, w.poly, th.marks.waiting); }
+      else if (s.waiting) { g.globalAlpha = 0.45 + 0.35 * Math.sin(now / 300 + i); fillPoly(g, w.poly, th.marks.attention); } // esperando você: o amarelo do dicionário
       else { g.globalAlpha = night ? 0.75 : 0.32; fillPoly(g, w.poly, th.flame[0]); }
       g.restore();
     });
@@ -1706,7 +1702,7 @@ export class IsoEngine {
     if (!visual) return;
     const th = this.theme; const [px, py] = project(b.ox, top + 0.6, b.oz + b.spec.D / 2);
     const bob = Math.round(Math.sin(now / 300) * RES);
-    this.drawIcon(MARK_ROWS[visual], { o: th.outline, c: th.marks[visual], g: th.outline }, px, py - 10 * RES + bob);
+    this.drawIcon(MARK_ROWS[visual], { o: th.outline, c: corDaMarca(th, visual), g: th.outline }, px, py - 10 * RES + bob);
   }
 
   private drawGroundOverlays(now: number, inViewR: (r: [number, number, number, number]) => boolean): void {
@@ -1835,7 +1831,7 @@ export class IsoEngine {
     g.drawImage(s.canvas, fx - s.ax, fy - s.ay - lift);
     if (register) { this.drawn.push({ kind: 'agent', id: rt.a.id, x: fx - s.ax, y: fy - s.ay - lift, s }); this.agentsDrawn.push({ id: rt.a.id, fx, fy: fy + (pose === 'sit' ? -2 * RES : RES), name: rt.a.name, sel: this.selected === rt.a.id }); }
     this.drawPet(rt, fx, fy, now);
-    if (rt.visual !== 'idle' && !rt.react) this.drawIcon(MARK_ROWS[rt.visual], { o: th.outline, c: th.marks[rt.visual], g: th.outline }, fx, headTop - 9 * RES);
+    if (rt.visual !== 'idle' && !rt.react) this.drawIcon(MARK_ROWS[rt.visual], { o: th.outline, c: corDaMarca(th, rt.visual), g: th.outline }, fx, headTop - 9 * RES);
     else if (bubble === 'drop') this.drawIcon(BUBBLE_ROWS.drop, { o: th.outline, b: '#7fb3d9' }, fx + 6 * RES, headTop + 5 * RES);
     else if (bubble) this.drawIcon(BUBBLE_ROWS[bubble], { o: th.outline, w: '#fbf7ee', d: th.outline, c: th.marks.waiting, g: th.outline }, fx + (bubble === 'exclaim' ? 0 : 5 * RES), headTop - 8 * RES);
     if (alpha < 1) g.restore();

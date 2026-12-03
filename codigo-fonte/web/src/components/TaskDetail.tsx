@@ -1,12 +1,15 @@
 import { CartaoExtras } from './CartaoExtras.tsx';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ApiError, api, errMsg } from '../lib/api.ts';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ApiError, api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { openConversation } from '../lib/open.ts';
 import { useSurface } from '../lib/surface.ts';
 import type { CloseWhy } from '../lib/surface-stack.ts';
 import { SOURCE_LABEL, type Column, type Need } from '../lib/types.ts';
-import { linhaDoHistorico, tomDe, type ChaveSimples, type LogRow } from '../lib/tarefa-tela.ts';
+import { estadoDoCard, linhaDoHistorico, proximoPasso, tomDe, type AbaDoCard, type ChaveSimples, type LogRow } from '../lib/tarefa-tela.ts';
+import { proximaAba } from '../lib/abas.ts';
+import { Estado } from './Estado.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 import { DICA_NOME_PROVISORIO, motivoDaFalha } from '../lib/textos-tela.ts';
 import { gravarNome } from '../lib/titulo-card.ts';
 import { fmtDataHora, tn, useT } from '../i18n/index.ts';
@@ -173,10 +176,12 @@ function Pedido({ texto }: { texto: string }) {
 }
 
 /**
- * Detalhe do card. 'team': quadro da equipe — de cima para baixo, o que importa para decidir de relance: título e
- * número; a situação em uma palavra, com cor; a FAIXA DE DECISÃO com a frase exata do que se aprova (ou do que foi
- * feito), pelos fatos que o sistema registrou; os botões grandes (Aprovar, Devolver com instruções), e o resto no menu "⋯"; as
- * etapas numa linha cada; os arquivos com "Ver"; o histórico e "Como foi conferido" recolhidos no fim.
+ * Detalhe do card (rc.51, padronização, ponto 7): um CABEÇALHO FIXO — título e número, o menu "⋯", o estado com o
+ * selo do dicionário, o responsável, o prazo e o próximo passo — e quatro abas (lib/tarefa-tela.ts, ABAS_DO_CARD):
+ * Entrega (a faixa de decisão com a frase exata do que se aprova, os botões grandes, os cartões, as etapas, os
+ * arquivos e o pedido), Conversa (o recado ao agente, os comentários, a conversa de onde veio), Histórico e Técnico
+ * (trabalho contínuo, "Como foi conferido", de onde veio). As abas andam pelas setas, como no "Mostrar detalhes".
+ * 'team': quadro da equipe.
  * 'user': suas tarefas locais — edita e envia à equipe. 'mirror': ligada a um aplicativo — o que muda aqui reflete lá.
  */
 /** over: aberto por cima de qualquer tela (de uma conversa, de "aguardando você"): fica acima das janelas */
@@ -198,7 +203,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
   const cortada = mode === 'mirror' && !!d.data && (d.data.task.description.length >= 8000 || marcaDeCorte(d.data.link?.external_extra));
   const [title, setTitle] = useState('');
   const [desc, setDesc] = useState('');
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<{ titulo: string; erro: unknown } | string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [savedNow, setSavedNow] = useState(false);
   const [naming, setNaming] = useState<string | null>(null); // card da equipe: "Dar outro nome" aberto (o texto)
@@ -226,7 +231,11 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
     setTitle(d.data.task.title); setDesc(d.data.task.description);
     saved.current = { title: d.data.task.title, desc: d.data.task.description }; rev.current = Math.max(rev.current, d.data.task.revision);
   }, [d.data?.task.id, d.data?.task.revision]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setOk(null); setErr(null); setAjuste(null); setAnswer(''); setConfirmCancel(false); setNaming(null); rev.current = 0; }, [taskId]);
+  // rc.51: as abas do card (Entrega, Conversa, Histórico, Técnico); outro card abre na Entrega
+  const [aba, setAba] = useState<AbaDoCard>('entrega');
+  const baseAbas = useId();
+  const botoesAba = useRef<Array<HTMLButtonElement | null>>([]);
+  useEffect(() => { setOk(null); setErr(null); setAjuste(null); setAnswer(''); setConfirmCancel(false); setNaming(null); setAba('entrega'); rev.current = 0; }, [taskId]);
 
   /** Grava título e descrição se mudaram (em fila). false = não gravou: o erro fica à vista e o card, aberto. */
   const saveText = (): Promise<boolean> => {
@@ -246,7 +255,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
           want.desc = saved.current.desc; if (idRef.current === id) setDesc(saved.current.desc);
           const foi = await run(); d.reload(); return foi;
         }
-        setErr(t('tarefa.naoGravei', { erro: errMsg(e) })); d.reload(); return false;
+        setErr({ titulo: t('tarefa.erro.naoGravou'), erro: e }); d.reload(); return false;
       }
     };
     queue.current = queue.current.then(run, run);
@@ -265,7 +274,8 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
   const voltar = onBack ? <button type="button" className="btn btn--sm btn--ghost tdet__voltar" onClick={() => void requestClose('button')} aria-label={t('tarefa.voltarLista')} title={t('tarefa.voltarLista')}><Icon name="chevron-left" size={15} /> {t('tarefa.voltar')}</button> : null;
   const fechar = <button className="icon-btn" onClick={() => void requestClose('button')} aria-label={onBack ? t('tarefa.fecharVoltar') : t('tarefa.fechar')} title={onBack ? t('tarefa.fecharVoltar') : t('tarefa.fechar')}><Icon name="x" /></button>;
 
-  if (!d.data) return <aside ref={ref} className={`drawer ${over ? 'drawer--over' : ''}`} role="dialog" aria-label={t('tarefa.carregando')}>{onBack && <header className="drawer__head">{voltar}{fechar}</header>}<Loading error={d.error} /></aside>;
+  if (!d.data) return <aside ref={ref} className={`drawer ${over ? 'drawer--over' : ''}`} role="dialog" aria-label={t('tarefa.carregando')}>{(onBack || d.error) && <header className="drawer__head">{voltar}{fechar}</header>}
+    {d.error ? <ErroCartao titulo={t('tarefa.erro.naoAbriu')} erro={d.error} onTentarDeNovo={d.reload} /> : <Loading />}</aside>;
   const data = d.data;
   const tk = data.task;
   // ligada a um aplicativo: o que você muda aqui vai para lá
@@ -278,7 +288,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
   const patch = async (body: Record<string, unknown>): Promise<boolean> => {
     setErr(null);
     try { const r = await api.patch<{ revision: number }>(`/api/tasks/${tk.id}`, { ...body, expectedRevision: rev.current || tk.revision }); rev.current = r.revision; d.reload(); return true; }
-    catch (e) { setErr(errMsg(e)); d.reload(); return false; }
+    catch (e) { setErr({ titulo: t('tarefa.erro.naoGravou'), erro: e }); d.reload(); return false; }
   };
   // o nome que você der ao card da equipe fica: a coordenação não troca mais sozinha. Só fecha o campo e diz "Salvo"
   // quando gravou; falhou, o que você digitou continua ali (lib/titulo-card.ts)
@@ -287,7 +297,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
     setErr(null);
     const g = await gravarNome((corpo) => api.patch<{ revision: number }>(`/api/tasks/${id}`, corpo), naming, tk.title);
     if (idRef.current !== id) return;
-    if (!g.fechar) { setErr(t('tarefa.naoGraveiNome', { erro: errMsg(g.erro) })); return; }
+    if (!g.fechar) { setErr({ titulo: t('tarefa.erro.nomeNaoGravou'), erro: g.erro }); return; }
     if (g.revision !== undefined) rev.current = g.revision;
     setNaming(null);
     if (g.salvo) { setSavedNow(true); d.reload(); }
@@ -296,7 +306,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
   const act = async (what: string, fn: () => Promise<string | null>) => {
     if (busy || indoRef.current) return;
     indoRef.current = what; setErr(null); setOk(null); setBusy(what);
-    try { const m = await fn(); if (m) setOk(m); d.reload(); } catch (e) { setErr(errMsg(e)); d.reload(); } finally { indoRef.current = null; setBusy(null); }
+    try { const m = await fn(); if (m) setOk(m); d.reload(); } catch (e) { setErr({ titulo: t('tarefa.erro.naoDeu'), erro: e }); d.reload(); } finally { indoRef.current = null; setBusy(null); }
   };
   const conexoes = data.conexoes ?? [];
   // o "Aprovar" grande decide as ações nas contas que a tela mostra (todas de uma vez); a proteção "depois de ler"
@@ -425,7 +435,8 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
       </div>
     </form>
   );
-  const pedirAjuste = (modo: 'return' | 'revise') => setAjuste((v) => (v ? null : { modo, texto: '' }));
+  // a caixa abre na aba Entrega (o menu "⋯" fica no cabeçalho, à vista de qualquer aba)
+  const pedirAjuste = (modo: 'return' | 'revise') => { setAba('entrega'); setAjuste((v) => (v ? null : { modo, texto: '' })); };
 
   // os botões grandes da faixa: a decisão de agora (Aprovar, Devolver com instruções), quando cabe
   let botoes: ReactNode = null;
@@ -497,229 +508,296 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
       if (data.queue.position < data.queue.total) menu.push({ icon: 'chevron', label: t('tarefa.menu.descer'), onClick: () => void arrange({ move: 'down' }) });
     }
     if (nuvem.item) menu.push({ ...nuvem.item, sep: true });
-    menu.push({ icon: 'trash', label: tk.completed ? t('tarefa.tirarDoQuadro') : t('tarefa.menu.excluir'), danger: true, sep: true, onClick: () => setConfirmCancel(true) });
+    menu.push({ icon: 'trash', label: tk.completed ? t('tarefa.tirarDoQuadro') : t('tarefa.menu.excluir'), danger: true, sep: true, onClick: () => { setAba('entrega'); setConfirmCancel(true); } });
   }
 
+  // o que a pessoa acabou de fazer (deu certo ou não) fica no cabeçalho fixo, à vista em qualquer aba
   const feedback = <>
-    {err && <p className="error" role="alert">{err}</p>}
+    {typeof err === 'string' && <p className="error" role="alert">{err}</p>}
+    {err && typeof err === 'object' && <ErroCartao titulo={err.titulo} erro={err.erro} />}
     {ok && <p className="ok" role="status">{ok}</p>}
     {nuvem.aviso && <p className="hint" role="status">{nuvem.aviso}</p>}
+  </>;
+  const reenviar = async () => { try { await api.post(`/api/tasks/${tk.id}/reenviar`); d.reload(); } catch (e) { setErr({ titulo: t('tarefa.envio.titulo'), erro: e }); } };
+
+  // ——— o cabeçalho fixo (rc.51, ponto 7): título, responsável, estado (o selo do dicionário), prazo e o próximo passo ———
+  const estado = estadoDoCard({ tom: mode === 'team' ? tom : null, concluido: !!tk.completed });
+  const responsavel = mode === 'team' ? nameOf(tk.agent_id) : mode === 'mirror' ? tk.external_assignee : null;
+  const etapaAgora = data.steps.find((s) => s.status === 'em_andamento') ?? null;
+  const passo = mode !== 'team' ? null : proximoPasso({
+    concluido: !!tk.completed, cartoes: conexoes.length, perguntas: (data.cartoes ?? []).length, need, externo: external, ativo: !!active,
+    etapa: etapaAgora ? { posicao: etapaAgora.position, total: data.steps.length, titulo: etapaAgora.short ?? etapaAgora.title } : null, fila: data.queue ?? null,
+  });
+  const linhaDoEstado = (
+    <div className="tdet__status tdet__cab">
+      {estado ? <span title={resumo?.situacao.texto}><Estado e={estado} /></span> : column ? <span className="badge">{column}</span> : null}
+      {responsavel && <span className="tdet__quem" title={t('tarefa.cab.responsavel')}><Icon name="k-agente" size={14} /><span className="sr-only">{t('tarefa.cab.responsavel')}: </span>{responsavel}</span>}
+      {tk.due_on && <DueChip due={tk.due_on} done={!!tk.completed} />}
+      {passo && (passo.acao
+        ? <button type="button" className="tdet__passo tdet__passo--acao" title={t('tarefa.cab.proximo')} onClick={() => setAba('entrega')}><Icon name="next" size={14} /><span className="sr-only">{t('tarefa.cab.proximo')}: </span>{passo.texto}</button>
+        : <span className="tdet__passo" title={t('tarefa.cab.proximo')}><Icon name="next" size={14} /><span className="sr-only">{t('tarefa.cab.proximo')}: </span>{passo.texto}</span>)}
+    </div>
+  );
+
+  // ——— aba Entrega: a decisão de agora e o que foi entregue (no card da pessoa, os campos dela) ———
+  const avisoDoEnvio = <>
+    {!data.link?.conflict && data.envio && <ErroCartao titulo={t('tarefa.envio.titulo')} erro={new Error(data.envio)}
+      acoes={<button type="button" className="btn btn--sm" onClick={() => void reenviar()}>{t('tarefa.tentarDeNovo')}</button>} />}
+    {data.link?.conflict && <ErroCartao titulo={t('tarefa.envio.conflito')} erro={new Error(data.link.conflict)}
+      acoes={data.link.sync_state === 'escrita_falhou' ? <button type="button" className="btn btn--sm" onClick={() => void reenviar()}>{t('tarefa.tentarDeNovo')}</button> : undefined} />}
+  </>;
+  const entrega = editable ? (
+    <>
+      {cortada ? (
+        <div className="field">{t('tarefa.editavel.descricao')}
+          <p className="pre drawer__desc">{tk.description}</p>
+          <p className="hint">{t('tarefa.editavel.descricaoCortada')}</p>
+        </div>
+      ) : <label className="field">{t('tarefa.editavel.descricao')}<textarea value={desc} rows={4} onChange={(e) => setDesc(e.target.value)} onBlur={() => void saveText()} /></label>}
+      <div className="row row--wrap">
+        <label className="check"><input type="checkbox" checked={!!tk.completed} onChange={(e) => patch({ completed: e.target.checked })} /> {t('tarefa.editavel.concluida')}</label>
+        <label className="field field--inline">{t('tarefa.editavel.coluna')}
+          <select value={tk.column_id} onChange={(e) => patch({ columnId: e.target.value })}>{(columns ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        </label>
+        <label className="field field--inline">{t('tarefa.editavel.prazo')}
+          <input type="date" value={tk.due_on ?? ''} onChange={(e) => patch({ dueOn: e.target.value || null })} />
+          {tk.due_on && <button type="button" className="linkish" onClick={() => patch({ dueOn: null })}>{t('tarefa.editavel.tirarPrazo')}</button>}
+        </label>
+      </div>
+      {mode === 'mirror' && <p className="hint">{t('tarefa.editavel.ligadaA', { app: SOURCE_LABEL[source ?? ''] ?? t('tarefa.nomes.umAplicativo') })}</p>}
+      {/* etiquetas, pessoas, subtarefas, campos, links e arquivos de Documentos (os comentários vão na aba Conversa) */}
+      <CartaoExtras taskId={tk.id} modo={mode === 'mirror' ? 'mirror' : 'user'} parte="campos" />
+      {mode === 'mirror' ? null : (
+        <>
+          <TaskFiles taskId={tk.id} inputs={data.files.inputs} deliverables={data.files.deliverables} canAttach onChanged={d.reload}
+            hint={t('tarefa.editavel.dicaPlanilha')} />
+          <section className="block">
+            <h4>{t('tarefa.editavel.pedirEquipe')}</h4>
+            <p className="hint">{t('tarefa.editavel.pedirEquipeDica')}</p>
+            <button className="btn" aria-busy={busy === 'team'} onClick={() => void sendToTeam()}><Icon name="users" size={14} /> {indo('team', t('tarefa.editavel.enviarEquipe'), t('tarefa.enviando'))}</button>
+          </section>
+          <ActionBar>
+            <IconAction icon="trash" danger label={t('tarefa.editavel.apagarDica')} pressed={confirmCancel} onClick={() => setConfirmCancel((v) => !v)} />
+          </ActionBar>
+          {confirmBox}
+        </>
+      )}
+      {avisoDoEnvio}
+    </>
+  ) : (
+    <>
+      {/* a faixa de decisão: a frase exata do que se aprova (ou do que foi feito), e os botões grandes */}
+      {resumo && (
+        <section className={`tdet__faixa tdet__faixa--${tom}`} aria-label={modelo && !conexoes.length ? t(`tarefa.entrega.tipo.${modelo.tipo}`) : resumo.faixa.titulo}>
+          {/* a entrega no modelo: o tipo, os itens curtos e "Ver detalhes" (sem o parágrafo do agente); com ações
+              numa conta esperando o clique, a frase delas continua sendo o que se aprova */}
+          {modelo && !conexoes.length ? <ModeloTopo modelo={modelo} onDetalhes={() => setDetalhes(modelo)} /> : <>
+            <p className="tdet__faixa-t">{resumo.faixa.titulo}</p>
+            <p className="tdet__frase">{resumo.faixa.frase}</p>
+            {resumo.faixa.itens.length > 0 && <ul className="tdet__itens">{resumo.faixa.itens.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+            {resumo.faixa.doAgente && <p className="tdet__agente">{resumo.faixa.doAgente}</p>}
+            {(conexoes.length > 0 || data.files.deliverables.length > 0) && <p className="tdet__abaixo muted small">{t('tarefa.faixa.detalhesAbaixo')}</p>}
+          </>}
+          {need === 'info' && (
+            <textarea className="tdet__resp" data-autofocus value={answer} rows={2} onChange={(e) => setAnswer(e.target.value)} placeholder={t('tarefa.faixa.resposta')}
+              aria-label={t('tarefa.faixa.respostaCampo')} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (answer.trim()) void respond('answer', answer.trim()); } }} />
+          )}
+          {botoes && <div className="tdet__acts">{botoes}</div>}
+          {ajusteBox}
+          {confirmBox}
+        </section>
+      )}
+      {!resumo && <>{ajusteBox}{confirmBox}</>}
+      {mode === 'team' && <NavegadorAoVivo tarefa={tk.id} agente={oAgente()} />}
+      {/* sem o resumo (servidor antigo): o motivo da falha à vista, como antes */}
+      {mode === 'team' && need === 'retry' && !resumo && <p className="ask-box ask-box--line" role="status">{motivoDaFalha(work?.result?.justification)}</p>}
+
+      {/* o que cada cartão vai fazer, inteiro (conta, destino, texto): decidir um por um também dá */}
+      {conexoes.length > 0 && (
+        <section className="block tdet__cartoes" aria-label={t('tarefa.cartoes.titulo')}>
+          <h4>{conexoes.length > 1 ? t('tarefa.cartoes.tituloN', { n: conexoes.length }) : t('tarefa.cartoes.titulo')}</h4>
+          {conexoes.map((c) => (
+            <div key={c.id} className="tdet__cartao" role="group" aria-label={c.kind === 'depois_de_ler' || c.kind === 'aprovacao' ? t('tarefa.cartoes.esperandoAprovacao') : t('tarefa.cartoes.esperandoConfirmacao')}>
+              {c.kind === 'aprovacao' ? <div className="tdet__aprov"><TextoDaAprovacao resumo={c.summary} risco={c.risco} detalhe={c.detalhe} /></div>
+                : <p className="pre"><TextoLongo texto={c.summary} /></p>}
+              {!(lote.length === 1 && lote[0].id === c.id) && (c.kind === 'depois_de_ler' ? (
+                <BotoesPrazo ocupado={ocupadoDe(c.id)} onEscolher={(prazo) => void decidir(c.id, 'apply', prazo)} onRecusar={() => void decidir(c.id, 'reject')} />
+              ) : (
+                <div className={FILEIRA}>
+                  <button className={ACAO.principal} aria-busy={busy === `apply:${c.id}`} onClick={() => void decidir(c.id, 'apply')}>{indo(`apply:${c.id}`, t('tarefa.cartoes.aprovarEste'), t('tarefa.aprovando'))}</button>
+                  <button className={ACAO.secundario} aria-busy={busy === `reject:${c.id}`} onClick={() => void decidir(c.id, 'reject')}>{indo(`reject:${c.id}`, t('tarefa.cartoes.recusarEste'), t('tarefa.recusando'))}</button>
+                </div>
+              ))}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* perguntas do agente e pedidos de chave ou senha feitos neste card: o mesmo cartão da conversa */}
+      {(data.cartoes ?? []).length > 0 && (
+        <section className="block tdet__cartoes" aria-label={t('tarefa.cartoesAgente.titulo')}>
+          <h4>{t('tarefa.cartoesAgente.titulo')}</h4>
+          {(data.cartoes ?? []).map((c) => c.kind === 'segredo'
+            ? <SecretCard key={c.id} p={c} onDone={d.reload} />
+            : <QuestionCard key={c.id} p={c} onDone={d.reload} />)}
+        </section>
+      )}
+      {/* trabalho contínuo (os comandos): na aba Técnico */}
+
+      {/* as etapas, uma linha cada */}
+      {data.steps.length > 0 && (
+        <section className="block steps" aria-label={t('tarefa.etapas.titulo')}>
+          <h4>{t('tarefa.etapas.titulo')}</h4>
+          <ol className="steps__list">
+            {data.steps.map((s) => <LinhaEtapa key={s.position} s={s} nome={nameOf(s.agentId) ?? t('tarefa.nomes.agente')} />)}
+            {origin && (
+              <li className={`step ${origin.delivered ? 'step--feita' : 'step--pendente'}`}>
+                <span className="step__icon" aria-hidden="true"><Icon name={origin.delivered ? 'check' : 'chat'} size={13} /></span>
+                <span className="step__txt">{tn('tarefa.etapas.entregarNaConversa', { nome: <b>{nameOf(origin.deliverAgentId) ?? t('tarefa.nomes.aCoordenacao')}</b> })}</span>
+              </li>
+            )}
+          </ol>
+        </section>
+      )}
+
+      {/* os arquivos com "Ver" (abre por cima, sem sair da tarefa) */}
+      {mode === 'team' && (
+        <TaskFiles taskId={tk.id} inputs={data.files.inputs} deliverables={data.files.deliverables} canAttach={!tk.completed} onChanged={d.reload} />
+      )}
+      {/* i18n-ok: 'Plano:' é a marca que o servidor põe na descrição, não texto de tela */}
+      {tk.description && <Pedido texto={data.steps.length ? tk.description.split('\n\nPlano:\n')[0] : tk.description} />}
+      {avisoDoEnvio}
+    </>
+  );
+
+  // ——— aba Conversa: o recado ao agente que trabalha, os comentários e a conversa de onde o card veio ———
+  const conversa = (
+    <>
+      {/* rc.27: com o trabalho andando, um recado que não interrompe (o agente lê no próximo passo) */}
+      {mode === 'team' && active?.status === 'running' && <OrientarCampo rota={`/api/tasks/${tk.id}/steer`} nome={oAgente()} />}
+      <CartaoExtras taskId={tk.id} modo={mode} parte="comentarios" />
+      {mode === 'team' && (origin?.conversationId || onAskCoordinator) && (
+        <div className="row row--wrap tdet__conversas">
+          {origin?.conversationId && <button type="button" className="btn btn--sm" onClick={() => openConversation(origin.agentId, origin.conversationId)}><Icon name="chat" size={14} /> {t('tarefa.menu.abrirConversa', { nome: nameOf(origin.agentId) ?? t('tarefa.nomes.oAgenteMeio') })}</button>}
+          {onAskCoordinator && <button type="button" className="btn btn--sm" onClick={() => onAskCoordinator(t('tarefa.menu.sobreOCard', { numero: tk.number }))}><Icon name="users" size={14} /> {t('tarefa.menu.falarCoordenacao')}</button>}
+        </div>
+      )}
+    </>
+  );
+
+  // ——— aba Histórico: cada linha curta; a entrega inteira com "ver mais" ———
+  const historico = data.log.length
+    ? <ol className="tlog">{data.log.map((e) => <LinhaLog key={e.id} e={e} nomeDe={nameOf} revisor={data.review?.reviewer_name ?? null} />)}</ol>
+    : <p className="muted small">{t('tarefa.historico.vazio')}</p>;
+
+  // ——— aba Técnico: trabalho contínuo, como foi conferido, de onde veio, a nuvem ———
+  const nuvemTecnico = <>
     {nuvem.nota && <p className="hint">{nuvem.nota}</p>}
     {!!nuvem.historico?.length && <details className="hint"><summary>{nuvem.historicoTitulo}</summary><ul className="small">{nuvem.historico.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
   </>;
-  const reenviar = async () => { try { await api.post(`/api/tasks/${tk.id}/reenviar`); d.reload(); } catch (e) { setErr(errMsg(e)); } };
-
-  return (
-    <aside ref={ref} className={`drawer task-panel ${over ? 'drawer--over' : ''}`} role="dialog" aria-labelledby={`task-title-${tk.id}`}>
-      {editable ? (
-        <>
-          <header className="drawer__head">
-            {voltar}
-            <span className="muted" id={`task-title-${tk.id}`}>{t('tarefa.editavel.titulo', { numero: tk.number })}</span>
-            <span className="badge">{mode === 'mirror' ? (SOURCE_LABEL[source ?? ''] ?? t('tarefa.origem.mirror')) : origemDoCard}</span>
-            {tk.de_fora && <span className="badge badge--warn" title={t('quadro.selo.deForaDica', { origem: tk.de_fora })}>{t('quadro.selo.deFora')}</span>}
-            <span className="drawer__saved" role="status">{savedNow ? <><Icon name="check" size={12} /> {t('tarefa.salvo')}</> : ''}</span>
-            {fechar}
-          </header>
-          <label className="field">{t('tarefa.editavel.campoTitulo')}<input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => void saveText()} maxLength={200} /></label>
-          {cortada ? (
-            <div className="field">{t('tarefa.editavel.descricao')}
-              <p className="pre drawer__desc">{tk.description}</p>
-              <p className="hint">{t('tarefa.editavel.descricaoCortada')}</p>
-            </div>
-          ) : <label className="field">{t('tarefa.editavel.descricao')}<textarea value={desc} rows={4} onChange={(e) => setDesc(e.target.value)} onBlur={() => void saveText()} /></label>}
-          <div className="row row--wrap">
-            <label className="check"><input type="checkbox" checked={!!tk.completed} onChange={(e) => patch({ completed: e.target.checked })} /> {t('tarefa.editavel.concluida')}</label>
-            <label className="field field--inline">{t('tarefa.editavel.coluna')}
-              <select value={tk.column_id} onChange={(e) => patch({ columnId: e.target.value })}>{(columns ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-            </label>
-            <label className="field field--inline">{t('tarefa.editavel.prazo')}
-              <input type="date" value={tk.due_on ?? ''} onChange={(e) => patch({ dueOn: e.target.value || null })} />
-              {tk.due_on && <button type="button" className="linkish" onClick={() => patch({ dueOn: null })}>{t('tarefa.editavel.tirarPrazo')}</button>}
-            </label>
-          </div>
-          {mode === 'mirror' && (
-            <>
-              <div className="kv"><span>{t('tarefa.editavel.atribuidaA')}</span><b>{tk.external_assignee ?? '—'}</b></div>
-              <p className="hint">{t('tarefa.editavel.ligadaA', { app: SOURCE_LABEL[source ?? ''] ?? t('tarefa.nomes.umAplicativo') })}</p>
-            </>
-          )}
-          {/* etiquetas, pessoas, subtarefas, campos, links, arquivos de Documentos e comentários (no espelhado, só no Ergon) */}
-          <CartaoExtras taskId={tk.id} modo={mode === 'mirror' ? 'mirror' : 'user'} />
-          {mode === 'mirror' ? null : (
-            <>
-              <TaskFiles taskId={tk.id} inputs={data.files.inputs} deliverables={data.files.deliverables} canAttach onChanged={d.reload}
-                hint={t('tarefa.editavel.dicaPlanilha')} />
-              <section className="block">
-                <h4>{t('tarefa.editavel.pedirEquipe')}</h4>
-                <p className="hint">{t('tarefa.editavel.pedirEquipeDica')}</p>
-                <button className="btn" aria-busy={busy === 'team'} onClick={() => void sendToTeam()}><Icon name="users" size={14} /> {indo('team', t('tarefa.editavel.enviarEquipe'), t('tarefa.enviando'))}</button>
-              </section>
-              <ActionBar>
-                <IconAction icon="trash" danger label={t('tarefa.editavel.apagarDica')} pressed={confirmCancel} onClick={() => setConfirmCancel((v) => !v)} />
-              </ActionBar>
-              {confirmBox}
-            </>
-          )}
-          {feedback}
-        </>
-      ) : (
-        <>
-          {/* 1. título e número */}
-          {voltar && <div className="tdet__nav">{voltar}</div>}
-          <header className="tdet__head">
-            <div className="tdet__titlebox">
-              <span className="tdet__num">#{tk.number}</span>
-              {nuvem.selo && <span className={`badge ${nuvem.selo.tom === 'info' ? '' : `badge--${nuvem.selo.tom}`}`}>{nuvem.selo.texto}</span>}
-              {mode === 'team' && naming !== null ? (
-                <form className="row task-rename" data-esc-own onSubmit={(e) => { e.preventDefault(); void rename(); }}>
-                  <input aria-label={t('tarefa.renomear.campo')} value={naming} autoFocus maxLength={200} onChange={(e) => setNaming(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setNaming(null); } }} />
-                  <button className="btn btn--sm" type="submit"><Icon name="check" size={13} /> {t('tarefa.salvar')}</button>
-                  <button className="btn btn--sm" type="button" onClick={() => setNaming(null)}>{t('tarefa.voltar')}</button>
-                </form>
-              ) : (
-                <h2 className="tdet__title" id={`task-title-${tk.id}`}>{tk.title}{mode === 'team' && (
-                  <button type="button" className="icon-btn" aria-label={t('tarefa.renomear')} title={t('tarefa.renomear')} onClick={() => setNaming(tk.title)}><Icon name="edit" size={15} /></button>
-                )}</h2>
-              )}
-              {/* a dica fica embaixo do título, na mesma coluna: ao lado, ela tomava a largura e o título virava uma letra por linha */}
-              {mode === 'team' && naming === null && tk.title_source === 'provisorio' && <p className="hint tdet__hint">{DICA_NOME_PROVISORIO}</p>}
-            </div>
-            {mode === 'team' && <MaisAcoes items={menu} />}
-            {fechar}
-          </header>
-          {/* 2. a situação em uma palavra, com cor */}
-          <div className="tdet__status">
-            <span className={`tdet__sit tdet__sit--${tom}`}>{resumo?.situacao.texto ?? (tk.completed ? t('tarefa.situacao.feito') : data.queue ? t('tarefa.situacao.naFila', { posicao: data.queue.position, total: data.queue.total }) : column ?? t('tarefa.situacao.aberta'))}</span>
-            {tk.due_on && <DueChip due={tk.due_on} done={!!tk.completed} />}
-            {mode === 'team' && tk.agent_id && <span className="muted small">{t('tarefa.situacao.com', { nome: nameOf(tk.agent_id) ?? '' })}</span>}
-          </div>
-          {/* 3. a faixa de decisão: a frase exata do que se aprova (ou do que foi feito); 4. os botões grandes */}
-          {resumo && (
-            <section className={`tdet__faixa tdet__faixa--${tom}`} aria-label={modelo && !conexoes.length ? t(`tarefa.entrega.tipo.${modelo.tipo}`) : resumo.faixa.titulo}>
-              {/* a entrega no modelo: o tipo, os itens curtos e "Ver detalhes" (sem o parágrafo do agente); com ações
-                  numa conta esperando o clique, a frase delas continua sendo o que se aprova */}
-              {modelo && !conexoes.length ? <ModeloTopo modelo={modelo} onDetalhes={() => setDetalhes(modelo)} /> : <>
-                <p className="tdet__faixa-t">{resumo.faixa.titulo}</p>
-                <p className="tdet__frase">{resumo.faixa.frase}</p>
-                {resumo.faixa.itens.length > 0 && <ul className="tdet__itens">{resumo.faixa.itens.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-                {resumo.faixa.doAgente && <p className="tdet__agente">{resumo.faixa.doAgente}</p>}
-                {(conexoes.length > 0 || data.files.deliverables.length > 0) && <p className="tdet__abaixo muted small">{t('tarefa.faixa.detalhesAbaixo')}</p>}
-              </>}
-              {need === 'info' && (
-                <textarea className="tdet__resp" data-autofocus value={answer} rows={2} onChange={(e) => setAnswer(e.target.value)} placeholder={t('tarefa.faixa.resposta')}
-                  aria-label={t('tarefa.faixa.respostaCampo')} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (answer.trim()) void respond('answer', answer.trim()); } }} />
-              )}
-              {botoes && <div className="tdet__acts">{botoes}</div>}
-              {ajusteBox}
-              {confirmBox}
-              {feedback}
-            </section>
-          )}
-          {!resumo && <>{ajusteBox}{confirmBox}{feedback}</>}
-          {/* rc.27: com o trabalho andando, um recado que não interrompe (o agente lê no próximo passo) */}
-          {mode === 'team' && active?.status === 'running' && <OrientarCampo rota={`/api/tasks/${tk.id}/steer`} nome={oAgente()} />}
-          {mode === 'team' && <NavegadorAoVivo tarefa={tk.id} agente={oAgente()} />}
-          {/* sem o resumo (servidor antigo): o motivo da falha à vista, como antes */}
-          {mode === 'team' && need === 'retry' && !resumo && <p className="ask-box ask-box--line" role="status">{motivoDaFalha(work?.result?.justification)}</p>}
-
-          {/* o que cada cartão vai fazer, inteiro (conta, destino, texto): decidir um por um também dá */}
-          {conexoes.length > 0 && (
-            <section className="block tdet__cartoes" aria-label={t('tarefa.cartoes.titulo')}>
-              <h4>{conexoes.length > 1 ? t('tarefa.cartoes.tituloN', { n: conexoes.length }) : t('tarefa.cartoes.titulo')}</h4>
-              {conexoes.map((c) => (
-                <div key={c.id} className="tdet__cartao" role="group" aria-label={c.kind === 'depois_de_ler' || c.kind === 'aprovacao' ? t('tarefa.cartoes.esperandoAprovacao') : t('tarefa.cartoes.esperandoConfirmacao')}>
-                  {c.kind === 'aprovacao' ? <div className="tdet__aprov"><TextoDaAprovacao resumo={c.summary} risco={c.risco} detalhe={c.detalhe} /></div>
-                    : <p className="pre"><TextoLongo texto={c.summary} /></p>}
-                  {!(lote.length === 1 && lote[0].id === c.id) && (c.kind === 'depois_de_ler' ? (
-                    <BotoesPrazo ocupado={ocupadoDe(c.id)} onEscolher={(prazo) => void decidir(c.id, 'apply', prazo)} onRecusar={() => void decidir(c.id, 'reject')} />
-                  ) : (
-                    <div className={FILEIRA}>
-                      <button className={ACAO.principal} aria-busy={busy === `apply:${c.id}`} onClick={() => void decidir(c.id, 'apply')}>{indo(`apply:${c.id}`, t('tarefa.cartoes.aprovarEste'), t('tarefa.aprovando'))}</button>
-                      <button className={ACAO.secundario} aria-busy={busy === `reject:${c.id}`} onClick={() => void decidir(c.id, 'reject')}>{indo(`reject:${c.id}`, t('tarefa.cartoes.recusarEste'), t('tarefa.recusando'))}</button>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </section>
-          )}
-
-          {/* perguntas do agente e pedidos de chave ou senha feitos neste card: o mesmo cartão da conversa */}
-          {(data.cartoes ?? []).length > 0 && (
-            <section className="block tdet__cartoes" aria-label={t('tarefa.cartoesAgente.titulo')}>
-              <h4>{t('tarefa.cartoesAgente.titulo')}</h4>
-              {(data.cartoes ?? []).map((c) => c.kind === 'segredo'
-                ? <SecretCard key={c.id} p={c} onDone={d.reload} />
-                : <QuestionCard key={c.id} p={c} onDone={d.reload} />)}
-            </section>
-          )}
-
-          {/* trabalho contínuo: meta com juiz, repetir até cumprir, checagem periódica, comentar sem interromper, revisão independente */}
-          {mode === 'team' && !tk.completed && (
-            <section className="block" aria-label={t('tarefa.continuo.titulo')}>
-              <h4>{t('tarefa.continuo.titulo')}</h4>
-              <ComandosBar listaUrl={`/api/comandos?taskId=${tk.id}`} postUrl={`/api/tasks/${tk.id}/comandos`} />
-            </section>
-          )}
-
-          {/* 5. as etapas, uma linha cada */}
-          {data.steps.length > 0 && (
-            <section className="block steps" aria-label={t('tarefa.etapas.titulo')}>
-              <h4>{t('tarefa.etapas.titulo')}</h4>
-              <ol className="steps__list">
-                {data.steps.map((s) => <LinhaEtapa key={s.position} s={s} nome={nameOf(s.agentId) ?? t('tarefa.nomes.agente')} />)}
-                {origin && (
-                  <li className={`step ${origin.delivered ? 'step--feita' : 'step--pendente'}`}>
-                    <span className="step__icon" aria-hidden="true"><Icon name={origin.delivered ? 'check' : 'chat'} size={13} /></span>
-                    <span className="step__txt">{tn('tarefa.etapas.entregarNaConversa', { nome: <b>{nameOf(origin.deliverAgentId) ?? t('tarefa.nomes.aCoordenacao')}</b> })}</span>
-                  </li>
-                )}
-              </ol>
-            </section>
-          )}
-
-          {/* 6. arquivos com "Ver" (abre por cima, sem sair da tarefa) */}
-          {mode === 'team' && (
-            <TaskFiles taskId={tk.id} inputs={data.files.inputs} deliverables={data.files.deliverables} canAttach={!tk.completed} onChanged={d.reload} />
-          )}
-          {/* i18n-ok: 'Plano:' é a marca que o servidor põe na descrição, não texto de tela */}
-          {tk.description && <Pedido texto={data.steps.length ? tk.description.split('\n\nPlano:\n')[0] : tk.description} />}
-
-          {!data.link?.conflict && data.envio && <p className="warn">{t('tarefa.envio.naoFoi', { motivo: data.envio })} <button type="button" className="linkish" onClick={() => void reenviar()}>{t('tarefa.tentarDeNovo')}</button></p>}
-          {data.link?.conflict && <p className="warn">{data.link.conflict}{data.link.sync_state === 'escrita_falhou' && <> <button type="button" className="linkish" onClick={() => void reenviar()}>{t('tarefa.tentarDeNovo')}</button></>}</p>}
-        </>
+  const temTecnico = mode === 'team' || !!data.source || !!nuvem.nota || !!nuvem.historico?.length;
+  const tecnico = mode === 'team' ? (
+    <>
+      {/* trabalho contínuo: meta com juiz, repetir até cumprir, checagem periódica, comentar sem interromper, revisão independente */}
+      {!tk.completed && (
+        <section className="block" aria-label={t('tarefa.continuo.titulo')}>
+          <h4>{t('tarefa.continuo.titulo')}</h4>
+          <ComandosBar listaUrl={`/api/comandos?taskId=${tk.id}`} postUrl={`/api/tasks/${tk.id}/comandos`} />
+        </section>
       )}
-
-      {/* comentários num card da equipe (de pessoas ou de agentes): aparecem quando há */}
-      {mode === 'team' && <CartaoExtras taskId={tk.id} modo="team" />}
-
-      {mode !== 'team' && data.source && (
+      {/* como foi conferido, em linguagem simples */}
+      <TechDetails aberto work={work} queue={data.queue} extra={<>
+        {data.source && <p className="muted small">{t('tarefa.conferido.deOndeVeio', { plataforma: data.source.platform, quando: fmtDataHora(data.source.received_at) })}{data.source.text_excerpt ? ` — “${data.source.text_excerpt}”` : ''}</p>}
+        {data.review && <p className="muted small">{t('tarefa.conferido.revisao', { revisor: data.review.reviewer_name, autor: data.review.producer_name, rodada: data.review.round, total: data.review.max_rounds, estado: REVIEW_STATUS[data.review.status] ? t(REVIEW_STATUS[data.review.status]) : data.review.status })}</p>}
+        {origin && <p className="muted small">{origin.delivered
+          ? t('tarefa.conferido.pedidoEntregue', { nome: nameOf(origin.agentId) ?? t('tarefa.nomes.umAgente') })
+          : t('tarefa.conferido.pedidoAEntregar', { nome: nameOf(origin.agentId) ?? t('tarefa.nomes.umAgente'), quem: nameOf(origin.deliverAgentId) ?? t('tarefa.nomes.quemRecebeu') })}{origin.purpose ? `: “${origin.purpose}”` : ''}</p>}
+      </>} />
+      {nuvemTecnico}
+    </>
+  ) : (
+    <>
+      {data.source && (
         <section className="block">
           <h4>{t('tarefa.deOndeVeio')}</h4>
           <p className="muted">{data.source.platform} · {fmtDataHora(data.source.received_at)}</p>
           {data.source.text_excerpt && <blockquote>{data.source.text_excerpt}</blockquote>}
         </section>
       )}
+      {nuvemTecnico}
+    </>
+  );
 
-      {/* 7. histórico recolhido; cada entrega também ("ver mais") */}
-      <details className="block log-block">
-        <summary>{t('tarefa.historico.titulo')} <span className="muted">({data.log.length})</span></summary>
-        <ol className="tlog">
-          {data.log.map((e) => <LinhaLog key={e.id} e={e} nomeDe={nameOf} revisor={data.review?.reviewer_name ?? null} />)}
-        </ol>
-      </details>
+  const abas: Array<{ id: AbaDoCard; rotulo: string; n?: number; conteudo: ReactNode }> = [
+    { id: 'entrega', rotulo: t('tarefa.abas.entrega'), conteudo: entrega },
+    { id: 'conversa', rotulo: t('tarefa.abas.conversa'), conteudo: conversa },
+    { id: 'historico', rotulo: t('tarefa.abas.historico'), n: data.log.length, conteudo: historico },
+    ...(temTecnico ? [{ id: 'tecnico' as const, rotulo: t('tarefa.abas.tecnico'), conteudo: tecnico }] : []),
+  ];
+  const ativa = Math.max(0, abas.findIndex((a) => a.id === aba));
+  /** as abas pelo teclado, como no "Mostrar detalhes" (lib/abas.ts): setas, Home e End */
+  const escolherAba = (i: number) => { setAba(abas[i].id); botoesAba.current[i]?.focus(); };
 
-      {/* 8. como foi conferido, em linguagem simples, recolhido no fim */}
-      {mode === 'team' && (
-        <TechDetails work={work} queue={data.queue} extra={<>
-          {data.source && <p className="muted small">{t('tarefa.conferido.deOndeVeio', { plataforma: data.source.platform, quando: fmtDataHora(data.source.received_at) })}{data.source.text_excerpt ? ` — “${data.source.text_excerpt}”` : ''}</p>}
-          {data.review && <p className="muted small">{t('tarefa.conferido.revisao', { revisor: data.review.reviewer_name, autor: data.review.producer_name, rodada: data.review.round, total: data.review.max_rounds, estado: REVIEW_STATUS[data.review.status] ? t(REVIEW_STATUS[data.review.status]) : data.review.status })}</p>}
-          {origin && <p className="muted small">{origin.delivered
-            ? t('tarefa.conferido.pedidoEntregue', { nome: nameOf(origin.agentId) ?? t('tarefa.nomes.umAgente') })
-            : t('tarefa.conferido.pedidoAEntregar', { nome: nameOf(origin.agentId) ?? t('tarefa.nomes.umAgente'), quem: nameOf(origin.deliverAgentId) ?? t('tarefa.nomes.quemRecebeu') })}{origin.purpose ? `: “${origin.purpose}”` : ''}</p>}
-        </>} />
-      )}
+  return (
+    <aside ref={ref} className={`drawer task-panel tdet ${over ? 'drawer--over' : ''}`} role="dialog" aria-labelledby={`task-title-${tk.id}`}>
+      {/* o cabeçalho fixo: fica em cima enquanto as abas rolam */}
+      <div className="tdet__fixo">
+        {editable ? (
+          <>
+            <header className="drawer__head">
+              {voltar}
+              <span className="muted" id={`task-title-${tk.id}`}>{t('tarefa.editavel.titulo', { numero: tk.number })}</span>
+              <span className="badge">{mode === 'mirror' ? (SOURCE_LABEL[source ?? ''] ?? t('tarefa.origem.mirror')) : origemDoCard}</span>
+              {tk.de_fora && <span className="badge badge--warn" title={t('quadro.selo.deForaDica', { origem: tk.de_fora })}>{t('quadro.selo.deFora')}</span>}
+              <span className="drawer__saved" role="status">{savedNow ? <><Icon name="check" size={12} /> {t('tarefa.salvo')}</> : ''}</span>
+              {fechar}
+            </header>
+            <label className="field tdet__titulo-campo">{t('tarefa.editavel.campoTitulo')}<input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => void saveText()} maxLength={200} /></label>
+          </>
+        ) : (
+          <>
+            {voltar && <div className="tdet__nav">{voltar}</div>}
+            <header className="tdet__head">
+              <div className="tdet__titlebox">
+                <span className="tdet__num">#{tk.number}</span>
+                {nuvem.selo && <span className={`badge ${nuvem.selo.tom === 'info' ? '' : `badge--${nuvem.selo.tom}`}`}>{nuvem.selo.texto}</span>}
+                {mode === 'team' && naming !== null ? (
+                  <form className="row task-rename" data-esc-own onSubmit={(e) => { e.preventDefault(); void rename(); }}>
+                    <input aria-label={t('tarefa.renomear.campo')} value={naming} autoFocus maxLength={200} onChange={(e) => setNaming(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setNaming(null); } }} />
+                    <button className="btn btn--sm" type="submit"><Icon name="check" size={13} /> {t('tarefa.salvar')}</button>
+                    <button className="btn btn--sm" type="button" onClick={() => setNaming(null)}>{t('tarefa.voltar')}</button>
+                  </form>
+                ) : (
+                  <h2 className="tdet__title" id={`task-title-${tk.id}`}>{tk.title}{mode === 'team' && (
+                    <button type="button" className="icon-btn" aria-label={t('tarefa.renomear')} title={t('tarefa.renomear')} onClick={() => setNaming(tk.title)}><Icon name="edit" size={15} /></button>
+                  )}</h2>
+                )}
+                {/* a dica fica embaixo do título, na mesma coluna: ao lado, ela tomava a largura e o título virava uma letra por linha */}
+                {mode === 'team' && naming === null && tk.title_source === 'provisorio' && <p className="hint tdet__hint">{DICA_NOME_PROVISORIO}</p>}
+              </div>
+              {mode === 'team' && <MaisAcoes items={menu} />}
+              {fechar}
+            </header>
+          </>
+        )}
+        {linhaDoEstado}
+        {feedback}
+        <div className="painel-detalhes__abas tdet__abas" role="tablist" aria-label={t('tarefa.abas.rotulo')}>
+          {abas.map((a, i) => (
+            <button key={a.id} type="button" ref={(el) => { botoesAba.current[i] = el; }} role="tab" id={`${baseAbas}-t-${a.id}`} aria-controls={`${baseAbas}-p-${a.id}`}
+              aria-selected={i === ativa} tabIndex={i === ativa ? 0 : -1} onClick={() => escolherAba(i)}
+              onKeyDown={(ev) => { const n = proximaAba(i, ev.key, abas.length); if (n !== null) { ev.preventDefault(); escolherAba(n); } }}>
+              {a.rotulo}{a.n ? <span className="tdet__aba-n">{a.n}</span> : null}
+            </button>
+          ))}
+        </div>
+      </div>
+      {abas.map((a, i) => (
+        <div key={a.id} className="tdet__aba" role="tabpanel" id={`${baseAbas}-p-${a.id}`} aria-labelledby={`${baseAbas}-t-${a.id}`} hidden={i !== ativa}>
+          {i === ativa && a.conteudo}
+        </div>
+      ))}
       {detalhes && <EntregaDetalhes taskId={tk.id} modelo={detalhes} pode={pode} onClose={() => setDetalhes(null)} onChanged={d.reload} />}
     </aside>
   );

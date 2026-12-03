@@ -89,11 +89,11 @@ export function TaskFiles({ taskId, inputs, deliverables, canAttach, onChanged, 
  * "Como foi conferido": o que o sistema conferiu antes de entregar ou concluir, em palavras de todo dia, recolhido no
  * fim da tarefa. O estado interno e o tipo de trabalho não aparecem.
  */
-export function TechDetails({ work, extra }: { work: WorkInfo | null; queue?: { position: number; total: number } | null; extra?: ReactNode }) {
+export function TechDetails({ work, extra, aberto }: { work: WorkInfo | null; queue?: { position: number; total: number } | null; extra?: ReactNode; aberto?: boolean }) {
   const t = useT();
   const r = work?.result;
   return (
-    <details className="block tech">
+    <details className="block tech" open={aberto}>
       <summary>{t('tarefa.conferido.titulo')}</summary>
       {!r && <p className="muted small">{t('tarefa.conferido.ainda')}</p>}
       {r && (
