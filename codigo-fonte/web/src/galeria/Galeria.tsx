@@ -14,6 +14,7 @@ import { OQueMuda } from '../components/OQueMuda.tsx';
 import { ESTADOS } from '../lib/estados.ts';
 import { compararCampos } from '../lib/o-que-muda.ts';
 import { GaleriaConexoes, GaleriaRotinas } from './conexoes-rotinas.tsx';
+import { GaleriaConfig } from './config.tsx';
 
 type Largura = 'larga' | '380';
 const nada = () => { /* a galeria não navega */ };
@@ -103,6 +104,7 @@ export function Galeria({ larguras }: { larguras: Largura[] }) {
       )}</Secao>
       <Secao id="conexoes" titulo="Conexões (rc.51)" larguras={larguras}>{() => <GaleriaConexoes />}</Secao>
       <Secao id="rotinas" titulo="Rotinas (rc.51)" larguras={larguras}>{() => <GaleriaRotinas />}</Secao>
+      <GaleriaConfig larguras={larguras} />
     </main>
   );
 }

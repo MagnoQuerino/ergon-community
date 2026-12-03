@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { MODELOS_ORIGINAIS, normalizarModelo, type Identidade, type ModeloDoc } from '../../../shared/entregaveis.ts';
 import { Documento } from './Documento.tsx';
 import { Icon } from './Icon.tsx';
 import { useIdioma, useT } from '../i18n/index.ts';
+import { AvisoDaTela, type Aviso } from './AvisoDaTela.tsx';
 
 /**
  * Configurações › Documentos (rc.42): a identidade das entregas (nome, cores, logo, o emblema do Ergon) e os modelos de
@@ -19,7 +20,7 @@ export function IdentidadeDocumentos({ dono }: { dono: boolean }) {
   const [rasc, setRasc] = useState<Identidade | null>(null);
   const [sel, setSel] = useState<string>('ergon');
   const [edit, setEdit] = useState<ModeloDoc | null>(null);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   const arquivo = useRef<HTMLInputElement>(null);
   useEffect(() => { if (ident.data) setRasc(ident.data); }, [ident.data]);
   const atual = lista.data?.modelos.find((m) => m.id === sel) ?? MODELOS_ORIGINAIS[0];
@@ -27,7 +28,7 @@ export function IdentidadeDocumentos({ dono }: { dono: boolean }) {
   const modelo = edit ?? atual;
   const amostra = useMemo(() => t('configuracoes.entregas.amostra'), [t, idioma]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const falha = (e: unknown) => setMsg({ kind: 'error', text: errMsg(e) });
+  const falha = (e: unknown) => setMsg({ kind: 'error', text: e });
   const salvarId = async () => {
     if (!rasc) return;
     try { await api.put('/api/entregaveis/identidade', { nome: rasc.nome, corPrimaria: rasc.corPrimaria, corDestaque: rasc.corDestaque, mostrarErgon: rasc.mostrarErgon }); setMsg({ kind: 'ok', text: t('configuracoes.entregas.salvo') }); ident.reload(); }
@@ -67,7 +68,7 @@ export function IdentidadeDocumentos({ dono }: { dono: boolean }) {
   return (
     <div className="ident">
       <div className="ident__lado">
-        <section className="card ident__card">
+        <section className="card ident__card" id="cfg-identidade">
           <h3>{t('configuracoes.entregas.identidade')}</h3>
           <label className="field">{t('configuracoes.entregas.nome')}
             <input value={rasc.nome} maxLength={80} disabled={travado} onChange={(e) => setRasc({ ...rasc, nome: e.target.value })} />
@@ -151,7 +152,7 @@ export function IdentidadeDocumentos({ dono }: { dono: boolean }) {
             </div>
           )}
         </section>
-        {msg && <p className={msg.kind === 'error' ? 'error' : 'ok-msg'} role="status">{msg.text}</p>}
+        <AvisoDaTela msg={msg} titulo={t('configuracoes.erro.salvar')} onFechar={() => setMsg(null)} />
       </div>
       <div className="ident__previa" aria-hidden="true">
         <Documento fonte={{ texto: amostra, titulo: 'amostra.md' }} modo="embutido" revisar={false} modelo={modelo} identidade={rasc} />

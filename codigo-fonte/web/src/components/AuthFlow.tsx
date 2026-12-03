@@ -1,12 +1,13 @@
 import { TermosDialog } from './TermosDeUso.tsx';
 import { useEffect, useState } from 'react';
-import { ApiError, api, errMsg, setCsrf } from '../lib/api.ts';
+import { ApiError, api, setCsrf } from '../lib/api.ts';
 import { passkeyLogin, passkeyUnlock, passkeysHere } from '../lib/passkey.ts';
 import type { AuthState, Me, SecurityStatus } from '../lib/types.ts';
 import { ErgonLogo } from '../brand/Brand.tsx';
 import { t as tr, tn, useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
 import { SetupSteps } from './Onboarding.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
 
 type LoginResult = { ok: boolean; need2fa?: boolean; challenge?: string; methods?: { totp: boolean; passkey: boolean }; recovery?: Recovery };
 type Recovery = { phrase: string; ask: number[] };
@@ -68,7 +69,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
     void api.get<{ world?: { configured?: boolean } }>('/api/distribution').then((d) => setComWorld(!!d.world?.configured)).catch(() => {});
   }, [mode]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // instalação antiga (ainda sem proteção): não há frase nem passkeys para usar
   const passkey = st.protected && passkeysHere(st.rpId);
   // trancado: se outra coisa abrir o Ergon (o ajudante do computador, outra aba), a tela segue sozinha
@@ -80,7 +81,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setErr(null); setBusy(label);
-    try { await fn(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(null); }
+    try { await fn(); } catch (e) { setErr(e); } finally { setBusy(null); }
   };
   const after = async (r: LoginResult, opening: boolean) => {
     // senha e frase saem da memória da tela assim que cumprem o papel
@@ -156,7 +157,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
           <label className="check"><input type="checkbox" checked={w.mesma} onChange={(e) => setW({ ...w, mesma: e.target.checked })} /> {t('conta.world.mesmaSenha')}</label>
           {!w.mesma && <NewPassword label={t('conta.world.senhaLocal')} value={w.local} confirm={w.localConfirm} onChange={(local, localConfirm) => setW({ ...w, local, localConfirm })} />}
           <AceitoTermos />
-          {err && <p className="error" role="alert">{err}</p>}
+          {err != null && <ErroCartao titulo={t('conta.erro.entrar')} erro={err} />}
           <button className="btn btn--primary btn--block" type="submit" disabled={!!busy}>{busy ?? t('conta.world.entrar')}</button>
         </form>
         <button className="link" onClick={() => { setErr(null); setW({ ...w, password: '', local: '', localConfirm: '' }); setStep({ k: 'form' }); }}>{t('conta.world.criarAqui')}</button>
@@ -175,7 +176,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
           {st.signup === 'convite' && <label className="field">{t('conta.registro.convite')}<input required autoComplete="off" spellCheck={false} placeholder="ABCD-2345" value={f.invite} onChange={(e) => setF({ ...f, invite: e.target.value.toUpperCase() })} maxLength={20} /></label>}
           {st.signup === 'convite' && <p className="hint">{t('conta.registro.conviteDica')}</p>}
           <AceitoTermos />
-          {err && <p className="error" role="alert">{err}</p>}
+          {err != null && <ErroCartao titulo={t('conta.erro.criar')} erro={err} />}
           <button className="btn btn--primary btn--block" disabled={!!busy}>{busy ?? t('conta.entrar.criarProteger')}</button>
         </form>
         <button className="link" onClick={() => { setErr(null); setF({ ...f, password: '', confirm: '' }); setStep({ k: 'form' }); }}>{t('conta.registro.jaTenho')}</button>
@@ -197,7 +198,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
         {methods.passkey && (passkey
           ? <button className="btn btn--block" disabled={!!busy} onClick={() => run(t('conta.passkey.esperando'), async () => { await passkeyLogin(challenge); onDone(); })}><Icon name="key" size={16} /> {t('conta.passkey.usar')}</button>
           : <p className="hint">{t('conta.passkey.soPor', { endereco: st.publicUrl })}</p>)}
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.entrar')} erro={err} />}
       </Card>
     );
   }
@@ -221,7 +222,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
             </>
           ) : <label className="field">{t('conta.frase.titulo')}<textarea required rows={4} spellCheck={false} autoComplete="off" value={f.phrase} onChange={(e) => setF({ ...f, phrase: e.target.value })} /></label>}
           <NewPassword label={t('conta.senha.nova')} value={f.password} confirm={f.confirm} onChange={(password, confirm) => setF({ ...f, password, confirm })} />
-          {err && <p className="error" role="alert">{err}</p>}
+          {err != null && <ErroCartao titulo={t('conta.erro.recuperar')} erro={err} />}
           <button className="btn btn--primary btn--block" disabled={!!busy}>{busy ?? t('conta.recuperar.botao')}</button>
         </form>
         <button className="link" onClick={() => { setErr(null); setStep({ k: 'form' }); }}>{t('conta.acao.voltar')}</button>
@@ -245,7 +246,7 @@ export function AuthFlow({ st, onDone }: { st: AuthState; onDone: () => void }) 
           : <label className="field">{t('conta.senha.rotulo')}<input required type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>}
         {mode === 'setup' && st.setupTokenRequired && <label className="field">{t('conta.entrar.codigoConfiguracao')}<input required value={f.setupToken} onChange={(e) => setF({ ...f, setupToken: e.target.value })} /></label>}
         {mode === 'setup' && <AceitoTermos />}
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.entrar')} erro={err} />}
         <button className="btn btn--primary btn--block" type="submit" disabled={!!busy}>{busy ?? (mode === 'setup' ? t('conta.entrar.criarProteger') : mode === 'unseal' ? t('conta.entrar.abrir') : t('conta.entrar.entrar'))}</button>
       </form>
       {mode === 'login' && passkey && (
@@ -293,7 +294,7 @@ export function RecoveryChoice({ phrase, worldSame, onDone, onWorld }: { phrase:
   const [rec, setRec] = useState<Recovery | null>(phrase);
   const [f, setF] = useState({ email: '', password: '' });
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   useEffect(() => {
     void api.get<SecurityStatus>('/api/security/status').then((s) => setWorld(s.worldRecovery ?? { available: false, email: null })).catch(() => setWorld({ available: false, email: null }));
   }, []);
@@ -303,7 +304,7 @@ export function RecoveryChoice({ phrase, worldSame, onDone, onWorld }: { phrase:
     setErr(null); setPick(k);
     if (k === 'frase' && !rec) {
       setBusy(true);
-      try { setRec(await api.post<Recovery>('/api/security/recovery/new')); } catch (x) { setErr(errMsg(x)); setPick(null); } finally { setBusy(false); }
+      try { setRec(await api.post<Recovery>('/api/security/recovery/new')); } catch (x) { setErr(x); setPick(null); } finally { setBusy(false); }
     }
   };
   const usarWorld = async () => {
@@ -312,7 +313,7 @@ export function RecoveryChoice({ phrase, worldSame, onDone, onWorld }: { phrase:
       await api.post('/api/security/recovery/world', { password: f.password, ...(world?.email ? {} : { email: f.email.trim().toLowerCase() }) });
       setF({ email: '', password: '' });
       (onWorld ?? onDone)();
-    } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    } catch (x) { setErr(x); } finally { setBusy(false); }
   };
   const opcao = (k: 'world' | 'frase', icon: string, label: string, dica: string, recomendada: boolean, off?: string) => (
     <button type="button" className={`onb__opt rec-opcao ${recomendada ? 'rec-opcao--rec' : ''} ${pick === k ? 'is-on' : ''}`} aria-pressed={pick === k} disabled={busy || !!off} onClick={() => void choose(k)}>
@@ -340,7 +341,7 @@ export function RecoveryChoice({ phrase, worldSame, onDone, onWorld }: { phrase:
           <button className="btn btn--primary btn--block" disabled={busy || !f.password}>{busy ? t('conta.world.conferindo') : t('conta.rec.worldUsar')}</button>
         </form>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
       <button type="button" className="link" disabled={busy} onClick={onDone}>{t('conta.rec.depois')}</button>
     </div>
   );
@@ -355,7 +356,7 @@ export function RecoveryReveal({ r, onDone, onCancel }: { r: Recovery; onDone: (
   const [stage, setStage] = useState<'hidden' | 'show' | 'check'>('hidden');
   const [noted, setNoted] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const words = r.phrase.split(' ');
 
@@ -363,14 +364,14 @@ export function RecoveryReveal({ r, onDone, onCancel }: { r: Recovery; onDone: (
     return (
       <form className="recovery" onSubmit={async (e) => {
         e.preventDefault(); setErr(null); setBusy(true);
-        try { await api.post('/api/security/recovery/confirm', { answers }); onDone(); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+        try { await api.post('/api/security/recovery/confirm', { answers }); onDone(); } catch (x) { setErr(x); } finally { setBusy(false); }
       }}>
         <h2 className="auth__title">{t('conta.frase.confira')}</h2>
         <p className="muted">{t('conta.frase.digite')}</p>
         {r.ask.map((n) => (
           <label key={n} className="field">{t('conta.frase.palavra', { numero: n })}<input required autoComplete="off" spellCheck={false} value={answers[n] ?? ''} onChange={(e) => setAnswers({ ...answers, [n]: e.target.value.trim() })} /></label>
         ))}
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.frase')} erro={err} />}
         <button className="btn btn--primary btn--block" disabled={busy}>{busy ? t('conta.acao.conferindo') : t('conta.acao.confirmar')}</button>
         <button type="button" className="link" onClick={() => { setErr(null); setStage('show'); }}>{t('conta.frase.verDeNovo')}</button>
       </form>
@@ -397,7 +398,7 @@ export function ProtectScreen({ onDone, onLogout }: { onDone: () => void; onLogo
   const [f, setF] = useState({ password: '', next: '', confirm: '' });
   const [needNew, setNeedNew] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [rec, setRec] = useState<Recovery | null>(null);
   if (rec) return <Card><RecoveryChoice phrase={rec} onDone={onDone} /></Card>;
   return (
@@ -411,12 +412,12 @@ export function ProtectScreen({ onDone, onLogout }: { onDone: () => void; onLogo
           setRec(r.recovery);
         } catch (x) {
           if (x instanceof ApiError && x.code === 'weak_password_change') setNeedNew(true);
-          setErr(errMsg(x));
+          setErr(x);
         } finally { setBusy(false); }
       }}>
         <label className="field">{t('conta.senha.atual')}<input required autoFocus type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
         {needNew && <NewPassword label={t('conta.senha.nova')} value={f.next} confirm={f.confirm} onChange={(next, confirm) => setF({ ...f, next, confirm })} />}
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
         <button className="btn btn--primary btn--block" disabled={busy}>{busy ? t('conta.proteger.cifrando') : t('conta.proteger.agora')}</button>
       </form>
       <p className="hint">{t('conta.proteger.dica')}</p>
@@ -430,16 +431,16 @@ function UnlockForm({ factors, rpId, submitLabel, onDone }: { factors: { totp: b
   const t = useT();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const go = async (fn: () => Promise<unknown>) => {
     setErr(null); setBusy(true);
-    try { await fn(); setPassword(''); onDone(); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    try { await fn(); setPassword(''); onDone(); } catch (x) { setErr(x); } finally { setBusy(false); }
   };
   return (
     <>
       <form onSubmit={(e) => { e.preventDefault(); void go(() => api.post('/api/session/unlock', { password })); }}>
         <label className="field">{t('conta.senha.rotulo')}<input required autoFocus type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.destrancar')} erro={err} />}
         <button className="btn btn--primary btn--block" disabled={busy}>{busy ? t('conta.acao.conferindo') : submitLabel}</button>
       </form>
       {factors.passkeys > 0 && passkeysHere(rpId) && <button className="btn btn--block auth__alt" disabled={busy} onClick={() => void go(passkeyUnlock)}><Icon name="key" size={16} /> {t('conta.passkey.usar')}</button>}
@@ -490,13 +491,13 @@ export function LockOverlay({ name, factors, rpId, onUnlocked, onLogout }: { nam
 export function AutoUnlockPrompt({ onDone }: { onDone: () => void }) {
   const t = useT();
   const [busy, setBusy] = useState<'on' | 'off' | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const choose = async (on: boolean) => {
     setErr(null); setBusy(on ? 'on' : 'off');
     try {
       if (on) await api.post('/api/security/auto-unlock'); else await api.post('/api/security/auto-unlock/asked', { choice: 'desligar' });
       onDone();
-    } catch (x) { setErr(errMsg(x)); setBusy(null); }
+    } catch (x) { setErr(x); setBusy(null); }
   };
   return (
     <div className="lock lock--dialog" role="dialog" aria-modal="true" aria-labelledby="au-title">
@@ -505,7 +506,7 @@ export function AutoUnlockPrompt({ onDone }: { onDone: () => void }) {
         <p>{tn('conta.auto.ligadoTexto', { ligado: <b>{t('conta.auto.palavraLigado')}</b> })}</p>
         <p>{tn('conta.auto.desligadoTexto', { desligado: <b>{t('conta.auto.palavraDesligado')}</b> })}</p>
         <p className="hint warn">{t('conta.auto.aviso')}</p>
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
         <button className="btn btn--primary btn--block" disabled={!!busy} onClick={() => void choose(true)}>{busy === 'on' ? t('conta.estado.ligando') : t('conta.auto.ligar')}</button>
         <button className="btn btn--block auth__alt" disabled={!!busy} onClick={() => void choose(false)}>{t('conta.auto.deixarDesligado')}</button>
         <p className="hint">{t('conta.auto.mudarDepois')}</p>

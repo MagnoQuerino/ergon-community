@@ -11,6 +11,8 @@ import { ligarTemaDaPlataforma } from './lib/tema-plataforma.ts';
 import { fmtCompacto, fmtDataHora, fmtHora, fmtMoeda, fmtNumero, tn, useIdioma, useT } from './i18n/index.ts';
 import { clearResourceCache, prefetchResources, startLive, useLiveStatus, useResource } from './lib/live.ts';
 import type { AppState, AuthState, Me, Usage, VersionInfo, View } from './lib/types.ts';
+import { Estado } from './components/Estado.tsx';
+import { ErroCartao } from './components/ErroCartao.tsx';
 import { AuthFlow, AutoUnlockPrompt, LockOverlay, PersonOpenScreen, ProtectScreen, ReauthDialog } from './components/AuthFlow.tsx';
 import { ErgonLogo, Loading, Splash } from './brand/Brand.tsx';
 import { Icon } from './components/Icon.tsx';
@@ -334,6 +336,8 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
   };
   const logout = () => { clearRecents(); onLogout(); };
   const askCoordinator = (text: string) => { if (coordinator) openAgent(coordinator.id, 'conversa', text); };
+  // rc.51 (ponto 14): um passo do "Comece aqui" abre a tela dele; "conversa" abre a conversa com quem coordena
+  const irAoPasso = (ir: View | 'conversa') => { if (ir === 'conversa') { if (coordinator) openAgent(coordinator.id, 'conversa'); } else setView(ir); };
   const startTour = () => { setFocus(false); setWin(null); setDecisions(false); setTour(true); };
   const endTour = () => { setTour(false); savePrefs({ tourDone: true }); };
   const tipOther = s.team.others[0]?.name ?? t('geral.comum.umAgente');
@@ -538,7 +542,7 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
         ) : view === 'governanca' && Governanca ? (
           <Governanca />
         ) : view === 'ajuda' ? (
-          <AjudaView state={s} onGo={setView} onTour={startTour} onRedo={me.role === 'owner' ? () => setOnb('redo') : undefined} />
+          <AjudaView state={s} onGo={setView} onPasso={irAoPasso} onTour={startTour} onRedo={me.role === 'owner' ? () => setOnb('redo') : undefined} />
         ) : view === 'configuracao' ? (
           <ConfiguracaoView state={s} me={me} onMeChanged={onMeChanged} reload={() => { st.reload(); usage.reload(); }} />
         ) : (
@@ -556,7 +560,7 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
       {!focus && !onb && !tour && <ViewTip view={view} coord={coordLabel} other={tipOther} onTour={startTour} />}
       {onb && (
         <Onboarding displayName={me.user.displayName} workspaceName={s.workspace.name} redo={onb === 'redo'} onCancel={() => setOnb(null)}
-          onFinish={({ tour: t, goal: g }) => { setOnb(null); setGoal(g); onMeChanged(); st.reload(); if (t) startTour(); }} />
+          onFinish={({ tour: t, goal: g, ir }) => { setOnb(null); setGoal(g); onMeChanged(); st.reload(); if (t) startTour(); else if (ir) irAoPasso(ir); }} />
       )}
       {tour && (
         <Tour steps={tourSteps(t, coordLabel)} onClose={endTour} final={(close) => (
@@ -652,11 +656,11 @@ function StatusPanel({ onClose, live, runs, capacity, usage, alerts, onAct, paus
           <span>{t('geral.estado.processos')}</span><b>{t('geral.estado.trabalhando', { n: runs.processes })} <span className="muted">({runs.limit.limit === null ? t('geral.estado.semLimite') : t('geral.estado.ateLimite', { limite: fmtNumero(runs.limit.limit) })})</span>{runs.cardsWaiting ? <> · {t('geral.estado.cardsEsperando', { n: runs.cardsWaiting })}</> : null}</b>
           <span>{t('geral.estado.conversas')}</span><b>{t('geral.estado.conversasLivres')} <span className="muted">{t('geral.estado.foraDoLimite')}</span></b>
           <span>{t('geral.estado.equipe')}</span><b>{t('geral.estado.agentes', { n: capacity.active })} · {t('geral.estado.vagas', { n: capacity.slots })}</b>
-          <span>{t('geral.estado.servidor')}</span><b>{live === 'ao_vivo' ? t('geral.estado.conectado') : t('geral.estado.reconectando')}</b>
+          <span>{t('geral.estado.servidor')}</span><b>{live === 'ao_vivo' ? <Estado e="conectado" /> : t('geral.estado.reconectando')}</b>
         </div>
         {/* rc.27: pausar e retomar a equipe (nenhum trabalho novo começa; o que está andando termina) */}
         <PausaControle pausa={pausa} onMudou={onPausa} onError={setErroPausa} />
-        {erroPausa && <p className="error" role="alert">{erroPausa}</p>}
+        {erroPausa && <ErroCartao titulo={t('configuracoes.erro.pausa')} erro={erroPausa} />}
       </section>
       {/* o workspace no Ergon World, numa olhada (módulo do World; só no workspace ligado) */}
       {EstadoWorld && <Suspense fallback={null}><EstadoWorld onGo={onClose} /></Suspense>}

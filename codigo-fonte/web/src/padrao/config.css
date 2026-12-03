@@ -1,0 +1,61 @@
+/* rc.51 (padronização): Configurações, Ajuda e conta. Só as variáveis de cor de styles.css (claro, escuro e alto
+   contraste saem de lá); nada de largura fixa que passe da tela no celular. */
+
+/* ——— busca nas Configurações (ponto 9) ——— */
+.cfg-busca { display: flex; align-items: center; gap: 6px; max-width: 420px; margin: 10px 0 8px; padding: 5px 10px; border: 1px solid var(--borda-campo); border-radius: 8px; background: var(--panel); color: var(--muted); }
+.cfg-busca:focus-within { outline: var(--foco-largura) solid var(--navy); outline-offset: 1px; }
+.cfg-busca input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; }
+.cfg-abas[hidden], .cfg-corpo[hidden] { display: none; }
+
+.cfg-busca__res { max-width: 760px; }
+.cfg-busca__res > p { margin: 0 0 8px; }
+.cfg-busca__res ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cfg-busca__item { width: 100%; display: grid; gap: 2px; text-align: left; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+.cfg-busca__item:hover { border-color: var(--borda-forte); }
+.cfg-busca__item:focus-visible { outline: var(--foco-largura) solid var(--navy); outline-offset: 2px; }
+.cfg-busca__onde { font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); overflow-wrap: anywhere; }
+.cfg-busca__rotulo { font-size: 15px; }
+
+/* a linha "Padrão · o que muda" de cada opção */
+.cfg-pm { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--muted); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.cfg-pm__padrao { flex: none; font-size: 11.5px; font-weight: 600; padding: 0 7px; border-radius: 999px; border: 1px solid var(--neutro-borda); background: var(--neutro-suave); color: var(--neutro-texto); }
+.cfg-pm__muda { min-width: 0; overflow-wrap: anywhere; }
+.field--limit .cfg-pm { margin-top: 3px; }
+.cfg-avancado > summary { font-weight: 600; }
+
+/* a opção achada pela busca: um realce que some sozinho (sem piscar para quem pede menos movimento) */
+.cfg-achado { outline: 2px solid var(--atencao-cheio); outline-offset: 4px; border-radius: 8px; transition: outline-color 1.2s ease 1s; }
+@media (prefers-reduced-motion: reduce) { .cfg-achado { transition: none; } }
+
+/* ——— "Comece aqui" (ponto 14): os passos no modelo de cartão ——— */
+.comece { display: grid; gap: 10px; margin: 0 0 14px; }
+.comece__cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.comece__cab h3 { margin: 0; font-size: 17px; }
+.comece__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.comece__passo { max-width: none; align-content: start; }
+.comece__passo .cmod__cab { align-items: center; }
+.comece__passo--proximo { box-shadow: 0 0 0 1px var(--cm-t); }
+.comece__passo--feito { background: var(--panel-2); }
+.comece__passo--feito .cmod__titulo { color: var(--muted); }
+.comece__acoes { display: flex; justify-content: flex-end; }
+.comece--compacto .comece__lista { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+.comece--compacto .comece__passo { padding: 10px 12px; gap: 8px; }
+.comece--compacto .cmod__selo { width: 36px; height: 36px; border-radius: 10px; }
+.comece--compacto .cmod__titulo { font-size: 14.5px; }
+.comece--compacto .comece__cab h3 { font-size: 15px; }
+
+/* as perguntas das boas-vindas com o cabeçalho do cartão */
+.onb-passo { display: flex; align-items: center; gap: 12px; margin: 6px 0 4px; }
+.onb-passo .cmod__selo { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--cm-s); color: var(--cm-t); border: 1px solid var(--cm-b); }
+.onb-passo__txt { min-width: 0; display: grid; gap: 1px; }
+.onb-passo .cmod__tipo { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--cm-t); }
+.onb-passo .onb__title { margin: 0; overflow-wrap: anywhere; }
+.onb__card .comece { margin: 14px 0 4px; }
+
+/* a explicação dos primeiros passos, recolhida embaixo dos cartões */
+.help__mais { margin-top: 6px; }
+.help__mais > summary { cursor: pointer; color: var(--teal); width: fit-content; }
+
+/* o modelo de erro dentro de um formulário estreito ou de uma linha */
+.seg-gate__dialogo .erro-cartao, .onb__card .erro-cartao, .auth .erro-cartao { margin: 8px 0; }
+.orientar .erro-cartao { margin-top: 6px; }

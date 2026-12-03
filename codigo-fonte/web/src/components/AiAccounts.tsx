@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { emitLocal, useResource } from '../lib/live.ts';
 import type { AiStatus } from '../lib/types.ts';
 import { ErgonLogo, Loading } from '../brand/Brand.tsx';
@@ -8,6 +8,10 @@ import { Icon } from './Icon.tsx';
 import { Typewriter } from './Typewriter.tsx';
 import { FRASE_RENOVANDO, semJargao } from '../lib/textos-tela.ts';
 import { fmtHora, tn, useIdioma, useT, type Chave } from '../i18n/index.ts';
+import { ErroCartao } from './ErroCartao.tsx';
+import { Estado } from './Estado.tsx';
+import { estadoDaConta } from '../lib/estados-ajustes.ts';
+import { AvisoDaTela, type Aviso } from './AvisoDaTela.tsx';
 
 interface Login { provider: string; sessionId: string; userCode: string | null; verificationUrl: string | null; expiresAt: string | null; pollSeconds: number }
 const BILLING = {
@@ -62,13 +66,13 @@ export function AiAccounts({ onChanged, pitch }: { onChanged?: () => void; pitch
   const t = useT();
   const status = useResource<AiStatus>('/api/ai/status', ['ai.changed']);
   const [login, setLogin] = useState<Login | null>(null);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   const desde = useRef(Date.now());
   const s = status.data;
 
   const start = async (provider: string) => {
     setMsg(null);
-    try { setLogin(await api.post<Login>(`/api/ai/accounts/${provider}/login`)); } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); }
+    try { setLogin(await api.post<Login>(`/api/ai/accounts/${provider}/login`)); } catch (e) { setMsg({ kind: 'error', text: e }); }
   };
   const conectado = (quem: string | null | undefined, modelo: string | null | undefined) => {
     const frases = [
@@ -90,7 +94,7 @@ export function AiAccounts({ onChanged, pitch }: { onChanged?: () => void; pitch
         setLogin(null);
         if (r.status === 'approved') conectado(r.email, r.starterModel);
         else setMsg({ kind: 'error', text: r.error ?? t('configuracoes.contas.loginNaoConcluido', { status: r.status }) });
-      } catch (e) { if (!stop) { setLogin(null); setMsg({ kind: 'error', text: errMsg(e) }); } }
+      } catch (e) { if (!stop) { setLogin(null); setMsg({ kind: 'error', text: e }); } }
     };
     const timer = window.setTimeout(poll, login.pollSeconds * 1000);
     return () => { stop = true; clearTimeout(timer); };
@@ -103,10 +107,10 @@ export function AiAccounts({ onChanged, pitch }: { onChanged?: () => void; pitch
     return () => clearTimeout(timer);
   }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
   const disconnect = async (provider: string) => {
-    try { await api.del(`/api/ai/accounts/${provider}`); status.reload(); emitLocal('ai.changed'); onChanged?.(); } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); }
+    try { await api.del(`/api/ai/accounts/${provider}`); status.reload(); emitLocal('ai.changed'); onChanged?.(); } catch (e) { setMsg({ kind: 'error', text: e }); }
   };
 
-  if (!s) return <Loading error={status.error} />;
+  if (!s) return status.error ? <ErroCartao titulo={t('configuracoes.erro.carregar')} erro={status.error} onTentarDeNovo={status.reload} /> : <Loading />;
   if (!s.available && s.motor) return <AcordandoIa desde={desde.current} erro={s.motor.error} renovando={s.motor.state === 'renovando'} onRetry={() => { desde.current = Date.now(); status.reload(); }} />;
   const nous = s.accounts.find((a) => a.id === RECOMMENDED);
   const others = s.accounts.filter((a) => a.id !== RECOMMENDED);
@@ -122,7 +126,7 @@ export function AiAccounts({ onChanged, pitch }: { onChanged?: () => void; pitch
   );
   return (
     <>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      <AvisoDaTela msg={msg} titulo={t('configuracoes.erro.conta')} onFechar={() => setMsg(null)} />
       {s.executor === 'simulated' && <p className="hint warn">{t('configuracoes.contas.instalacaoSemContas')}</p>}
       {!s.available && <p className="hint">{t('configuracoes.contas.indisponivel')}</p>}
       {nous && (
@@ -133,7 +137,7 @@ export function AiAccounts({ onChanged, pitch }: { onChanged?: () => void; pitch
               <h4>{t('configuracoes.contas.assinatura', { nome: nous.name })}</h4>
               <p>{t('configuracoes.contas.nousExperiencia')}</p>
             </div>
-            {nous.connected && <span className="badge badge--ok">{t('configuracoes.comum.conectada')}</span>}
+            {nous.connected && <Estado e="conectado" />}
           </header>
           {nous.connected
             ? <div className="row"><span className="ok-inline"><Icon name="check" size={14} /> {t('configuracoes.contas.nousConectada')}</span><span className="grow" /><button className="btn btn--sm btn--ghost" onClick={() => disconnect(nous.id)}>{t('configuracoes.comum.desconectar')}</button></div>
@@ -153,7 +157,7 @@ export function AiAccounts({ onChanged, pitch }: { onChanged?: () => void; pitch
                   <b>{a.name}</b>
                   <small>{a.id === 'openai-codex' ? t('configuracoes.contas.chatgpt') : a.about}</small>
                 </div>
-                <span className={`badge ${a.connected ? 'badge--ok' : ''}`}>{a.connected ? t('configuracoes.comum.conectada') : a.detail}</span>
+                {a.connected ? <Estado e={estadoDaConta(true)} /> : <span className="muted small" title={a.detail}><Estado e={estadoDaConta(false)} /></span>}
                 {a.connected
                   ? <button className="btn btn--sm btn--ghost" onClick={() => disconnect(a.id)}>{t('configuracoes.comum.desconectar')}</button>
                   : login?.provider !== a.id && <button className="btn btn--sm" disabled={!s.available || !!login} onClick={() => start(a.id)}>{t('configuracoes.comum.conectar')}</button>}
@@ -215,7 +219,7 @@ function ChavePropria({ byok, custom, onDone, onRemoved }: {
   const [url, setUrl] = useState('');
   const [nome, setNome] = useState('');
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const ligados = byok.filter((b) => b.connected);
   const q = busca.trim().toLowerCase();
   // sem busca, os da China ficam no grupo deles (abaixo, ou no alto em chinês); com busca, aparecem na lista como os outros
@@ -235,11 +239,11 @@ function ChavePropria({ byok, custom, onDone, onRemoved }: {
         ? await api.put<{ starterModel: string | null }>(`/api/ai/byok/${escolha.id}`, { key: chave })
         : await api.post<{ starterModel: string | null }>('/api/ai/byok-custom', { kind: escolha.tipo, baseUrl: url.trim(), ...(nome.trim() ? { name: nome.trim() } : {}), ...(chave.trim() ? { key: chave.trim() } : {}) });
       escolher(null); setBusca(''); onDone(r.starterModel);
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   const remover = async (caminho: string) => {
     setBusy(true); setErr(null);
-    try { await api.del(caminho); onRemoved(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await api.del(caminho); onRemoved(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   const pronto = escolha?.tipo === 'chave' ? chave.trim().length >= 8 : url.trim().startsWith('http');
   const conectados = [
@@ -255,7 +259,7 @@ function ChavePropria({ byok, custom, onDone, onRemoved }: {
           <div className="ai-alt__main">
             <BrandLogo kind={x.k} name={x.nome} size={26} />
             <div className="ai-alt__txt"><b>{x.nome}</b><small>{x.det}</small></div>
-            <span className="badge badge--ok">{t('configuracoes.comum.conectada')}</span>
+            <Estado e="conectado" />
             <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void remover(x.del)}>{t('configuracoes.comum.desconectar')}</button>
           </div>
         </div>
@@ -301,7 +305,7 @@ function ChavePropria({ byok, custom, onDone, onRemoved }: {
               <input id="byok-chave" className="input" type="password" autoComplete="off" spellCheck={false} value={chave} onChange={(e) => setChave(e.target.value)} />
             </>
           )}
-          {err && <p className="error" role="alert">{err}</p>}
+          {err != null && <ErroCartao titulo={t('configuracoes.erro.conectar')} erro={err} />}
           <div className="row">
             <button className="btn btn--sm btn--primary" disabled={busy || !pronto}>{busy ? t('configuracoes.comum.conferindo') : t('configuracoes.comum.conectar')}</button>
             <button type="button" className="btn btn--sm btn--ghost" onClick={() => escolher(null)}>{t('configuracoes.comum.cancelar')}</button>
@@ -309,7 +313,7 @@ function ChavePropria({ byok, custom, onDone, onRemoved }: {
           <p className="muted small">{escolha.tipo === 'chave' ? t('configuracoes.byok.notaChave') : t('configuracoes.byok.notaEndereco')}</p>
         </form>
       )}
-      {err && !escolha && <p className="error" role="alert">{err}</p>}
+      {err != null && !escolha && <ErroCartao titulo={t('configuracoes.erro.conectar')} erro={err} />}
     </div>
   );
 }

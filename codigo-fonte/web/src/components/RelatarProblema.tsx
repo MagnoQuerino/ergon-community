@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../i18n/index.ts';
 import { ApiError, api } from '../lib/api.ts';
+import { ErroCartao } from './ErroCartao.tsx';
 import {
   CATEGORIAS, DADOS_TECNICOS, FORM_VAZIO, LIMITES, ROTULO_CATEGORIA, falhaDoEnvio, faltaNoRelato, pedidoDoRelato, sistemaDoNavegador, textoDoRelato,
   type Categoria, type FormRelato,
@@ -19,7 +20,7 @@ export function RelatarProblema({ categoria, tipo, ponte }: { categoria: Categor
   const [form, setForm] = useState<FormRelato>({ ...FORM_VAZIO, categoria: fixa || categoria });
   const [fase, setFase] = useState<Fase>({ f: 'form' });
   const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<unknown>(null);
   const [copia, setCopia] = useState<'copiado' | 'falhou' | null>(null);
   const [disponivel, setDisponivel] = useState<boolean | null>(null);
   useEffect(() => { api.get<{ disponivel: boolean }>('/api/relatos').then((r) => setDisponivel(r.disponivel)).catch(() => {}); }, []);
@@ -73,7 +74,7 @@ export function RelatarProblema({ categoria, tipo, ponte }: { categoria: Categor
           {(erro || disponivel === false) && <button className="btn btn--ghost" onClick={() => void copiar(texto)}>{t('ajuda.relato.copiar')}</button>}
         </div>
         {disponivel === false && <p className="hint">{t('ajuda.relato.indisponivel')}</p>}
-        {erro && <p className="error" role="alert">{erro}</p>}
+        {erro != null && <ErroCartao titulo={t('ajuda.erro.relato')} erro={erro} />}
         {copia && <p className="hint" role="status">{t(copia === 'copiado' ? 'ajuda.relato.copiado' : 'ajuda.relato.naoCopiou')}</p>}
       </div>
     );
@@ -107,7 +108,7 @@ export function RelatarProblema({ categoria, tipo, ponte }: { categoria: Categor
         {falta && <span className="hint">{t(falta)}</span>}
       </div>
       {disponivel === false && <p className="hint">{t('ajuda.relato.indisponivel')}</p>}
-      {erro && <p className="error" role="alert">{erro}</p>}
+      {erro != null && <ErroCartao titulo={t('ajuda.erro.relato')} erro={erro} />}
     </div>
   );
 }

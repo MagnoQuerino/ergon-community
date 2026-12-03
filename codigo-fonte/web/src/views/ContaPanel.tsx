@@ -6,7 +6,7 @@ import { PrivacidadeDpdp } from '../components/AvisoDpdp.tsx';
 import { PastaDeDownloads } from '../components/AvisoDeDownload.tsx';
 import { SeletorIdioma } from '../components/SeletorIdioma.tsx';
 import { t as tr, tn, useT } from '../i18n/index.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { Icon } from '../components/Icon.tsx';
 import { EscolherExecutor } from '../components/Comandos.tsx';
@@ -14,6 +14,8 @@ import { guardarLerInteira, lerInteira } from '../lib/fala.ts';
 import { WsCard } from '../components/WsCard.tsx';
 import { filtrarWorkspaces, mostraBuscaWs } from '../lib/busca-ws.ts';
 import type { AppState, Me } from '../lib/types.ts';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { AvisoDaTela, type Aviso } from '../components/AvisoDaTela.tsx';
 
 const LADO = 256;
 // i18n-ok: o nome do personagem não se traduz (é o mesmo nas duas línguas); a frase em volta vem do dicionário
@@ -38,17 +40,17 @@ export function MinhaContaPanel({ me, onChanged }: { me: Me; onChanged: () => vo
   const t = useT();
   const arquivo = useRef<HTMLInputElement>(null);
   const [nome, setNome] = useState(me.user.displayName);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   const [busy, setBusy] = useState(false);
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true); setMsg(null);
-    try { await fn(); setMsg({ kind: 'ok', text: ok }); onChanged(); } catch (e) { setMsg({ kind: 'error', text: errMsg(e) }); } finally { setBusy(false); }
+    try { await fn(); setMsg({ kind: 'ok', text: ok }); onChanged(); } catch (e) { setMsg({ kind: 'error', text: e }); } finally { setBusy(false); }
   };
   const foto = (f: File | undefined) => f && act(async () => api.put('/api/me/avatar', { image: await reduzir(f) }), t('conta.minha.fotoAtualizada'));
   return (
-    <section className="card">
+    <section className="card" id="cfg-minha-conta">
       <h3>{t('conta.minha.titulo')}</h3>
-      {msg && <p className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      <AvisoDaTela msg={msg} titulo={t('conta.erro.salvar')} onFechar={() => setMsg(null)} />
       <div className="conta__foto">
         <Avatar me={me} size={88} />
         <div className="conta__foto-acts">
@@ -101,8 +103,8 @@ function MeusPapeis() {
   const t = useT();
   type Papel = 'revisor' | 'checador' | 'repetidor';
   const r = useResource<Record<Papel, { id: string; nome: string } | null>>('/api/meus-papeis', []);
-  const [err, setErr] = useState<string | null>(null);
-  const mudar = async (papel: Papel, id: string | null) => { setErr(null); try { await api.put('/api/meus-papeis', { [papel]: id }); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const [err, setErr] = useState<unknown>(null);
+  const mudar = async (papel: Papel, id: string | null) => { setErr(null); try { await api.put('/api/meus-papeis', { [papel]: id }); r.reload(); } catch (e) { setErr(e); } };
   return (
     <div className="conta__dados">
       <h4>{t('conta.papeis.titulo')}</h4>
@@ -113,7 +115,7 @@ function MeusPapeis() {
           <EscolherExecutor valor={r.data?.[p]?.id ?? null} nomeAtual={r.data?.[p]?.nome ?? null} onMudar={(id) => void mudar(p, id)} />
         </div>
       ))}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
     </div>
   );
 }
@@ -122,9 +124,9 @@ function MeusPapeis() {
 function NpcToggle({ dona }: { dona: boolean }) {
   const t = useT();
   const s = useResource<{ npc: boolean }>('/api/city/settings', ['city.changed']);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const on = s.data?.npc !== false;
-  const set = async (v: boolean) => { setErr(null); try { await api.put('/api/city/settings', { npc: v }); s.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const set = async (v: boolean) => { setErr(null); try { await api.put('/api/city/settings', { npc: v }); s.reload(); } catch (e) { setErr(e); } };
   // cosmético: uma linha miúda no canto do cartão (a explicação fica na dica)
   return (
     <div className="ws-npc">
@@ -132,7 +134,7 @@ function NpcToggle({ dona }: { dona: boolean }) {
         <input type="checkbox" checked={on} disabled={!dona || !s.data} aria-label={t('conta.npc.aria', { nome: NPC })} onChange={(e) => void set(e.target.checked)} />
         {t('conta.npc.exibir', { nome: NPC })}
       </label>
-      {err && <p className="error small" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
     </div>
   );
 }
@@ -149,7 +151,7 @@ function SeusWorkspaces() {
   const [nome, setNome] = useState('');
   const [confirmar, setConfirmar] = useState<WsResumo | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [criando, setCriando] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
   const ligadosWorld = world.data?.link?.boundWorkspaceIds ?? (world.data?.link?.boundWorkspaceId ? [world.data.link.boundWorkspaceId] : []);
@@ -158,24 +160,24 @@ function SeusWorkspaces() {
   const criar = async () => {
     if (!criando?.trim()) return;
     setBusy(true); setErr(null);
-    try { await api.post('/api/workspaces', { name: criando }); window.location.reload(); } catch (e) { setErr(errMsg(e)); setBusy(false); }
+    try { await api.post('/api/workspaces', { name: criando }); window.location.reload(); } catch (e) { setErr(e); setBusy(false); }
   };
   const comWorld = !!world.data?.configured && !!world.data.link;
   const novo = nome.trim().replace(/\s+/g, ' ');
   const abrir = async (w: WsResumo) => {
     setBusy(true); setErr(null);
-    try { await api.post('/api/session/workspace', { workspaceId: w.id }); window.location.reload(); } catch (e) { setErr(errMsg(e)); setBusy(false); }
+    try { await api.post('/api/session/workspace', { workspaceId: w.id }); window.location.reload(); } catch (e) { setErr(e); setBusy(false); }
   };
   const salvar = async (w: WsResumo) => {
     setBusy(true); setErr(null);
     try { await api.patch(`/api/workspaces/${w.id}`, { name: novo }); if (w.current) { window.location.reload(); return; } setEditando(null); setConfirmar(null); res.reload(); }
-    catch (e) { setErr(errMsg(e)); setConfirmar(null); } finally { setBusy(false); }
+    catch (e) { setErr(e); setConfirmar(null); } finally { setBusy(false); }
   };
   return (
-    <section className="card">
+    <section className="card" id="cfg-workspaces">
       <h3>{t('conta.ws.todos')}</h3>
       <p className="muted small">{t('conta.ws.todosTexto')}</p>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
       {comBusca && (
         <label className="help__search ws-busca ws-busca--cartoes"><Icon name="search" size={15} />
           <input type="search" value={busca} placeholder={t('geral.ws.buscar')} aria-label={t('geral.ws.buscarAria')} onChange={(e) => setBusca(e.target.value)} />
@@ -239,7 +241,7 @@ export function WorkspaceConfigPanel({ state, me }: { state: AppState; me: Me })
   const atual = state.workspace;
   const dona = me.workspaces.find((w) => w.id === atual.id)?.role === 'owner';
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // excluir: de vez, digitando o nome; nunca o último
   const [excluir, setExcluir] = useState(false);
   const [digitado, setDigitado] = useState('');
@@ -247,7 +249,7 @@ export function WorkspaceConfigPanel({ state, me }: { state: AppState; me: Me })
   const apagar = async () => {
     setBusy(true); setErr(null);
     try { await api.del(`/api/workspaces/${atual.id}`, { confirmName: digitado }); window.location.reload(); }
-    catch (e) { setErr(errMsg(e)); setBusy(false); setExcluir(false); }
+    catch (e) { setErr(e); setBusy(false); setExcluir(false); }
   };
   return (
     <>
@@ -255,7 +257,7 @@ export function WorkspaceConfigPanel({ state, me }: { state: AppState; me: Me })
       <section className="card">
         <h3>{t('conta.ws.este', { nome: atual.name })}</h3>
         <p className="muted small">{t('conta.ws.explica')}</p>
-        {err && <p className="error" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conta.erro.salvar')} erro={err} />}
         {!dona && <p className="muted small">{t('conta.ws.soDona')}</p>}
         {dona && (
           <div className="ws-perigo">
