@@ -521,7 +521,8 @@ export class Gestao {
       if (a.id === 'tarefa.trabalhar' && typeof naHora.id === 'string') this.d.herdar?.(run, naHora.id);
       // comentar num card: a rota vale com a sessão da pessoa, e quem assina o comentário é o agente que pediu
       const antesDasFerramentas = ferramentasLivres ? this.ferramentasDe(run.workspace_id, naHora) : null;
-      const r = await this.executarRota(a.id === 'tarefa.comentar' ? { ...ctx, agenteId: run.agent_id } : ferramentasLivres ? { ...ctx, ferramentasPeloCoordenador: true } : ctx, a, m.url, m.corpo);
+      const sozinho = { ...ctx, peloRun: run.id };
+      const r = await this.executarRota(a.id === 'tarefa.comentar' ? { ...sozinho, agenteId: run.agent_id } : ferramentasLivres ? { ...sozinho, ferramentasPeloCoordenador: true } : sozinho, a, m.url, m.corpo);
       if (r.ok && antesDasFerramentas) this.avisarFerramentas(run, agente, antesDasFerramentas, this.ferramentasDe(run.workspace_id, naHora));
       const criado = a.id === 'tarefa.criar' && r.ok ? (r.json as { id?: unknown } | null)?.id : undefined;
       if (typeof criado === 'string') this.d.herdar?.(run, criado);

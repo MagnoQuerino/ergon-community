@@ -25,6 +25,8 @@ export interface AuthContext {
   authAt: number;
   /** rc.51 (Livre ampliado): o coordenador dá ou tira ferramentas no nível Livre, a pedido da pessoa (gestao.ts) */
   ferramentasPeloCoordenador?: boolean;
+  /** rc.51 (§1.2): o trabalho (run) que fez esta mudança sozinho, pela gestão, sem cartão: a tela da rotina mostra e desfaz */
+  peloRun?: string;
   /**
    * Só na gestão pelo coordenador (gestao.ts, bilhete de uso único): o agente que pediu a ação. As rotas continuam valendo
    * com a sessão da pessoa; quem assina o que tem autor (um comentário num card) é o agente.

@@ -1,6 +1,6 @@
 import fastifyCookie from '@fastify/cookie';
 import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
-import { antesDaRota, historico as historicoDesfazer, marcar as marcarDesfazer, proximo as proximoDesfazer, registrar as registrarDesfazer, type Pendente } from './services/desfazer.ts';
+import { antesDaRota, feitoSozinho, historico as historicoDesfazer, marcar as marcarDesfazer, porId as passoPorId, proximo as proximoDesfazer, registrar as registrarDesfazer, type Passo, type Pendente } from './services/desfazer.ts';
 import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
 import { ESCOPOS as ESCOPOS_PONTE, FACES as FACES_PONTE, Pontes, type EscopoPonte, type Face as FacePonte } from './services/ponte/nucleo.ts';
 import { acordarNoCorpo, servidorDaPonte } from './services/ponte/servidor.ts';
@@ -1144,7 +1144,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // rc.50 (item 8): a pilha do Ctrl+Z (services/desfazer.ts): antes da rota, o valor de agora; se ela deu certo, entra
   app.addHook('preHandler', async (req) => {
     if (!req.auth || req.headers['x-ergon-desfazendo'] || req.method !== 'PATCH') return;
-    const p = antesDaRota(db, req.auth.workspaceId, req.method, req.routeOptions.url ?? '', req.url, (req.params ?? {}) as Record<string, string>, req.body);
+    const p = antesDaRota(db, req.auth.workspaceId, req.method, req.routeOptions.url ?? '', req.url, (req.params ?? {}) as Record<string, string>, req.body, req.auth.peloRun);
     if (p) (req as unknown as { desfazivel?: Pendente }).desfazivel = p;
   });
   app.addHook('onResponse', async (req, reply) => {
@@ -2097,9 +2097,9 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   });
 
   // rc.50 (item 8): desfazer e refazer (Ctrl+Z e Ctrl+Shift+Z fora de um campo; Alt+Z mostra a lista)
-  const passo = async (req: FastifyRequest, sentido: 'desfazer' | 'refazer') => {
+  const passo = async (req: FastifyRequest, sentido: 'desfazer' | 'refazer', escolhido?: (a: AuthContext) => Passo | null) => {
     const a = auth(req);
-    const x = proximoDesfazer(db, a.workspaceId, a.userId, sentido);
+    const x = escolhido ? escolhido(a) : proximoDesfazer(db, a.workspaceId, a.userId, sentido);
     if (!x) return { nada: true };
     const t = bilhetes.emitir(a);
     try {
@@ -2117,6 +2117,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.post('/api/desfazer', async (req) => passo(req, 'desfazer'));
   app.post('/api/refazer', async (req) => passo(req, 'refazer'));
   app.get('/api/desfazer', async (req) => { const a = auth(req); return historicoDesfazer(db, a.workspaceId, a.userId); });
+  // rc.51 (§1.2): o Desfazer de uma linha da execução da rotina (um passo escolhido, só da própria pessoa)
+  app.post('/api/desfazer/:id', { schema: { params: idParams('dfz') } }, async (req) => {
+    const pid = (req.params as { id: string }).id;
+    const r = await passo(req, 'desfazer', (a) => passoPorId(db, a.workspaceId, a.userId, pid));
+    if ('nada' in r) throw new HttpError(404, 'not_found', 'Esta ação não dá mais para desfazer.');
+    return r;
+  });
 
   // Propostas da coordenação ----------------------------------------------------------------------------------
   /**
@@ -2468,7 +2475,14 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const qy = req.query as { routineId?: string; limit?: string };
     return routines.history(auth(req).workspaceId, { routineId: qy.routineId, limit: qy.limit ? Number(qy.limit) : 50 });
   });
-  app.get('/api/routine-runs/:id', { schema: { params: idParams('rrn') } }, async (req) => routines.runDetail(auth(req).workspaceId, (req.params as { id: string }).id));
+  app.get('/api/routine-runs/:id', { schema: { params: idParams('rrn') } }, async (req) => {
+    const a = auth(req);
+    const d = routines.runDetail(a.workspaceId, (req.params as { id: string }).id);
+    // rc.51 (Livre ampliado, §1.2): o que esta execução fez sozinha, com Desfazer onde houver
+    const run = d.run_id ? db.get<{ agent_id: string | null; created_at: string; finished_at: string | null }>('SELECT agent_id, created_at, finished_at FROM runs WHERE id = ? AND workspace_id = ?', d.run_id, a.workspaceId) : undefined;
+    const sozinha = run && d.run_id ? feitoSozinho(db, a.workspaceId, d.run_id, run.agent_id, run.created_at, run.finished_at ? new Date(Date.parse(run.finished_at) + 60_000).toISOString() : null, a.userId) : [];
+    return { ...d, sozinha };
+  });
 
   // Andamento automático da equipe (fila do quadro; ligado por padrão, você pode desligar) ------------------------
   app.put('/api/team/autorun', {

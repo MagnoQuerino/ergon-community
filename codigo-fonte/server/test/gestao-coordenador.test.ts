@@ -370,5 +370,27 @@ describe('rc.50 (item 3): nível livre na gestão', () => {
     assert.equal((await executar(sessao, 'setor.criar', { name: 'Contábil' })).status, 'aguardando_confirmacao');
     assert.equal((await req(h, 'PUT', '/api/aprovacoes/nivel', s, { nivel: 'qualquer' })).status, 400);
   });
+  test('rc.51 §1.2: a execução da rotina mostra o que fez sozinha, com Desfazer onde houver (só de quem pode)', async () => {
+    gravarNivel(h.db, s.workspaceId, 'livre');
+    const { sessao, run } = await conversar(coord);
+    const criado = await executar(sessao, 'tarefa.criar', { title: 'Conferir notas' });
+    assert.equal(criado.status, 'feita', criado.texto);
+    const card = (JSON.parse(criado.texto) as { id: string }).id;
+    const editado = await executar(sessao, 'tarefa.editar', { id: card, title: 'Conferir notas de novembro' });
+    assert.equal(editado.status, 'feita', editado.texto);
+    const rotina = (await req(h, 'POST', '/api/routines', s, { template: 'briefing-diario' })).json.id as string;
+    const rr = `rrn_${'a'.repeat(32)}`;
+    h.db.run(`INSERT INTO routine_runs (id, workspace_id, routine_id, version, trigger, idempotency_key, status, run_id, created_at, started_at, finished_at)
+              VALUES (?, ?, ?, 1, 'schedule', 'k-sozinha', 'succeeded', ?, ?, ?, ?)`, rr, s.workspaceId, rotina, run, new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
+    const ver = async () => (await req(h, 'GET', `/api/routine-runs/${rr}`, s)).json.sozinha as Array<{ texto: string; tipo: string; desfazer: { id: string; estado: string; podeDesfazer: boolean } | null }>;
+    const lista = await ver();
+    assert.deepEqual(lista.map((x) => [x.tipo, x.texto, !!x.desfazer]), [['gestao', 'Criar um card', false], ['gestao', lista[1].texto, true]]);
+    assert.match(lista[1].texto, /^Editar ou mover um card/);
+    assert.equal(lista[1].desfazer!.podeDesfazer, true);
+    assert.equal((await req(h, 'POST', `/api/desfazer/${lista[1].desfazer!.id}`, s)).status, 200);
+    assert.equal(h.db.get<{ title: string }>('SELECT title FROM tasks WHERE id = ?', card)!.title, 'Conferir notas');
+    assert.equal((await ver())[1].desfazer!.estado, 'desfeito');
+    assert.equal((await req(h, 'POST', `/api/desfazer/${lista[1].desfazer!.id}`, s)).status, 404, 'uma vez só');
+  });
 });
 

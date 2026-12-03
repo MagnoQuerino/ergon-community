@@ -319,6 +319,9 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--navy); }
 .work .row { gap: 8px; margin: 6px 0; }
 .work__result { margin-top: 8px; font-size: 13px; }
 .work__result p { margin: 4px 0; }
+.rt-sozinha ul { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.rt-sozinha li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.rt-sozinha__desfeito { text-decoration: line-through; color: var(--muted); }
 .rt-checks { margin: 8px 0; font-size: 13px; }
 .rt-checks p { margin: 4px 0; }
 .crit { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 3px; font-size: 12.5px; }

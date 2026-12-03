@@ -216,6 +216,9 @@ const rotinas: Traducao<typeof pt> = {
 
   // ——— o detalhe de uma execução ———
   'detalhe.semResultado': 'No result.',
+  'detalhe.sozinha': 'Done on its own',
+  'detalhe.desfazer': 'Undo',
+  'detalhe.desfeito': 'Undone',
   'detalhe.abrirConversa': 'Open the chat',
   'detalhe.semConferencia': 'not checked',
   'detalhe.provaAria': 'What this check proves',

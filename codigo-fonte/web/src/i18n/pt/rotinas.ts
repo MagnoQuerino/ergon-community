@@ -217,6 +217,9 @@ const rotinas = {
 
   // ——— o detalhe de uma execução: o que a conferência prova ———
   'detalhe.semResultado': 'Sem resultado.',
+  'detalhe.sozinha': 'Feito sozinha',
+  'detalhe.desfazer': 'Desfazer',
+  'detalhe.desfeito': 'Desfeito',
   'detalhe.abrirConversa': 'Abrir a conversa',
   'detalhe.semConferencia': 'sem conferência',
   'detalhe.provaAria': 'O que esta conferência prova',

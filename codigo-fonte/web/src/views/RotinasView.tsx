@@ -712,6 +712,7 @@ function RunDetail({ id, onOpenAgent, agentId }: { id: string; onOpenAgent: Open
           {x.checks.warnings.map((w) => <p key={w} className="warn small">{w}</p>)}
         </div>
       )}
+      {!!x.sozinha?.length && <FeitoSozinha itens={x.sozinha} />}
       {x.params && <RunInputLine raw={x.params} />}
       {x.facts && (
         <details className="rt-evidence">
@@ -719,6 +720,34 @@ function RunDetail({ id, onOpenAgent, agentId }: { id: string; onOpenAgent: Open
           <pre>{x.facts}</pre>
         </details>
       )}
+    </div>
+  );
+}
+
+/** rc.51 (Livre ampliado): o que a execução fez sozinha, sem cartão, com Desfazer onde há volta. */
+function FeitoSozinha({ itens }: { itens: NonNullable<RoutineRunDetail['sozinha']> }) {
+  const t = useT();
+  const [err, setErr] = useState<string | null>(null);
+  const [desfeitos, setDesfeitos] = useState<string[]>([]);
+  const desfazer = async (id: string) => {
+    try { await api.post(`/api/desfazer/${id}`, {}); setErr(null); setDesfeitos((d) => [...d, id]); } catch (e) { setErr(errMsg(e)); }
+  };
+  return (
+    <div className="rt-sozinha">
+      <p className="small"><strong>{t('rotinas.detalhe.sozinha')}</strong></p>
+      <ul>
+        {itens.map((i0, n) => { const i = i0.desfazer && desfeitos.includes(i0.desfazer.id) ? { ...i0, desfazer: { ...i0.desfazer, estado: 'desfeito' as const } } : i0; return ( // i18n-ok: código do estado (api)
+          <li key={n}>
+            <Icon name={i.tipo === 'conta' ? 'k-conta' : 'k-tarefa'} size={14} />
+            <span className={i.desfazer?.estado === 'desfeito' ? 'rt-sozinha__desfeito' : ''}>{i.texto}</span>
+            <span className="muted small">{fmtData(i.em, { hour: '2-digit', minute: '2-digit' })}</span>
+            {i.desfazer?.estado === 'desfeito'
+              ? <span className="muted small">{t('rotinas.detalhe.desfeito')}</span>
+              : i.desfazer?.podeDesfazer ? <button className="btn btn--sm btn--ghost" onClick={() => void desfazer(i.desfazer!.id)}><Icon name="undo" size={13} /> {t('rotinas.detalhe.desfazer')}</button> : null}
+          </li>
+        ); })}
+      </ul>
+      {err && <p className="error small" role="alert">{err}</p>}
     </div>
   );
 }

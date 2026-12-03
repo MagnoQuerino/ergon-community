@@ -410,6 +410,8 @@ export interface RoutineRunDetail extends RoutineRun {
   checks: { verdict: RoutineRun['verdict']; criteria: Array<{ id: string; label: string; ok: boolean; detail?: string }>; reads: RoutineSourceRead[]; warnings: string[]; panel: string; levels: EvidenceLevels | null } | null;
   /** o pedido desta execução (texto e arquivos) */
   params: string | null;
+  /** rc.51 (Livre ampliado): o que esta execução fez sozinha, sem cartão; Desfazer onde houver volta */
+  sozinha?: Array<{ em: string; texto: string; tipo: 'gestao' | 'conta'; desfazer: { id: string; estado: 'feito' | 'desfeito'; podeDesfazer: boolean } | null }>;
 }
 export interface RoutineSetupState {
   routine: Routine;
