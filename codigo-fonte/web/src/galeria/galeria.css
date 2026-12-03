@@ -18,3 +18,4 @@ html, body, #root { height: auto; }
 .gal .chat__msgs { overflow: visible; }
 .gal__pecas { display: grid; gap: 12px; }
 .gal__peca > h4 { margin: 0 0 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.gal__painel { position: relative; height: 260px; } .gal__painel .painel-detalhes { position: absolute; width: 100%; box-shadow: none; border: 1px solid var(--line); }

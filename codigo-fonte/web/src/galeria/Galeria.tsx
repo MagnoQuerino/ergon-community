@@ -6,6 +6,13 @@ import { BotoesPrazo, BotoesRegra } from '../components/CartaoRegra.tsx';
 import { Selo } from '../components/Selo.tsx';
 import { ACAO, FILEIRA } from '../lib/cartoes-acoes.ts';
 import { AGENTE, CARDS } from './simular.ts';
+import { Estado } from '../components/Estado.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import { LinhaEvento } from '../components/LinhaEvento.tsx';
+import { PainelDetalhes } from '../components/PainelDetalhes.tsx';
+import { OQueMuda } from '../components/OQueMuda.tsx';
+import { ESTADOS } from '../lib/estados.ts';
+import { compararCampos } from '../lib/o-que-muda.ts';
 
 type Largura = 'larga' | '380';
 const nada = () => { /* a galeria não navega */ };
@@ -64,6 +71,32 @@ export function Galeria({ larguras }: { larguras: Largura[] }) {
           </Peca>
           <Peca nome="selos e estados">
             <div className={FILEIRA}><Selo icone="check" tom="ok">Aplicada</Selo><Selo icone="bell" tom="warn">Com você</Selo><Selo icone="clock">Em andamento</Selo><Selo icone="alert" tom="err">Não deu certo</Selo><Selo icone="x">Recusada</Selo></div>
+          </Peca>
+        </div>
+      )}</Secao>
+      <Secao id="comuns" titulo="Peças comuns (rc.51)" larguras={larguras}>{() => (
+        <div className="gal__pecas">
+          <Peca nome="selos de estado"><div className={FILEIRA} style={{ flexWrap: 'wrap' }}>{ESTADOS.map((e) => <Estado key={e} e={e} />)}</div></Peca>
+          <Peca nome="erro de rede (técnico recolhido)"><ErroCartao titulo="O e-mail não foi enviado" erro={new TypeError('Failed to fetch')} onTentarDeNovo={nada} /></Peca>
+          <Peca nome="erro do servidor (5xx nunca aparece cru)"><ErroCartao titulo="A rotina não foi salva" erro={{ status: 500, code: 'internal', message: 'SQLITE_BUSY: database is locked' }} /></Peca>
+          <Peca nome="linhas de evento">
+            <LinhaEvento tipo="envio" frase="E-mail enviado para Ana" em="2026-12-03T14:05:00Z" acao={{ rotulo: 'Desfazer', onClick: nada }} corpo={<p>Assunto: proposta revisada</p>} />
+            <LinhaEvento tipo="envio" frase="O e-mail para Ana não saiu" falhou em="2026-12-03T14:06:00Z" acao={{ rotulo: 'Tentar de novo', onClick: nada }} />
+            <LinhaEvento tipo="envio" frase="E-mail para Bruno" riscado em="2026-12-03T14:07:00Z" />
+          </Peca>
+          <Peca nome="o que muda">
+            <OQueMuda titulo="Rotina: relatório semanal" linhas={compararCampos(
+              { quando: 'segunda, 9h', para: ['Ana'], formato: 'PDF', nota: 'curta' },
+              { quando: 'segunda, 8h', para: ['Ana', 'Bruno'], formato: 'PDF', anexo: 'planilha' },
+              { quando: 'Quando', para: 'Para', formato: 'Formato', nota: 'Nota', anexo: 'Anexo' })} />
+          </Peca>
+          <Peca nome="painel de detalhes">
+            <div className="gal__painel"><PainelDetalhes titulo="Relatório semanal" onFechar={nada} abas={[
+              { id: 'entrega', rotulo: 'Entrega', conteudo: <><Estado e="voce" /><p>Falta você aprovar o envio.</p></> },
+              { id: 'conversa', rotulo: 'Conversa', conteudo: <p>…</p> },
+              { id: 'historico', rotulo: 'Histórico', conteudo: <p>…</p> },
+              { id: 'tecnico', rotulo: 'Técnico', conteudo: <pre>run_01</pre> },
+            ]} /></div>
           </Peca>
         </div>
       )}</Secao>

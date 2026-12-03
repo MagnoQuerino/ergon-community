@@ -4257,3 +4257,5 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 .muda--linha .muda__igual { grid-column: 2; }
 .muda--linha .muda__vazio { display: none; }
 @media (max-width: 560px) { .muda__l { grid-template-columns: 1fr; } .muda__l--cab { display: none; } .muda__igual, .muda__antes, .muda__depois { grid-column: auto; } }
+.muda .seg button { font: inherit; font-size: 12.5px; padding: 3px 9px; color: var(--ink); }
+.muda .seg button.is-on { color: var(--marca-sobre); }
