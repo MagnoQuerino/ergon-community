@@ -11,7 +11,7 @@ import tempfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 os.environ.setdefault("HERMES_HOME", tempfile.mkdtemp(prefix="ergon-teste-grau-"))
-sys.path.insert(0, os.environ.get("ERGON_PLUGINS") or os.path.join(AQUI, "..", "plugins"))
+sys.path.insert(0, os.environ.get("ERGON_PLUGINS") or ("/p" if os.path.isdir("/p/ergon_bridge") else os.path.join(AQUI, "..", "plugins")))
 import ergon_bridge as b  # noqa: E402
 
 ok = True

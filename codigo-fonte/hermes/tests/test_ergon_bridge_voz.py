@@ -96,7 +96,7 @@ mod("tools.tts_tool_local", DEFAULT_PIPER_VOICE="en_US-lessac-medium", _get_pipe
 spec = importlib.util.spec_from_file_location("ergon_bridge_teste_voz", os.path.join(PLUGINS, "ergon_bridge", "__init__.py"))
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
-PACOTES = {"piper": True, "edge": True}
+PACOTES = {"piper": True, "edge": True, "kokoro": False}  # o Kokoro, quando a imagem o traz, conta à parte (abaixo)
 CHAMADAS_PIPER = []
 
 
@@ -112,6 +112,7 @@ def falar_piper_falso(texto, saida, cfg, perfil=None):
 bridge._falar_piper = falar_piper_falso
 bridge._piper_instalado = lambda: PACOTES["piper"]
 bridge._edge_instalado = lambda: PACOTES["edge"]
+bridge._kokoro_instalado = lambda: PACOTES["kokoro"]
 
 ok = True
 
@@ -187,7 +188,10 @@ PACOTES["piper"] = False
 check("sem o pacote do Piper na imagem: a voz online", bridge._voz_estado()["falar"] == "edge")
 PACOTES["edge"] = False
 check("sem Piper e sem a voz online: falar indisponível", bridge._voz_estado()["falar"] is None)
-PACOTES.update(piper=True, edge=True)
+PACOTES["kokoro"] = True
+e = bridge._voz_estado()
+check("sem Piper e sem a voz online, com o Kokoro: fala pelo Kokoro, que baixa o modelo no 1º uso", e["falar"] == "kokoro" and e["preparar"]["kokoro"] is True, str(e))
+PACOTES.update(piper=True, edge=True, kokoro=False)
 
 # 3. falar, com a reserva
 r = bridge.voz_falar("Bom dia.")
