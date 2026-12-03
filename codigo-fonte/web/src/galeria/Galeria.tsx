@@ -13,6 +13,7 @@ import { PainelDetalhes } from '../components/PainelDetalhes.tsx';
 import { OQueMuda } from '../components/OQueMuda.tsx';
 import { ESTADOS } from '../lib/estados.ts';
 import { compararCampos } from '../lib/o-que-muda.ts';
+import { GaleriaConexoes, GaleriaRotinas } from './conexoes-rotinas.tsx';
 
 type Largura = 'larga' | '380';
 const nada = () => { /* a galeria não navega */ };
@@ -100,6 +101,8 @@ export function Galeria({ larguras }: { larguras: Largura[] }) {
           </Peca>
         </div>
       )}</Secao>
+      <Secao id="conexoes" titulo="Conexões (rc.51)" larguras={larguras}>{() => <GaleriaConexoes />}</Secao>
+      <Secao id="rotinas" titulo="Rotinas (rc.51)" larguras={larguras}>{() => <GaleriaRotinas />}</Secao>
     </main>
   );
 }

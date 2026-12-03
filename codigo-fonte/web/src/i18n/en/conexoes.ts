@@ -953,6 +953,23 @@ const conexoes: Traducao<typeof pt> = {
   'pastas.montada': "mounted",
   'pastas.aCaminho': "on the way",
   'nuvem.escolher': 'Choose in Connections',
+  'secoes.contas': 'Accounts',
+  'secoes.agentes': 'What the agents can do',
+  'secoes.regras': 'Rules',
+  'secoes.registro': 'Log',
+  'secoes.depoisDeConectar': 'After you connect.',
+  'secoes.registroVazio': 'Nothing here yet.',
+  'secoes.verAtividade': 'See everything in Activity',
+  'secoes.todasRegras': 'All rules',
+  'acoes.ajustar': 'Adjust action by action',
+  'acoes.ajustarN': 'Adjust action by action ({n})',
+  'erro.carregar': "Didn't load",
+  'erro.salvar': 'Not saved',
+  'erro.conectar': "Didn't connect",
+  'erro.desconectar': "Didn't disconnect",
+  'erro.testar': "The test didn't run",
+  'erro.acao': "That didn't work",
+  'erro.conexao': 'The connection has a problem',
 };
 
 export default conexoes;

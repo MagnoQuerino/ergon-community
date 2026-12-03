@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../i18n/index.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { Estado } from './Estado.tsx';
+import { ErroCartao } from './ErroCartao.tsx';
+import { api } from '../lib/api.ts';
 import { EVENTO_PASTA_ESCOLHIDA, PEDIDO_ESCOLHER_PASTA, pastasInDesktopApp } from '../lib/desktop.ts';
 import { useResource } from '../lib/live.ts';
 import { Icon } from './Icon.tsx';
@@ -19,7 +21,7 @@ export function PastasDoComputador() {
   const [caminho, setCaminho] = useState('');
   const [modo, setModo] = useState<'rw' | 'ro'>('rw');
   const [ocupado, setOcupado] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const noApp = pastasInDesktopApp();
   useEffect(() => {
     if (!noApp) return;
@@ -31,11 +33,11 @@ export function PastasDoComputador() {
   const conceder = async () => {
     if (!caminho.trim() || ocupado) return;
     setOcupado('nova'); setErr(null);
-    try { await api.post('/api/pastas', { caminho: caminho.trim(), modo }); setCaminho(''); r.reload(); } catch (e) { setErr(errMsg(e)); } finally { setOcupado(null); }
+    try { await api.post('/api/pastas', { caminho: caminho.trim(), modo }); setCaminho(''); r.reload(); } catch (e) { setErr(e); } finally { setOcupado(null); }
   };
   const revogar = async (id: string) => {
     setOcupado(id); setErr(null);
-    try { await api.del(`/api/pastas/${id}`); r.reload(); } catch (e) { setErr(errMsg(e)); } finally { setOcupado(null); }
+    try { await api.del(`/api/pastas/${id}`); r.reload(); } catch (e) { setErr(e); } finally { setOcupado(null); }
   };
   return (
     <section className="conn-group" id="conn-pastas">
@@ -46,7 +48,7 @@ export function PastasDoComputador() {
             <li key={p.id} className="pastas__item">
               <Icon name="folder" size={16} />
               <span className="pastas__txt"><b>{p.caminho}</b><span className="muted small"> · {p.noMotor} · {p.modo === 'ro' ? t('conexoes.pastas.soLeitura') : t('conexoes.pastas.leituraEscrita')}</span></span>
-              <span className={`badge ${p.montada ? 'badge--ok' : 'badge--warn'}`}>{p.montada ? t('conexoes.pastas.montada') : t('conexoes.pastas.aCaminho')}</span>
+              <Estado e={p.montada ? 'conectado' : 'andamento'} />
               <button type="button" className="btn btn--sm" aria-busy={ocupado === p.id} onClick={() => void revogar(p.id)}>{ocupado === p.id ? t('conexoes.pastas.revogando') : t('conexoes.pastas.revogar')}</button>
             </li>
           ))}
@@ -62,7 +64,7 @@ export function PastasDoComputador() {
         </select>
         <button type="submit" className="btn btn--primary" disabled={!caminho.trim()} aria-busy={ocupado === 'nova'}>{ocupado === 'nova' ? t('conexoes.pastas.concedendo') : t('conexoes.pastas.conceder')}</button>
       </form>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
     </section>
   );
 }

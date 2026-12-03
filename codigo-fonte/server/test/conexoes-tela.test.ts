@@ -266,10 +266,11 @@ describe('textos de tela que prometiam o que o sistema não faz', { skip: !COM_G
     assert.match(tela, /Reconectar do novo jeito/);
     // rc.33: a caixa fica na seção recolhida das ações; o erro aparece junto dela, e a seção abre sozinha com o erro
     const caixa = codigo.indexOf("/> {t('conexoes.soLeitura.rotulo')}</label>"); const lista = codigo.indexOf('<ul className="conn-acoes__lista">', caixa);
-    const erroDoAtalho = codigo.indexOf('{errSoLeitura && <p className="error"', caixa);
+    // rc.51: o erro no modelo comum (ErroCartao), no mesmo lugar
+    const erroDoAtalho = codigo.indexOf('{errSoLeitura != null && <ErroCartao', caixa);
     assert.ok(erroDoAtalho > caixa && erroDoAtalho < lista, 'o erro do "Só leitura" fica junto da caixa, antes da lista');
     assert.match(codigo, /<details className="conn-acoes conn-secao" open=\{!!errSoLeitura \|\| undefined\}>/, 'com o erro, a seção abre');
-    assert.match(tela, /api\.put\(`\/api\/conexoes\/\$\{i\.kind\}\/so-leitura`, \{ on \}\); estado\.reload\(\); \} catch \(e\) \{ setErrSoLeitura\(errMsg\(e\)\)/);
+    assert.match(tela, /api\.put\(`\/api\/conexoes\/\$\{i\.kind\}\/so-leitura`, \{ on \}\); estado\.reload\(\); \} catch \(e\) \{ setErrSoLeitura\(e\)/);
   });
 
   test('Microsoft: a conta e o "Teams como canal" separados; cada etapa com o próximo passo, sem botão apagado esperando', () => {

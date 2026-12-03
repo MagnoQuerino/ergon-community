@@ -4,7 +4,7 @@ import { OutroAplicativo } from '../components/OutroAplicativo.tsx';
 import { CanalDaEquipeWhatsApp } from '../components/CanalDaEquipeWhatsApp.tsx';
 import { contasLigadas, mostraBotao, peloCodigo, telaDoBot, type EstadoBotOficial } from '../lib/botOficial.ts';
 import { Fragment, lazy, Suspense, useEffect, useState, type ChangeEvent, type ComponentType, type ReactNode } from 'react';
-import { ApiError, api, errMsg } from '../lib/api.ts';
+import { ApiError, api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { escolhaConsciente, linhaDoEstado, nomeEscolhido, previaDaConta, problemaDoTeams, soOSeuCodigo, type ContaDoTeams } from '../lib/teams-app.ts';
 import type { ContaDaTela, EtapaConsentimento, Integration } from '../lib/types.ts';
@@ -31,11 +31,19 @@ import { ACAO, FILEIRA } from '../lib/cartoes-acoes.ts';
 import { useEnvioPorItem } from '../lib/envio.ts';
 import { noIdioma } from '../lib/textos-de-app.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
+import { Estado } from '../components/Estado.tsx';
+import { ErroCartao } from '../components/ErroCartao.tsx';
+import type { Estado as CodigoDoEstado } from '../lib/estados.ts';
+import { ICONE_DA_SECAO, estadoDaAcao, estadoDaConexao, estadoDoCanal, registroDoApp, regraSemAprovacao, regrasDoApp, type LinhaDoRegistro, type SecaoDoApp } from '../lib/conexoes-secoes.ts';
 
-/** O selo de cada estado: a chave do texto (traduzida na hora de mostrar) e a classe. */
-const STATE: Record<Integration['state'], [`conexoes.estado.${Integration['state']}`, string]> = {
-  off: ['conexoes.estado.off', ''], pending: ['conexoes.estado.pending', 'badge--warn'], connected: ['conexoes.estado.connected', 'badge--ok'], error: ['conexoes.estado.error', 'badge--err'],
-};
+/**
+ * O selo de um bloco ou cartão (rc.51): a palavra do dicionário de estados (lib/estados.ts); o que não é estado ("em breve",
+ * ainda chegando) fica no selo apagado, com o texto.
+ */
+export type SeloDoBloco = { e: CodigoDoEstado } | { texto: string };
+function SeloDe({ s }: { s: SeloDoBloco }) {
+  return 'e' in s ? <Estado e={s.e} /> : <span className="badge badge--soon">{s.texto}</span>;
+}
 
 /** Os aplicativos conectados por token ou chave, por tipo (o título e o texto são chaves do dicionário). */
 type Secao = 'tarefas' | 'conversas' | 'vendas' | 'documentos' | 'financeiro';
@@ -47,21 +55,21 @@ const SECOES: Array<{ titulo: `conexoes.secao.${Secao}.titulo`; texto: `conexoes
   { titulo: 'conexoes.secao.financeiro.titulo', grupos: ['financeiro'], texto: 'conexoes.secao.financeiro.texto' },
 ];
 
-const badgeOf = (i: Integration): [string, string] => {
-  const [chave, cls] = i.auth === 'soon' ? ['conexoes.estado.soon' as const, 'badge--soon'] : STATE[i.state];
-  return [tr(chave), cls];
+const seloDe = (i: Integration): SeloDoBloco => {
+  const e = estadoDaConexao(i);
+  return e ? { e } : { texto: tr('conexoes.estado.soon') };
 };
 
 /** O que os agentes fazem em cada conexão ligada, o ajuste da pessoa e a escolha de liberar tudo (GET /api/conexoes). */
 interface Permissoes { tipos: Record<string, string>; acoes: Record<string, string> }
 /** etapas: só na Microsoft (o que a conta já liberou, etapa por etapa) */
 /** soLeitura: tudo o que escreve está desligado; escreve: a conexão tem alguma ação que escreve (o atalho só aparece aí) */
-interface EstadoConexao { kind: string; faltam: string[]; comErro: string | null; permissoes: Permissoes; acoes: Array<{ id: string; rotulo: string; risco: string }>; soLeitura?: boolean; escreve?: boolean; etapas?: EtapaConsentimento[];
+export interface EstadoConexao { kind: string; faltam: string[]; comErro: string | null; permissoes: Permissoes; acoes: Array<{ id: string; rotulo: string; risco: string }>; soLeitura?: boolean; escreve?: boolean; etapas?: EtapaConsentimento[];
   /** cada conta conectada deste aplicativo, com a escrita dela (rc.29) */
   contas?: Array<{ conta: string; nome: string; principal: boolean; ativa: boolean; soLeitura?: boolean; escreve?: boolean }> }
 interface EstadoConexoes extends EstadoLiberar { liberarTudo: boolean; aprovarDepoisDeLer?: boolean; aprovarDepoisDeLerBarra?: boolean; confirmarOrganizar?: boolean; ligadas: EstadoConexao[] }
 /** O estado de uma conexão; pronto = a resposta já chegou (antes disso, as seções guardam o lugar). */
-interface EstadoDe { eu: EstadoConexao | null; pronto: boolean; reload: () => void }
+export interface EstadoDe { eu: EstadoConexao | null; pronto: boolean; reload: () => void }
 
 /**
  * Conexões, nesta ordem: as contas de IA (o Ergon AI como a melhor escolha), o WhatsApp e as contas Microsoft 365 e Google em
@@ -134,7 +142,7 @@ export function ConexoesView() {
   // Esc (de qualquer lugar da tela) fecha o cartão aberto e devolve o foco ao bloco dele
   const fechar = () => { const k = open; setOpen(null); if (k) window.setTimeout(() => document.getElementById(`tile-${k}`)?.focus(), 0); };
   const blocoDe = (i: Integration, extra?: { detalhes?: ReactNode; topo?: ReactNode }): Bloco => ({
-    kind: i.kind, name: i.name, selo: badgeOf(i), soon: i.auth === 'soon', contas: (i.contas ?? []).filter((c) => c.state === 'connected').length,
+    kind: i.kind, name: i.name, selo: seloDe(i), soon: i.auth === 'soon', contas: (i.contas ?? []).filter((c) => c.state === 'connected').length,
     corpo: () => <Detail i={i} reload={list.reload} estado={estadoDe(i.kind)} onClose={fechar} detalhes={extra?.detalhes} topo={extra?.topo} />,
   });
   const contas: Bloco[] = [
@@ -148,13 +156,13 @@ export function ConexoesView() {
     })] : []),
   ];
   const ligadosTeams = teams.data?.bindings.filter((b) => b.status !== 'revoked').length ?? 0;
-  const seloCanal = (e: EstadoCanal | undefined): [string, string] => (!e ? ['…', ''] : e.ligado ? [t('conexoes.estado.connected'), 'badge--ok'] : !e.disponivel ? [t('conexoes.estado.soon'), 'badge--soon'] : [t('conexoes.estado.off'), '']);
+  const seloCanal = (e: EstadoCanal | undefined): SeloDoBloco => { const x = estadoDoCanal(e); return !e ? { texto: '…' } : x ? { e: x } : { texto: t('conexoes.estado.soon') }; };
   const conversar: Bloco[] = [
     // "equipe-": o Telegram e o Discord também existem como conexão de conta (em Conversas); o bloco daqui é outro
     { kind: 'equipe-teams', logo: 'teams', name: 'Teams', contas: ligadosTeams, soon: teams.data ? !teams.data.available : false,
-      selo: !teams.data ? ['…', ''] : !teams.data.available ? [t('conexoes.estado.indisponivel'), ''] : ligadosTeams ? [t('conexoes.estado.connected'), 'badge--ok'] : [t('conexoes.estado.off'), ''],
+      selo: !teams.data ? { texto: '…' } : !teams.data.available ? { texto: t('conexoes.estado.indisponivel') } : { e: ligadosTeams ? 'conectado' : 'desligado' },
       corpo: () => <TeamsConversa onClose={fechar} /> },
-    ...(['telegram', 'discord'] as const).map((c): Bloco => ({ kind: `equipe-${c}`, logo: c, name: c === 'telegram' ? 'Telegram' : 'Discord', selo: oficiais[c].data?.accounts.some((a) => a.status !== 'revoked') ? [t('conexoes.estado.connected'), 'badge--ok'] : oficiais[c].data?.available && !canais.data?.[c].ligado ? [t('conexoes.estado.off'), ''] : seloCanal(canais.data?.[c]), soon: !!canais.data && !canais.data[c].disponivel && !oficiais[c].data?.available,
+    ...(['telegram', 'discord'] as const).map((c): Bloco => ({ kind: `equipe-${c}`, logo: c, name: c === 'telegram' ? 'Telegram' : 'Discord', selo: oficiais[c].data?.accounts.some((a) => a.status !== 'revoked') ? { e: 'conectado' } : oficiais[c].data?.available && !canais.data?.[c].ligado ? { e: 'desligado' } : seloCanal(canais.data?.[c]), soon: !!canais.data && !canais.data[c].disponivel && !oficiais[c].data?.available,
       corpo: () => (canais.data ? <ConversaPorCanal canal={c} estado={canais.data[c]} reload={canais.reload} onClose={fechar} /> : null) })),
     // rc.45: Feishu/Lark e DingTalk, com o aplicativo interno da própria empresa (sem bot oficial do Ergon); os nomes são marcas
     // i18n-ok: nomes de marca
@@ -176,7 +184,7 @@ export function ConexoesView() {
         <CenaCabecalho tema="conexoes" />
       </header>
       {volta && list.data && <p className="ok" role="status">{textoDaVolta(volta.kind, volta.status, all.find((i) => i.kind === volta.kind)?.state === 'connected')}</p>}
-      {list.error && <p className="error">{list.error}</p>}
+      {list.error && <ErroCartao titulo={t('conexoes.erro.carregar')} erro={list.error} onTentarDeNovo={list.reload} />}
 
       <section className="conn-group conn-group--feature">
         <h3>{t('conexoes.ia.titulo')}</h3>
@@ -239,12 +247,12 @@ export function ConexoesView() {
 }
 
 /** Um bloco da grade: o que se vê fechado (logo, nome, estado, quantas contas) e o cartão que abre ao clicar. */
-interface Bloco { kind: string; /** o logo, quando não é o do kind */ logo?: string; name: string; selo: [string, string]; soon?: boolean; contas?: number; corpo: () => ReactNode }
+export interface Bloco { kind: string; /** o logo, quando não é o do kind */ logo?: string; name: string; selo: SeloDoBloco; soon?: boolean; contas?: number; corpo: () => ReactNode }
 /**
  * A grade de blocos de mesmo tamanho (rc.33): o cartão aberto entra logo depois do bloco, ocupando a linha inteira; os
  * outros blocos completam a linha de cima. Só um aberto por vez (o estado é da tela); o X e o Esc fecham.
  */
-function GradeDeBlocos({ blocos, aberto, abrir }: { blocos: Bloco[]; aberto: string | null; abrir: (k: string | null) => void }) {
+export function GradeDeBlocos({ blocos, aberto, abrir }: { blocos: Bloco[]; aberto: string | null; abrir: (k: string | null) => void }) {
   const t = useT();
   return (
     <div className="conn-tiles">
@@ -254,7 +262,7 @@ function GradeDeBlocos({ blocos, aberto, abrir }: { blocos: Bloco[]; aberto: str
             onClick={() => abrir(aberto === b.kind ? null : b.kind)} aria-expanded={aberto === b.kind} aria-controls={aberto === b.kind ? `conn-${b.kind}` : undefined}>
             <BrandLogo kind={b.logo ?? b.kind} name={b.name} />
             <span className="conn-tile__txt"><b>{b.name}</b>
-              <span className="conn-tile__selos"><span className={`badge ${b.selo[1]}`}>{b.selo[0]}</span>{(b.contas ?? 0) > 1 && <span className="muted small">{t('conexoes.multi.nContas', { n: b.contas! })}</span>}</span>
+              <span className="conn-tile__selos"><SeloDe s={b.selo} />{(b.contas ?? 0) > 1 && <span className="muted small">{t('conexoes.multi.nContas', { n: b.contas! })}</span>}</span>
             </span>
           </button>
           {aberto === b.kind && b.corpo()}
@@ -282,10 +290,9 @@ function ComLinkTarefas({ texto }: { texto: string }) {
   return <>{antes}{depois.length > 0 && <><a href="#tarefas">{palavra}</a>{depois.join(palavra)}</>}</>;
 }
 
-function Detail({ i, reload, estado, onClose, detalhes, topo }: { i: Integration; reload: () => void; estado: EstadoDe; onClose?: () => void;
+export function Detail({ i, reload, estado, onClose, detalhes, topo }: { i: Integration; reload: () => void; estado: EstadoDe; onClose?: () => void;
   /** as letras miúdas do cartão, atrás de "Detalhes"; topo: logo abaixo do cabeçalho (o selo experimental do WhatsApp) */ detalhes?: ReactNode; topo?: ReactNode }) {
   const t = useT();
-  const [label, cls] = badgeOf(i);
   // o teste apontou permissão que falta ("use o botão Autorizar de novo, acima"): o botão aparece, mesmo sem problema gravado
   const [faltouNoTeste, setFaltouNoTeste] = useState(false);
   // conectou de novo (outra credencial ou outro login): vale o próximo teste
@@ -293,43 +300,127 @@ function Detail({ i, reload, estado, onClose, detalhes, topo }: { i: Integration
   const erro = erroDaConexao(i);
   // na Microsoft, escolher a lista depende da leitura: o passo só depois de saber o que a conta liberou (sem trocar de texto na tela)
   const passo = i.state === 'connected' && i.tasks && (i.kind !== 'microsoft' || estado.pronto) ? proximoPassoTarefas(i.kind, estado.eu?.etapas ?? []) : null;
+  const ligada = i.state === 'connected';
+  // rc.51: todo aplicativo abre com as mesmas seções, nesta ordem (lib/conexoes-secoes.ts); antes de conectar, as três
+  // últimas só guardam o lugar
+  const depois = <p className="muted small">{t('conexoes.secoes.depoisDeConectar')}</p>;
   return (
-    <article id={`conn-${i.kind}`} className={`card conn conn-detail ${i.state === 'connected' ? 'feature--on' : ''}`}>
+    <article id={`conn-${i.kind}`} className={`card conn conn-detail ${ligada ? 'feature--on' : ''}`}>
       <header className="row">
         <BrandLogo kind={i.kind} name={i.name} size={32} />
-        <strong>{i.name}</strong><span className={`badge ${cls}`}>{label}</span>
+        <strong>{i.name}</strong><SeloDe s={seloDe(i)} />
         {onClose && <button className="icon-btn conn-detail__x" onClick={onClose} aria-label={t('conexoes.acao.fechar')} title={t('conexoes.acao.fechar')}><Icon name="x" size={16} /></button>}
       </header>
       {topo}
       {/* conectada, o cartão é o resumo (conta, estado, ações); o texto de apresentação fica para antes de conectar */}
       {i.state !== 'connected' && <p className="muted">{i.about}</p>}
-      {i.state === 'connected' && i.sharedFrom && <p className="hint">{tn('conexoes.detalhe.compartilhada', { workspace: <b>{i.sharedFrom}</b> })}</p>}
-      {i.state !== 'connected' && i.auth !== 'soon' && <UsarDeOutroWorkspace i={i} reload={reload} />}
-      {i.state === 'connected' && i.account && <p>{tn('conexoes.detalhe.conta', { conta: <strong>{i.account}</strong> })}{i.lastSyncAt ? <span className="muted small"> {t('conexoes.detalhe.ultimaLeitura', { quando: fmtDataHora(i.lastSyncAt) })}</span> : null}</p>}
-      {/* conectada também: o último problema (ex.: a credencial sem permissão de escrita) fica à vista até a próxima ação dar
-          certo; o pedido ao administrador no primeiro acesso não é falha (o cartão explica), e o erro cru do login não aparece */}
-      {erro && <p className="error">{erro}</p>}
-      {i.state === 'connected' && i.renewBy && <RenewBy at={i.renewBy} />}
-      {i.auth === 'soon' ? <p className="hint">{i.soon ?? t('conexoes.detalhe.emPreparo')}</p>
-        : i.kind === 'whatsapp' ? <WhatsApp i={i} reload={reload} />
-        : i.auth === 'token' ? <TokenConnect i={i} reload={reload} autorizar={faltouNoTeste} />
-        : <Sso i={i} reload={reload} faltam={estado.eu?.faltam ?? []} autorizar={faltouNoTeste} />}
-      {i.auth !== 'soon' && <ContasDoApp i={i} reload={reload} estado={estado} />}
-      {passo && <p className="hint">{passo.link ? <ComLinkTarefas texto={passo.texto} /> : passo.texto}</p>}
-      {/* o que não é o resumo fica recolhido: o cartão não cresce além da tela (rc.33) */}
-      {i.state === 'connected' && (
-        <div className="conn-secoes">
-          {i.kind === 'microsoft' && i.auth === 'oauth' && !!estado.eu?.etapas?.length && <EtapasMicrosoft etapas={estado.eu.etapas} recarregar={estado.reload} />}
-          <AcoesDaConexao i={i} estado={estado} />
-          {i.state === 'connected' && <SemAprovacao kind={i.kind} />}
-          <details className="conn-secao">
-            <summary>{t('conexoes.teste.titulo')}</summary>
-            <TestarConexao i={i} reload={reload} onFaltou={setFaltouNoTeste} />
-          </details>
-        </div>
-      )}
-      {detalhes && <details className="conn-secao conn-secao--detalhes"><summary>{t('conexoes.detalhes')}</summary>{detalhes}</details>}
+      <div className="conn-secoes">
+        <SecaoDoCartao secao="contas" kind={i.kind}>
+          {i.state === 'connected' && i.sharedFrom && <p className="hint">{tn('conexoes.detalhe.compartilhada', { workspace: <b>{i.sharedFrom}</b> })}</p>}
+          {i.state !== 'connected' && i.auth !== 'soon' && <UsarDeOutroWorkspace i={i} reload={reload} />}
+          {i.state === 'connected' && i.account && <p>{tn('conexoes.detalhe.conta', { conta: <strong>{i.account}</strong> })}{i.lastSyncAt ? <span className="muted small"> {t('conexoes.detalhe.ultimaLeitura', { quando: fmtDataHora(i.lastSyncAt) })}</span> : null}</p>}
+          {/* conectada também: o último problema (ex.: a credencial sem permissão de escrita) fica à vista até a próxima ação dar
+              certo; o pedido ao administrador no primeiro acesso não é falha (o cartão explica), e o erro cru do login não aparece */}
+          {erro && <ErroCartao titulo={t('conexoes.erro.conexao')} erro={erro} />}
+          {i.state === 'connected' && i.renewBy && <RenewBy at={i.renewBy} />}
+          {i.auth === 'soon' ? <p className="hint">{i.soon ?? t('conexoes.detalhe.emPreparo')}</p>
+            : i.kind === 'whatsapp' ? <WhatsApp i={i} reload={reload} />
+            : i.auth === 'token' ? <TokenConnect i={i} reload={reload} autorizar={faltouNoTeste} />
+            : <Sso i={i} reload={reload} faltam={estado.eu?.faltam ?? []} autorizar={faltouNoTeste} />}
+          {i.auth !== 'soon' && <ContasDoApp i={i} reload={reload} estado={estado} />}
+          {ligada && i.kind === 'microsoft' && i.auth === 'oauth' && !!estado.eu?.etapas?.length && <EtapasMicrosoft etapas={estado.eu.etapas} recarregar={estado.reload} />}
+          {detalhes && <details className="conn-secao conn-secao--detalhes"><summary>{t('conexoes.detalhes')}</summary>{detalhes}</details>}
+        </SecaoDoCartao>
+        <SecaoDoCartao secao="agentes" kind={i.kind}>
+          {/* o que não é o resumo fica recolhido: o cartão não cresce além da tela (rc.33) */}
+          {ligada ? <>
+            {passo && <p className="hint">{passo.link ? <ComLinkTarefas texto={passo.texto} /> : passo.texto}</p>}
+            <AcoesDaConexao i={i} estado={estado} />
+          </> : depois}
+        </SecaoDoCartao>
+        <SecaoDoCartao secao="regras" kind={i.kind}>
+          {ligada ? <RegrasDoApp kind={i.kind} /> : depois}
+        </SecaoDoCartao>
+        <SecaoDoCartao secao="registro" kind={i.kind}>
+          {ligada ? <>
+            <RegistroDoApp kind={i.kind} />
+            <details className="conn-secao">
+              <summary>{t('conexoes.teste.titulo')}</summary>
+              <TestarConexao i={i} reload={reload} onFaltou={setFaltouNoTeste} />
+            </details>
+          </> : depois}
+        </SecaoDoCartao>
+      </div>
     </article>
+  );
+}
+
+/** Uma seção do cartão de um aplicativo: o ícone do catálogo e o título curto; o corpo é o de cada uma. */
+function SecaoDoCartao({ secao, kind, children }: { secao: SecaoDoApp; kind: string; children: ReactNode }) {
+  const t = useT();
+  const id = `conn-${kind}-${secao}`;
+  return (
+    <section className={`conn-sec conn-sec--${secao}`} aria-labelledby={id}>
+      <h4 className="conn-sec__tit" id={id}><Icon name={ICONE_DA_SECAO[secao]} size={15} />{t(`conexoes.secoes.${secao}`)}</h4>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * O registro de um aplicativo (rc.51): o que aconteceu nele, como linha do tempo — conectar, ações dos agentes, o que
+ * esperou você, o que falhou —, com o selo do dicionário; o resto fica em Atividade.
+ */
+function RegistroDoApp({ kind }: { kind: string }) {
+  const t = useT();
+  const log = useResource<LinhaDoRegistro[]>('/api/activity', ['audit.created']);
+  if (!log.data) return log.error ? <ErroCartao titulo={t('conexoes.erro.carregar')} erro={log.error} onTentarDeNovo={log.reload} /> : null;
+  const linhas = registroDoApp(log.data, kind);
+  return (
+    <>
+      {linhas.length ? (
+        <ol className="conn-tempo">
+          {linhas.map((l) => { const e = estadoDaAcao(l.action); return (
+            <li key={l.id} className={`conn-tempo__item${e ? ` conn-tempo__item--${e}` : ''}`}>
+              <span className="conn-tempo__marca" aria-hidden="true"><Icon name={e ? `e-${e}` : 'k-ajuste'} size={13} /></span>
+              <span className="conn-tempo__txt">{l.result.charAt(0).toUpperCase() + l.result.slice(1)}</span>
+              <time className="muted small" dateTime={l.created_at}>{fmtDataHora(l.created_at)}</time>
+            </li>
+          ); })}
+        </ol>
+      ) : <p className="muted small">{t('conexoes.secoes.registroVazio')}</p>}
+      <p className="small"><a href="#atividade">{t('conexoes.secoes.verAtividade')}</a></p>
+    </>
+  );
+}
+
+/**
+ * As regras deste aplicativo (rc.51): "criar e organizar sem pedir aprovação" e as regras que citam esta conexão, cada uma
+ * com Desfazer; as outras (as de texto, as propostas) ficam em Conexões › Regras.
+ */
+function RegrasDoApp({ kind }: { kind: string }) {
+  const t = useT();
+  const r = useResource<TelaRegras>('/api/conexoes/regras', ['rules.changed']);
+  const { vai, enviar } = useEnvioPorItem();
+  const [err, setErr] = useState<unknown>(null);
+  const daqui = regrasDoApp(r.data?.regras ?? [], kind);
+  const desfazer = (id: string) => enviar(id, 'aplicar', async () => {
+    setErr(null);
+    try { await api.post(`/api/conexoes/regras/${id}/desfazer`); } catch (e) { setErr(e); } finally { r.reload(); }
+  });
+  return (
+    <>
+      <SemAprovacao kind={kind} />
+      {daqui.map((x) => (
+        <div key={x.id} className="regra-linha">
+          <span className="regra-linha__txt"><b>{x.texto.charAt(0).toUpperCase() + x.texto.slice(1)}</b>
+            <span className="muted small"> · {x.alcanceTexto} · {t('conexoes.regras.desde', { data: dia(x.criadaEm) })}</span></span>
+          <button className="btn btn--sm" aria-busy={vai(x.id)} onClick={() => void desfazer(x.id)}>{vai(x.id) ? t('conexoes.regras.desfazendo') : t('conexoes.regras.desfazer')}</button>
+        </div>
+      ))}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
+      <p className="small"><a href="#conexoes?regras">{t('conexoes.secoes.todasRegras')}</a></p>
+    </>
   );
 }
 
@@ -341,7 +432,7 @@ function TestarConexao({ i, reload, onFaltou, conta = '' }: { i: Integration; re
   const t = useT();
   const [itens, setItens] = useState<Array<{ nome: string; ok: boolean; detalhe: string }> | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [quadros, setQuadros] = useState<Array<{ externalId: string; name: string }> | null>(null);
   const [quadro, setQuadro] = useState('');
   const rodar = async (corpo: Record<string, unknown>) => {
@@ -352,7 +443,7 @@ function TestarConexao({ i, reload, onFaltou, conta = '' }: { i: Integration; re
       const r = await api.post<{ itens: Array<{ nome: string; ok: boolean; detalhe: string }> }>(`/api/conexoes/${i.kind}/testar`, conta ? { ...corpo, conta } : corpo);
       // i18n-ok: reconhece o texto fixo que o servidor manda (FALTA_AUTORIZAR), não é texto de tela
       setItens(r.itens); onFaltou(r.itens.some((x) => !x.ok && x.detalhe.startsWith('falta autorizar de novo'))); reload();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   const escrita = async () => {
     if (quadros?.length && quadro) return rodar({ escrita: true, quadro });
@@ -361,7 +452,7 @@ function TestarConexao({ i, reload, onFaltou, conta = '' }: { i: Integration; re
       setQuadros(r.lists); setQuadro(r.lists[0]?.externalId ?? '');
       // Microsoft sem lista nem plano: o rascunho de teste roda assim mesmo
       if (!r.lists.length && i.kind === 'microsoft') await rodar({ escrita: true });
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { setErr(e); }
   };
   const semQuadro = !!quadros && !quadros.length;
   return (
@@ -374,8 +465,8 @@ function TestarConexao({ i, reload, onFaltou, conta = '' }: { i: Integration; re
       {quadros && (quadros.length
         ? <label className="field">{t('conexoes.teste.ondeCriar')}<select value={quadro} onChange={(e) => setQuadro(e.target.value)}>{quadros.map((q) => <option key={q.externalId} value={q.externalId}>{q.name}</option>)}</select></label>
         : <p className="hint">{i.kind === 'microsoft' ? t('conexoes.teste.semListaMicrosoft') : t('conexoes.teste.semQuadro')}</p>)}
-      {err && <p className="error">{err}</p>}
-      {itens && <ul className="conn-teste__lista">{itens.map((x) => <li key={x.nome}><span className={`badge ${x.ok ? 'badge--ok' : 'badge--err'}`}>{x.ok ? t('conexoes.teste.ok') : t('conexoes.teste.falhou')}</span> {x.nome}{x.ok ? '' : <span className="muted small"> — {x.detalhe}</span>}</li>)}</ul>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.testar')} erro={err} />}
+      {itens && <ul className="conn-teste__lista">{itens.map((x) => <li key={x.nome}><Estado e={x.ok ? 'feito' : 'falhou'} /> {x.nome}{x.ok ? '' : <span className="muted small"> — {x.detalhe}</span>}</li>)}</ul>} {/* i18n-ok: código do dicionário de estados */}
     </div>
   );
 }
@@ -391,26 +482,26 @@ const AJUSTE_ROTULO: Array<[string, `conexoes.ajuste.${'regra' | 'confirmar' | '
 /** O que os agentes podem fazer nesta conexão: por tipo de ação e, abrindo a lista, ação por ação. */
 function AcoesDaConexao({ i, estado }: { i: Integration; estado: EstadoDe }) {
   const t = useT();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // o erro do atalho fica junto da caixa: a lista abaixo vem fechada, e o erro lá dentro ninguém veria
-  const [errSoLeitura, setErrSoLeitura] = useState<string | null>(null);
+  const [errSoLeitura, setErrSoLeitura] = useState<unknown>(null);
   const eu = estado.eu;
   // ainda chegando: o título já ocupa o lugar, para nada abaixo pular quando a lista chegar
-  if (!eu) return estado.pronto ? null : <details className="conn-acoes conn-secao"><summary>{t('conexoes.acoes.titulo')}</summary></details>;
-  const salvar = async (p: Permissoes) => { setErr(null); try { await api.put(`/api/conexoes/${i.kind}/permissoes`, { permissoes: p }); estado.reload(); } catch (e) { setErr(errMsg(e)); } };
+  if (!eu) return estado.pronto ? null : <details className="conn-acoes conn-secao"><summary>{t('conexoes.acoes.ajustar')}</summary></details>;
+  const salvar = async (p: Permissoes) => { setErr(null); try { await api.put(`/api/conexoes/${i.kind}/permissoes`, { permissoes: p }); estado.reload(); } catch (e) { setErr(e); } };
   const tipos = Object.keys(RISCO_ROTULO).filter((r) => eu.acoes.some((a) => a.risco === r));
-  const soLeitura = async (on: boolean) => { setErrSoLeitura(null); try { await api.put(`/api/conexoes/${i.kind}/so-leitura`, { on }); estado.reload(); } catch (e) { setErrSoLeitura(errMsg(e)); } };
+  const soLeitura = async (on: boolean) => { setErrSoLeitura(null); try { await api.put(`/api/conexoes/${i.kind}/so-leitura`, { on }); estado.reload(); } catch (e) { setErrSoLeitura(e); } };
   const opcoes = AJUSTE_ROTULO.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>);
   return (
     // o erro do atalho abre a seção: ele fica junto da caixa, à vista
     <details className="conn-acoes conn-secao" open={!!errSoLeitura || undefined}>
-      <summary>{t('conexoes.acoes.tituloN', { n: eu.acoes.length })}{eu.escreve && eu.soLeitura && <span className="badge">{t('conexoes.soLeitura.selo')}</span>}</summary>
+      <summary>{t('conexoes.acoes.ajustarN', { n: eu.acoes.length })}{eu.escreve && eu.soLeitura && <span className="badge">{t('conexoes.soLeitura.selo')}</span>}</summary>
       {/* um clique: tudo o que escreve nesta conexão fica desligado; desmarcar devolve o ajuste de escrita de antes */}
       {eu.escreve && (
         <div className="conn-so-leitura">
           <label className="check"><input type="checkbox" checked={!!eu.soLeitura} onChange={(e) => void soLeitura(e.target.checked)} /> {t('conexoes.soLeitura.rotulo')}</label>
           <span className="muted small"> {eu.soLeitura ? t('conexoes.soLeitura.ligada') : t('conexoes.soLeitura.desligada')}</span>
-          {errSoLeitura && <p className="error" role="alert">{errSoLeitura}</p>}
+          {errSoLeitura != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={errSoLeitura} />}
         </div>
       )}
       {/* o envio dos quadros ligados confere o mesmo ajuste: só o desligado o barra */}
@@ -430,7 +521,7 @@ function AcoesDaConexao({ i, estado }: { i: Integration; estado: EstadoDe }) {
           </li>
         ))}
       </ul>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
     </details>
   );
 }
@@ -440,15 +531,15 @@ function UsarDeOutroWorkspace({ i, reload }: { i: Integration; reload: () => voi
   const t = useT();
   // vem junto da lista de conexões: o bloco abre já com a opção, sem empurrar o formulário depois
   const contas = i.reutilizaveis ?? [];
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   if (!contas.length) return null;
   return (
     <div className="conn-reusar">
       <p className="hint">{t('conexoes.reusar.texto')}</p>
       <p className="row row--wrap">{contas.map((c) => (
-        <button key={`${c.workspaceId}|${c.origemConta ?? ''}`} className="btn btn--sm" onClick={async () => { setErr(null); try { await api.post(`/api/conexoes/${i.kind}/usar-de`, { workspaceId: c.workspaceId, ...(c.origemConta ? { origemConta: c.origemConta } : {}) }); reload(); } catch (e) { setErr(errMsg(e)); } }}>{c.conta ? t('conexoes.reusar.usar', { conta: c.conta, workspace: c.workspace }) : t('conexoes.reusar.usarSemNome', { workspace: c.workspace })}</button>
+        <button key={`${c.workspaceId}|${c.origemConta ?? ''}`} className="btn btn--sm" onClick={async () => { setErr(null); try { await api.post(`/api/conexoes/${i.kind}/usar-de`, { workspaceId: c.workspaceId, ...(c.origemConta ? { origemConta: c.origemConta } : {}) }); reload(); } catch (e) { setErr(e); } }}>{c.conta ? t('conexoes.reusar.usar', { conta: c.conta, workspace: c.workspace }) : t('conexoes.reusar.usarSemNome', { workspace: c.workspace })}</button>
       ))}</p>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </div>
   );
 }
@@ -465,18 +556,18 @@ function UsarDeOutroWorkspace({ i, reload }: { i: Integration; reload: () => voi
 function SemAprovacao({ kind }: { kind: string }) {
   const t = useT();
   const r = useResource<TelaRegras>('/api/conexoes/regras', ['rules.changed']);
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  const regra = r.data?.regras.find((x) => x.tipo === 'acao' && x.alcance === 'sempre' && (x.oque ?? []).includes('organizar') && (x.conexoes ?? []).includes(kind));
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<unknown>(null);
+  const regra = regraSemAprovacao(r.data?.regras ?? [], kind);
   const trocar = async (on: boolean) => {
     setBusy(true); setErr(null);
     try { if (on) await api.post('/api/conexoes/regras', { kind }); else if (regra) await api.post(`/api/conexoes/regras/${regra.id}/desfazer`, {}); }
-    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); r.reload(); }
+    catch (e) { setErr(e); } finally { setBusy(false); r.reload(); }
   };
   return (
     <div className="conn-sem-aprovacao">
       <label className="check"><input type="checkbox" checked={!!regra} disabled={busy || !r.data} onChange={(e) => void trocar(e.target.checked)} /> {t('conexoes.semAprovacao.rotulo')}</label>
       <p className="muted small">{t('conexoes.semAprovacao.dica')}</p>
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
     </div>
   );
 }
@@ -496,7 +587,7 @@ function Regras() {
   // rc.42: o "Liberar tudo" mora aqui, no topo das Regras (a mesma leitura de /api/conexoes da tela)
   const cx = useResource<EstadoLiberar>('/api/conexoes', ['integrations.changed']);
   const r = useResource<TelaRegras>('/api/conexoes/regras', ['rules.changed', 'proposals.changed']);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [ok, setOk] = useState<string | null>(null);
   // rc.28: a trava é por item — o botão fica ativo dizendo o que está indo, o segundo clique no MESMO item não manda de
   // novo, e o clique noutra regra enquanto uma vai é enviado de verdade (nada de clique que some)
@@ -504,7 +595,7 @@ function Regras() {
   // acao: 'aplicar' ou 'recusar' (o botão certo diz "Enviando…" ou "Recusando…"); desfazer e desligar dizem o deles
   const fazer = (id: string, fn: () => Promise<unknown>, feito: string, acao: 'aplicar' | 'recusar' = 'aplicar') => enviar(id, acao, async () => {
     setErr(null); setOk(null);
-    try { const x = await fn() as { result?: string } | undefined; setOk(x?.result ?? feito); } catch (e) { setErr(errMsg(e)); } finally { r.reload(); }
+    try { const x = await fn() as { result?: string } | undefined; setOk(x?.result ?? feito); } catch (e) { setErr(e); } finally { r.reload(); }
   });
   const d = r.data;
   const vazio = d && !d.regras.length && !d.texto.length && !d.propostas.texto.length && !d.propostas.cartoes.length;
@@ -513,9 +604,9 @@ function Regras() {
       <h3>{t('conexoes.regras.titulo')}</h3>
       <p className="muted small">{t('conexoes.regras.texto')}</p>
       <ModoLiberarTudo estado={cx.data} onMudou={cx.reload} />
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
       {ok && <p className="ok" role="status">{ok}</p>}
-      {!d && r.error && <p className="error">{r.error}</p>}
+      {!d && r.error && <ErroCartao titulo={t('conexoes.erro.carregar')} erro={r.error} onTentarDeNovo={r.reload} />}
       {vazio && <p className="muted">{t('conexoes.regras.vazio')}</p>}
 
       {!!d?.propostas.cartoes.length && <h4 className="rt-sub">{t('conexoes.regras.esperando')}</h4>}
@@ -562,8 +653,8 @@ function Regras() {
 
 function LiberarTudo({ estado: st }: { estado: { data: EstadoConexoes | null; reload: () => void } }) {
   const t = useT();
-  const [err, setErr] = useState<string | null>(null);
-  const trocar = (rota: string) => async (e: ChangeEvent<HTMLInputElement>) => { setErr(null); try { await api.put(rota, { on: e.target.checked }); st.reload(); } catch (x) { setErr(errMsg(x)); } };
+  const [err, setErr] = useState<unknown>(null);
+  const trocar = (rota: string) => async (e: ChangeEvent<HTMLInputElement>) => { setErr(null); try { await api.put(rota, { on: e.target.checked }); st.reload(); } catch (x) { setErr(x); } };
   // a seção fica sempre no lugar; enquanto a escolha não chega (quase nunca: vem na pré-carga), a linha só guarda o espaço
   const opcao = (ligada: boolean | undefined, rota: string, rotulo: string) => st.data
     ? <label className="check"><input type="checkbox" checked={!!ligada} onChange={trocar(rota)} /> {rotulo}</label>
@@ -577,7 +668,7 @@ function LiberarTudo({ estado: st }: { estado: { data: EstadoConexoes | null; re
       {opcao(st.data?.aprovarDepoisDeLer, '/api/conexoes/aprovar-depois-de-ler', ROTULO_APROVAR_DEPOIS_DE_LER)}
       <p className="muted small">{t('conexoes.cuidado.depoisDeLer')}</p>
       {st.data?.aprovarDepoisDeLerBarra && <p className="warn">{AVISO_APROVAR_SEM_CARTAO}</p>}
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
     </section>
   );
 }
@@ -586,7 +677,7 @@ function LiberarTudo({ estado: st }: { estado: { data: EstadoConexoes | null; re
 function Disconnect({ i, reload, label, conta = '' }: { i: Integration; reload: () => void; label?: string; conta?: string }) {
   const t = useT();
   const [ask, setAsk] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   if (!ask) return <button className="btn btn--sm btn--ghost" onClick={() => setAsk(true)}>{label ?? t('conexoes.desconectar.botao')}</button>;
   // o que acontece de verdade: conta emprestada só deixa de ser usada aqui; a que outros workspaces usam continua com eles
   const outros = i.usadaEm ?? [];
@@ -596,9 +687,9 @@ function Disconnect({ i, reload, label, conta = '' }: { i: Integration; reload: 
   return (
     <div className="confirm">
       {i.sharedFrom ? t('conexoes.desconectar.perguntaEmprestada', { nome: i.name, efeito }) : t('conexoes.desconectar.pergunta', { nome: i.name, efeito })}
-      <button className="btn btn--sm btn--primary" onClick={async () => { try { await api.del(comConta(`/api/integrations/${i.kind}`, conta)); setAsk(false); reload(); } catch (e) { setErr(errMsg(e)); } }}>{i.sharedFrom ? t('conexoes.desconectar.deixarDeUsar') : t('conexoes.desconectar.botao')}</button>
+      <button className="btn btn--sm btn--primary" onClick={async () => { try { await api.del(comConta(`/api/integrations/${i.kind}`, conta)); setAsk(false); reload(); } catch (e) { setErr(e); } }}>{i.sharedFrom ? t('conexoes.desconectar.deixarDeUsar') : t('conexoes.desconectar.botao')}</button>
       <button className="btn btn--sm btn--ghost" onClick={() => setAsk(false)}>{t('conexoes.acao.cancelar')}</button>
-      {err && <span className="error">{err}</span>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.desconectar')} erro={err} />}
     </div>
   );
 }
@@ -610,7 +701,7 @@ function TokenConnect({ i, reload, autorizar, conta, onCancel }: { i: Integratio
   const [trocar, setTrocar] = useState(!!conta);
   const [v, setV] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [ok, setOk] = useState<string | null>(null);
   if (i.state === 'connected' && !trocar) return (
     <>
@@ -649,7 +740,7 @@ function TokenConnect({ i, reload, autorizar, conta, onCancel }: { i: Integratio
         const credentials = Object.fromEntries(fields.filter((f) => (v[f.name] ?? '').trim()).map((f) => [f.name, (v[f.name] ?? '').trim()]));
         const r = await api.post<{ account: string }>(`/api/integrations/${i.kind}/token`, conta ? { credentials, conta } : { credentials });
         setV({}); setTrocar(!!conta); setOk(t('conexoes.token.conectada', { conta: r.account })); reload(); onCancel?.();
-      } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+      } catch (x) { setErr(x); } finally { setBusy(false); }
     }}>
       {i.help?.antes && <p className="warn conn-antes" role="note">{i.help.antes}</p>}
       {i.help && <p className="hint">{i.help.steps} <a href={i.help.url} target="_blank" rel="noreferrer noopener">{t('conexoes.token.abrirPagina')}</a></p>}
@@ -666,7 +757,7 @@ function TokenConnect({ i, reload, autorizar, conta, onCancel }: { i: Integratio
         <button className="btn btn--primary" disabled={busy}>{busy ? t('conexoes.acao.conferindo') : t('conexoes.token.conectar')}</button>
         {trocar && <button type="button" className="btn btn--ghost" onClick={() => { setTrocar(!!conta); setV({}); setErr(null); onCancel?.(); }}>{t('conexoes.acao.cancelar')}</button>}
       </p>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </form>
   );
 }
@@ -695,10 +786,10 @@ const SSO_TEXT: Record<string, { button: `conexoes.sso.${Provedor}.botao`; what:
 
 function Sso({ i, reload, faltam, autorizar }: { i: Integration; reload: () => void; faltam: string[]; autorizar: boolean }) {
   const t = useT();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const chaves = SSO_TEXT[i.kind];
   const txt = chaves ? { button: t(chaves.button), what: t(chaves.what) } : { button: t('conexoes.sso.entrarCom', { nome: i.name }), what: '' };
-  const entrar = async () => { setErr(null); try { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`); location.href = r.url; } catch (e) { setErr(errMsg(e)); } };
+  const entrar = async () => { setErr(null); try { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`); location.href = r.url; } catch (e) { setErr(e); } };
   if (i.state === 'connected') return (
     <>
       {/* faltou permissão (conta antiga, ou o serviço recusou uma ação): o botão que o agente e o teste apontam */}
@@ -712,11 +803,11 @@ function Sso({ i, reload, faltam, autorizar }: { i: Integration; reload: () => v
         <button className="btn btn--sm btn--ghost" onClick={() => void entrar()}>{t('conexoes.acao.outraConta')}</button>
         <Disconnect i={i} reload={reload} />
       </div>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </>
   );
   if (!i.ready) return <p className="hint">{t('conexoes.sso.naoRegistrado', { lugar: i.setup?.place ?? t('conexoes.sso.noProvedor'), doc: i.setup?.doc ?? t('conexoes.sso.aDocumentacao'), botao: txt.button })}</p>;
-  const comecar = async () => { setErr(null); try { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`); location.href = r.url; } catch (e) { setErr(errMsg(e)); reload(); } };
+  const comecar = async () => { setErr(null); try { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`); location.href = r.url; } catch (e) { setErr(e); reload(); } };
   // a empresa exige o administrador já no primeiro login: o pedido vem pronto aqui, antes de haver conta conectada
   if (i.adminBase) return (
     <>
@@ -727,14 +818,14 @@ function Sso({ i, reload, faltam, autorizar }: { i: Integration; reload: () => v
         <PedirAoAdministrador link={i.adminBase.link} etapa="base" depois={t('conexoes.admin.jaAprovaramEntrar')} aberto />
         <p className="row row--wrap"><button className="btn btn--primary" onClick={() => void comecar()}>{t('conexoes.admin.jaAprovaramEntrar')}</button></p>
       </div>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </>
   );
   return (
     <>
       <button className="btn btn--primary" onClick={() => void comecar()}>{txt.button}</button>
       {txt.what && <p className="hint">{txt.what}</p>}
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </>
   );
 }
@@ -753,11 +844,11 @@ const ETAPA_TEXTO: Record<EtapaConsentimento['id'], { titulo: `conexoes.etapa.${
  */
 function EtapasMicrosoft({ etapas, recarregar }: { etapas: EtapaConsentimento[]; recarregar: () => void }) {
   const t = useT();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const pedir = async (etapa: EtapaConsentimento['id']) => {
     setErr(null);
     // a etapa base é o login inteiro (escolhe a conta e segue sozinho pelas outras)
-    try { const r = await api.post<{ url: string }>('/api/integrations/microsoft/start', etapa === 'base' ? {} : { etapa }); location.href = r.url; } catch (e) { setErr(errMsg(e)); recarregar(); }
+    try { const r = await api.post<{ url: string }>('/api/integrations/microsoft/start', etapa === 'base' ? {} : { etapa }); location.href = r.url; } catch (e) { setErr(e); recarregar(); }
   };
   const liberadas = etapas.filter((e) => e.estado === 'ok').length;
   const falta = etapas.some((e) => e.estado !== 'ok' && !e.opcional);
@@ -765,7 +856,7 @@ function EtapasMicrosoft({ etapas, recarregar }: { etapas: EtapaConsentimento[];
     <details className="conn-secao conn-etapas" open={falta || !!err || undefined}>
       <summary>{t('conexoes.etapas.titulo')} <span className={`badge ${falta ? 'badge--warn' : 'badge--ok'}`}>{t('conexoes.etapas.resumo', { n: liberadas, total: etapas.length })}</span></summary>
       <ul className="conn-teste__lista conn-etapas__lista">{etapas.map((e) => <EtapaLinha key={e.id} e={e} pedir={() => void pedir(e.id)} />)}</ul>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </details>
   );
 }
@@ -862,26 +953,26 @@ function LinhaDaConta({ i, c, reload, estado }: { i: Integration; c: ContaDaTela
   const [nomeando, setNomeando] = useState(false);
   const [apelido, setApelido] = useState(c.apelido ?? '');
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [testar, setTestar] = useState(false);
   const pode = acoesDaLinha(i, c);
   const chave = c.principal ? 'principal' : c.conta;
   const doCatalogo = estado.eu?.contas?.find((x) => x.conta === c.conta);
-  const [label, cls] = STATE[c.state] ? [t(STATE[c.state][0]), STATE[c.state][1]] : ['', ''];
+  const estadoDaConta = estadoDaConexao(c);
   const mudar = async (corpo: Record<string, unknown>) => {
     if (busy) return; // o clique duplo não manda duas vezes
     setErr(null); setBusy(true);
-    try { await api.patch(`/api/integrations/${i.kind}/contas/${chave}`, corpo); setNomeando(false); reload(); estado.reload(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await api.patch(`/api/integrations/${i.kind}/contas/${chave}`, corpo); setNomeando(false); reload(); estado.reload(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  const soLeitura = async (on: boolean) => { setErr(null); try { await api.put(`/api/conexoes/${i.kind}/so-leitura`, { on, conta: c.conta }); estado.reload(); } catch (e) { setErr(errMsg(e)); } };
-  const entrarDeNovo = async () => { setErr(null); try { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`, { conta: c.conta }); location.href = r.url; } catch (e) { setErr(errMsg(e)); } };
+  const soLeitura = async (on: boolean) => { setErr(null); try { await api.put(`/api/conexoes/${i.kind}/so-leitura`, { on, conta: c.conta }); estado.reload(); } catch (e) { setErr(e); } };
+  const entrarDeNovo = async () => { setErr(null); try { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`, { conta: c.conta }); location.href = r.url; } catch (e) { setErr(e); } };
   // a conta como o cartão de sempre a vê: o WhatsApp de outro número e o "conectar de novo" por credencial usam os mesmos blocos
   const comoIntegracao: Integration = { ...i, state: c.state, account: c.account, error: c.error, connectedAt: c.connectedAt, lastSyncAt: c.lastSyncAt, sharedFrom: c.sharedFrom, usadaEm: [], aviso: c.aviso, live: c.live };
   return (
     <li className={`conn-conta ${c.ativa ? '' : 'conn-conta--off'}`}>
       <div className="row row--wrap">
         <strong>{nomeNaTela(c, t('conexoes.multi.semNome'))}</strong>
-        {c.principal ? <span className="badge badge--ok">{t('conexoes.multi.principal')}</span> : <span className={`badge ${cls}`}>{label}</span>}
+        {c.principal ? <span className="badge badge--ok">{t('conexoes.multi.principal')}</span> : estadoDaConta && <Estado e={estadoDaConta} />}
         {!c.ativa && <span className="badge">{t('conexoes.multi.desligada')}</span>}
         {c.apelido && c.account && c.apelido !== c.account && <span className="muted small">{c.account}</span>}
         <span className="grow" />
@@ -898,7 +989,7 @@ function LinhaDaConta({ i, c, reload, estado }: { i: Integration; c: ContaDaTela
           <span className="hint">{t('conexoes.multi.apelidoDica')}</span>
         </form>
       )}
-      {c.error && !c.principal && <p className="error">{c.error}</p>}
+      {c.error && !c.principal && <ErroCartao titulo={t('conexoes.erro.conexao')} erro={c.error} />}
       {c.state === 'connected' && c.lastSyncAt && <p className="muted small">{t('conexoes.detalhe.ultimaLeitura', { quando: fmtDataHora(c.lastSyncAt) })}</p>}
       {pode.ligarDesligar && <label className="check"><input type="checkbox" checked={c.ativa} onChange={(e) => void mudar({ ativa: e.target.checked })} /> {t('conexoes.multi.usada')}</label>}
       {/* a escrita é de cada conta: só leitura numa não muda a outra */}
@@ -912,7 +1003,7 @@ function LinhaDaConta({ i, c, reload, estado }: { i: Integration; c: ContaDaTela
         {pode.desconectar && !pode.whatsapp && <Disconnect i={comoIntegracao} reload={reload} conta={c.conta} label={t('conexoes.multi.desconectar')} />}
       </p>
       {testar && <TestarConexao i={comoIntegracao} reload={reload} onFaltou={() => undefined} conta={c.conta} />}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
     </li>
   );
 }
@@ -922,7 +1013,7 @@ function AdicionarConta({ i, reload }: { i: Integration; reload: () => void }) {
   const t = useT();
   const [aberto, setAberto] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const como = comoAdicionar(i);
   const reusar = i.reutilizaveis ?? [];
   const entrar = async () => {
@@ -932,9 +1023,9 @@ function AdicionarConta({ i, reload }: { i: Integration; reload: () => void }) {
       if (como === 'login') { const r = await api.post<{ url: string }>(`/api/integrations/${i.kind}/start`, { conta: 'nova' }); location.href = r.url; return; }
       // o número novo aparece na lista, com o QR dele
       await api.post('/api/integrations/whatsapp/start', { conta: 'nova' }); setAberto(false); reload();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  const usar = async (workspaceId: string, origemConta: string) => { setErr(null); try { await api.post(`/api/conexoes/${i.kind}/usar-de`, { workspaceId, origemConta, conta: 'nova' }); setAberto(false); reload(); } catch (e) { setErr(errMsg(e)); } };
+  const usar = async (workspaceId: string, origemConta: string) => { setErr(null); try { await api.post(`/api/conexoes/${i.kind}/usar-de`, { workspaceId, origemConta, conta: 'nova' }); setAberto(false); reload(); } catch (e) { setErr(e); } };
   if (!aberto) return <p><button className="btn btn--sm" onClick={() => setAberto(true)}><Icon name="plus" size={14} /> {como === 'qr' ? t('conexoes.multi.adicionarNumero') : t('conexoes.multi.adicionar')}</button></p>;
   return (
     <div className="conn-adicionar">
@@ -955,7 +1046,7 @@ function AdicionarConta({ i, reload }: { i: Integration; reload: () => void }) {
           ))}</p>
         </>
       )}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </div>
   );
 }
@@ -966,7 +1057,7 @@ interface WaState { status: string; experimental?: boolean; riscosAceitos?: bool
 function WhatsApp({ i, reload, conta = '' }: { i: Integration; reload: () => void; conta?: string }) {
   const t = useT();
   const st = useResource<WaState>(comConta('/api/integrations/whatsapp', conta), ['integrations.changed', 'events.changed']);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const live = st.data?.status ?? 'off';
   const [ask, setAsk] = useState(false);
@@ -974,10 +1065,10 @@ function WhatsApp({ i, reload, conta = '' }: { i: Integration; reload: () => voi
   const start = async (aceitoRiscos = false) => {
     if (!aceitoRiscos && !st.data?.riscosAceitos) { setAsk(true); return; }
     setErr(null); setBusy(true); setAsk(false);
-    try { await api.post('/api/integrations/whatsapp/start', { ...(aceitoRiscos ? { aceitoRiscos: true } : {}), ...(conta ? { conta } : {}) }); st.reload(); reload(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await api.post('/api/integrations/whatsapp/start', { ...(aceitoRiscos ? { aceitoRiscos: true } : {}), ...(conta ? { conta } : {}) }); st.reload(); reload(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  const stop = async () => { try { await api.post('/api/integrations/whatsapp/stop', conta ? { conta } : {}); st.reload(); reload(); } catch (e) { setErr(errMsg(e)); } };
-  const setF = async (patch: Partial<WaState['filters']>) => { setErr(null); try { await api.put('/api/integrations/whatsapp/filters', conta ? { ...patch, conta } : patch); st.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const stop = async () => { try { await api.post('/api/integrations/whatsapp/stop', conta ? { conta } : {}); st.reload(); reload(); } catch (e) { setErr(e); } };
+  const setF = async (patch: Partial<WaState['filters']>) => { setErr(null); try { await api.put('/api/integrations/whatsapp/filters', conta ? { ...patch, conta } : patch); st.reload(); } catch (e) { setErr(e); } };
   const f = st.data?.filters;
   return (
     <>
@@ -999,7 +1090,7 @@ function WhatsApp({ i, reload, conta = '' }: { i: Integration; reload: () => voi
           <button className="btn btn--sm btn--ghost" onClick={stop}>{t('conexoes.acao.cancelar')}</button>
         </div>
       )}
-      {st.data?.error && <p className="error">{st.data.error}</p>}
+      {st.data?.error && <ErroCartao titulo={t('conexoes.erro.conexao')} erro={st.data.error} />}
       {i.state === 'connected' && f && (
         <div className="wa-filters">
           <p className="small">{live === 'connected' ? <span className="badge badge--ok">{t('conexoes.wa.lendo')}</span> : <span className="badge badge--warn">{live === 'starting' ? t('conexoes.wa.reconectando') : t('conexoes.wa.parado')}</span>} {t('conexoes.wa.lidas', { n: st.data!.read })}{st.data!.seen > st.data!.read ? ` ${t('conexoes.wa.ignoradas', { n: st.data!.seen - st.data!.read })}` : ''}</p>
@@ -1014,14 +1105,14 @@ function WhatsApp({ i, reload, conta = '' }: { i: Integration; reload: () => voi
           <Disconnect i={i} reload={() => { st.reload(); reload(); }} label={conta ? t('conexoes.multi.desconectarNumero') : t('conexoes.wa.desconectar')} conta={conta} />
         </div>
       )}
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.acao')} erro={err} />}
       {i.state === 'connected' && st.data && !st.data.riscosAceitos && (
         <div className="conn-reautorizar">
           <p className="warn">{t('conexoes.wa.podemResponder')}</p>
           <button className="btn btn--primary" onClick={() => setAceite(true)}>{t('conexoes.wa.verEAceitar')}</button>
         </div>
       )}
-      {aceite && <WhatsAppRisks onClose={() => setAceite(false)} onAccept={async () => { setAceite(false); try { await api.post('/api/integrations/whatsapp/aceitar-riscos'); st.reload(); } catch (e) { setErr(errMsg(e)); } }} />}
+      {aceite && <WhatsAppRisks onClose={() => setAceite(false)} onAccept={async () => { setAceite(false); try { await api.post('/api/integrations/whatsapp/aceitar-riscos'); st.reload(); } catch (e) { setErr(e); } }} />}
       {ask && <WhatsAppRisks onClose={() => setAsk(false)} onAccept={() => void start(true)} />}
     </>
   );
@@ -1135,7 +1226,7 @@ function ConversaPorCanal({ canal, estado, reload, onClose }: { canal: NomeCanal
   const [trocar, setTrocar] = useState(false);
   const [desligar, setDesligar] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [pronto, setPronto] = useState(false);
   const nome = canal === 'feishu' ? (dominio === 'lark' ? 'Lark' : 'Feishu') : NOME_DO_CANAL[canal];
   const agir = async (fn: () => Promise<unknown>, depois?: () => void) => {
@@ -1143,7 +1234,7 @@ function ConversaPorCanal({ canal, estado, reload, onClose }: { canal: NomeCanal
     try { await fn(); depois?.(); reload(); } catch (x) {
       if (x instanceof ApiError && x.code === 'invalid_login') setErr(t('conexoes.canal.senhaIncorreta'));
       else if (x instanceof ApiError && ERRO_CANAL[x.code]) setErr(t(ERRO_CANAL[x.code]));
-      else setErr(errMsg(x));
+      else setErr(x);
     } finally { setBusy(false); }
   };
   const e = estado;
@@ -1244,7 +1335,7 @@ function ConversaPorCanal({ canal, estado, reload, onClose }: { canal: NomeCanal
           </form>
           <p className="hint">{t('conexoes.canal.parear.quemEscreve')}</p>
         </>}
-        {err && <p className="err" role="alert">{err}</p>}
+        {err != null && <ErroCartao titulo={t('conexoes.erro.acao')} erro={err} />}
         {(e.bot || e.ligado) && !trocar && <div className="row row--wrap">
           {!e.ligado && <button className="btn btn--sm btn--ghost" onClick={() => setTrocar(true)}>{t(canal === 'weixin' ? 'conexoes.canal.wx.outraConta' : deApp ? 'conexoes.canal.app.trocar' : 'conexoes.canal.trocarBot')}</button>}
           {desligar
@@ -1334,7 +1425,7 @@ function LoginWeChat({ estado, reload }: { estado: EstadoCanal; reload: () => vo
   const [aceite, setAceite] = useState(false);
   const [login, setLogin] = useState<LoginQr | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const vivo = login?.estado === 'aguardando' || login?.estado === 'escaneado';
   useEffect(() => {
     if (!vivo) return;
@@ -1345,7 +1436,7 @@ function LoginWeChat({ estado, reload }: { estado: EstadoCanal; reload: () => vo
   }, [vivo, reload]);
   const pedir = async () => {
     setErr(null); setBusy(true);
-    try { setLogin(await api.post<LoginQr>('/api/canais/weixin/qr', { consentimento: { aceito: aceite, versao: estado.riscoVersao ?? 1 } })); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    try { setLogin(await api.post<LoginQr>('/api/canais/weixin/qr', { consentimento: { aceito: aceite, versao: estado.riscoVersao ?? 1 } })); } catch (x) { setErr(x); } finally { setBusy(false); }
   };
   const cancelar = async () => { try { setLogin(await api.del<LoginQr>('/api/canais/weixin/qr')); } catch { setLogin(null); } };
   if (vivo && login?.qr) return (
@@ -1370,8 +1461,8 @@ function LoginWeChat({ estado, reload }: { estado: EstadoCanal; reload: () => vo
         <button className="btn btn--sm btn--primary" disabled={!aceite || busy} onClick={() => void pedir()}>{busy ? t('conexoes.canal.wx.preparando') : login?.estado === 'expirado' ? t('conexoes.canal.wx.outroQr') : t('conexoes.canal.wx.mostrarQr')}</button>
       </div>
       {login?.estado === 'expirado' && <p className="small" role="status">{t('conexoes.canal.wx.expirado')}</p>}
-      {login?.estado === 'erro' && <p className="err" role="alert">{t('conexoes.canal.wx.semQr')}</p>}
-      {err && <p className="err" role="alert">{err}</p>}
+      {login?.estado === 'erro' && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={t('conexoes.canal.wx.semQr')} />}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </div>
   );
 }
@@ -1392,7 +1483,7 @@ export function BotOficial({ canal }: { canal: CanalDeBot }) {
   const t = useT();
   const st = useResource<EstadoBotOficial>(`/api/canais-oficiais/${canal}`, ['teams.changed']);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [aberto, setAberto] = useState(false);
   const e = st.data;
   if (!e) return null;
@@ -1405,11 +1496,11 @@ export function BotOficial({ canal }: { canal: CanalDeBot }) {
       const r = await api.post<{ url: string }>(`/api/canais-oficiais/${canal}/start`, {});
       if (w) { w.opener = null; w.location.href = r.url; } else window.location.assign(r.url);
       setAberto(true);
-    } catch (x) { w?.close(); setErr(errMsg(x)); } finally { setBusy(false); }
+    } catch (x) { w?.close(); setErr(x); } finally { setBusy(false); }
   };
   const desligar = async (id: string) => {
     setErr(null); setBusy(true);
-    try { await api.del(`/api/canais-oficiais/${canal}/accounts/${id}`); st.reload(); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    try { await api.del(`/api/canais-oficiais/${canal}/accounts/${id}`); st.reload(); } catch (x) { setErr(x); } finally { setBusy(false); }
   };
   return (
     <section className="conn-secao conn-bot-oficial" data-estado={telaDoBot(e)}>
@@ -1424,13 +1515,13 @@ export function BotOficial({ canal }: { canal: CanalDeBot }) {
           </div>}
       {ligadas.length > 0 && <ul className="conn-contas">
         {ligadas.map((a) => <li key={a.id} className="row row--wrap">
-          <span className={`badge ${a.status === 'active' ? 'badge--ok' : ''}`}>{a.status === 'active' ? t('conexoes.bot.ligada') : t('conexoes.bot.pausada')}</span>
+          <Estado e={a.status === 'active' ? 'conectado' : 'pausado'} /> {/* i18n-ok: código do dicionário de estados */}
           <strong>{a.name || t('conexoes.canal.contaSemNome')}</strong>
           <span className="small muted">{t('conexoes.bot.desde', { quando: fmtDataHora(a.linkedAt) })}</span>
           <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void desligar(a.id)}>{t('conexoes.canal.desligar')}</button>
         </li>)}
       </ul>}
-      {err && <p className="err" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.acao')} erro={err} />}
     </section>
   );
 }
@@ -1447,12 +1538,12 @@ function DiscordPeloCodigo({ e, reload }: { e: EstadoBotOficial; reload: () => v
   const [senha, setSenha] = useState('');
   const [ciente, setCiente] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [pronto, setPronto] = useState<string | null>(null);
   const pedir = async () => {
     setErr(null); setBusy(true); setPronto(null);
     try { setPrevia(await api.post<PreviaTeams>('/api/teams-app/claim', { code: codigo, canal: 'discord' })); setCiente(false); }
-    catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    catch (x) { setErr(x); } finally { setBusy(false); }
   };
   const ligar = async () => {
     if (!previa) return;
@@ -1461,7 +1552,7 @@ function DiscordPeloCodigo({ e, reload }: { e: EstadoBotOficial; reload: () => v
       await api.post('/api/teams-app/confirm', { claimId: previa.claimId, password: senha, ciente });
       setPronto(t('conexoes.discordBot.pronto', { nome: previa.teamsName }));
       setPrevia(null); setSenha(''); setCodigo(''); setCiente(false); reload();
-    } catch (x) { setErr(x instanceof ApiError && x.code === 'invalid_login' ? t('conexoes.teams.senhaIncorreta') : errMsg(x)); } finally { setBusy(false); }
+    } catch (x) { setErr(x instanceof ApiError && x.code === 'invalid_login' ? t('conexoes.teams.senhaIncorreta') : x); } finally { setBusy(false); }
   };
   return (
     <div className="conn-discord-codigo">
@@ -1493,7 +1584,7 @@ function DiscordPeloCodigo({ e, reload }: { e: EstadoBotOficial; reload: () => v
           <p className="hint">{t('conexoes.discordBot.soDireta')}</p>
         </form>
       )}
-      {err && <p className="err" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.conectar')} erro={err} />}
     </div>
   );
 }
@@ -1524,7 +1615,7 @@ function TeamsConversa({ onClose }: { onClose?: () => void }) {
   const [senha, setSenha] = useState('');
   const [ciente, setCiente] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [pronto, setPronto] = useState<string | null>(null);
   const [desligar, setDesligar] = useState<string | null>(null);
   // o serviço ainda prepara esta instalação (acabou de se registrar): a tela tenta de novo sozinha, sem erro
@@ -1532,7 +1623,7 @@ function TeamsConversa({ onClose }: { onClose?: () => void }) {
   const d = st.data;
   const agir = async (fn: () => Promise<unknown>) => {
     setErr(null); setBusy(true);
-    try { await fn(); st.reload(); } catch (x) { setErr(x instanceof ApiError && x.code === 'invalid_login' ? t('conexoes.teams.senhaIncorreta') : errMsg(x)); } finally { setBusy(false); }
+    try { await fn(); st.reload(); } catch (x) { setErr(x instanceof ApiError && x.code === 'invalid_login' ? t('conexoes.teams.senhaIncorreta') : x); } finally { setBusy(false); }
   };
   const pedirPrevia = async (tentativa = 0): Promise<void> => {
     setErr(null); setBusy(true); setPronto(null);
@@ -1541,7 +1632,7 @@ function TeamsConversa({ onClose }: { onClose?: () => void }) {
     } catch (x) {
       // até uns 3 minutos esperando o serviço ficar pronto; depois, o aviso normal
       if (x instanceof ApiError && x.code === 'not_ready' && tentativa < 18) { setPreparando(tentativa + 1); setTimeout(() => void pedirPrevia(tentativa + 1), 10_000); return; }
-      setPreparando(0); setErr(errMsg(x));
+      setPreparando(0); setErr(x);
     } finally { setBusy(false); }
   };
   // enquanto a resposta não chega (quase nunca: vem na pré-carga), a seção só guarda o lugar
@@ -1553,7 +1644,7 @@ function TeamsConversa({ onClose }: { onClose?: () => void }) {
   return (
     <article id="conn-equipe-teams" className={`card conn conn-detail ${ligados.length ? 'feature--on' : ''}`}>
       <header className="row"><BrandLogo kind="teams" name="Teams" size={32} /><strong>{t('conexoes.teams.titulo')}</strong>
-        {d.available ? <span className={`badge ${d.connection === 'connected' ? 'badge--ok' : 'badge--warn'}`}>{d.connection === 'connected' ? t('conexoes.estado.connected') : t('conexoes.estado.semConexao')}</span> : <span className="badge">{t('conexoes.estado.indisponivel')}</span>}
+        {d.available ? (d.connection === 'connected' ? <Estado e="conectado" /> : <span className="badge badge--warn">{t('conexoes.estado.semConexao')}</span>) : <span className="badge">{t('conexoes.estado.indisponivel')}</span>}
         {onClose && <button className="icon-btn conn-detail__x" onClick={onClose} aria-label={t('conexoes.acao.fechar')} title={t('conexoes.acao.fechar')}><Icon name="x" size={16} /></button>}</header>
       <p className="muted">{t('conexoes.teams.intro')}</p>
       {/* serviço do Teams ainda sem resposta (ou sem endereço): só o selo neutro, sem aviso */}
@@ -1623,7 +1714,7 @@ function TeamsConversa({ onClose }: { onClose?: () => void }) {
           </form>
         )}
       </>}
-      {err && <p className="error" role="alert">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.acao')} erro={err} />}
       <details className="conn-secao conn-secao--detalhes"><summary>{t('conexoes.detalhes')}</summary>
         <ul className="small conn-detalhes">
           {d.available && <li>{soOSeuCodigo()}</li>}
@@ -1640,18 +1731,18 @@ function TeamsConversa({ onClose }: { onClose?: () => void }) {
 function EnderecoTeams({ atual, reload }: { atual: string | null; reload: () => void }) {
   const t = useT();
   const [url, setUrl] = useState(atual ?? '');
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   return (
     <details className="small">
       <summary>{t('conexoes.teams.ajusteInstalacao')}</summary>
       <form className="row row--wrap" onSubmit={async (e) => {
         e.preventDefault(); setErr(null);
-        try { await api.put('/api/teams-app/relay-url', { url: url.trim() || null }); reload(); } catch (x) { setErr(errMsg(x)); }
+        try { await api.put('/api/teams-app/relay-url', { url: url.trim() || null }); reload(); } catch (x) { setErr(x); }
       }}>
         <label className="field">{t('conexoes.teams.endereco')}<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" autoComplete="off" spellCheck={false} /></label>
         <button className="btn btn--sm">{t('conexoes.acao.salvar')}</button>
       </form>
-      {err && <p className="error">{err}</p>}
+      {err != null && <ErroCartao titulo={t('conexoes.erro.salvar')} erro={err} />}
     </details>
   );
 }
