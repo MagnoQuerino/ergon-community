@@ -46,8 +46,9 @@ describe('as classes pelo nome, pelo comando e pelo catálogo', () => {
     assert.equal(grauDaProtecao(classificar('type', { text: 'senha: hunter2-Forte!' }).protegida), 'senha');
     assert.equal(grauDaProtecao(classificar('type', { text: 'rm -rf /home/x' }).protegida), 'apagar_de_vez');
   });
-  test('as palavras do plugin do motor são as mesmas (o portão das ferramentas de terceiros decide por elas)', () => {
-    const py = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'hermes', 'plugins', 'ergon_bridge', '__init__.py'), 'utf8');
+  const PLUGIN = path.join(import.meta.dirname, '..', '..', 'hermes', 'plugins', 'ergon_bridge', '__init__.py');
+  test('as palavras do plugin do motor são as mesmas (o portão das ferramentas de terceiros decide por elas)', { skip: !fs.existsSync(PLUGIN) && 'o plugin do motor não vem nesta cópia (imagem de teste)' }, () => {
+    const py = fs.readFileSync(PLUGIN, 'utf8');
     const bloco = /_GRAU_PALAVRAS = \{([\s\S]*?)\n\}/.exec(py)?.[1] ?? '';
     for (const g of GRAUS) {
       const linha = new RegExp(`"${g}": \\(([^)]*)\\)`).exec(bloco)?.[1] ?? '';
