@@ -26,18 +26,23 @@ describe('OAuth da ponte', () => {
   test('do zero ao MCP: metadados, registro, autorizar, token, uso, renovar e revogar', async () => {
     const semToken = await na('POST', '/ponte/v1/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' });
     assert.equal(semToken.statusCode, 401);
-    assert.match(String(semToken.headers['www-authenticate']), /resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource"/);
+    assert.match(String(semToken.headers['www-authenticate']), /resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource\/ponte\/v1\/mcp"/);
     const recurso = (await na('GET', '/.well-known/oauth-protected-resource')).json();
+    assert.match(recurso.resource, /\/bridge\/v1\/mcp$/, 'o padrão é o inglês');
+    assert.match((await na('GET', '/.well-known/oauth-protected-resource/ponte/v1/mcp')).json().resource, /\/ponte\/v1\/mcp$/, 'quem pergunta pelo português recebe o português');
+    assert.match((await na('POST', '/bridge/v1/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' })).headers['www-authenticate'] as string, /oauth-protected-resource\/bridge\/v1\/mcp"/);
     const meta = (await na('GET', '/.well-known/oauth-authorization-server')).json();
+    assert.match(meta.authorization_endpoint, /\/oauth\/authorize$/); assert.match(meta.registration_endpoint, /\/oauth\/register$/);
+    assert.ok(meta.scopes_supported.includes('state:read'));
     assert.deepEqual(recurso.authorization_servers, [meta.issuer]);
     assert.deepEqual(meta.code_challenge_methods_supported, ['S256']);
 
     assert.equal((await na('POST', '/oauth/registrar', { client_name: 'Claude', redirect_uris: ['http://mal.example/cb'] })).statusCode, 400, 'http só em localhost');
-    const cli = (await na('POST', '/oauth/registrar', { client_name: 'Claude', redirect_uris: [RETORNO] })).json();
+    const cli = (await na('POST', '/oauth/register', { client_name: 'Claude', redirect_uris: [RETORNO] })).json();
     assert.match(cli.client_id, /^ergc_/);
 
     const pedido = { response_type: 'code', client_id: cli.client_id, redirect_uri: RETORNO, code_challenge: desafio, code_challenge_method: 'S256', state: 'xyz' };
-    const tela = await na('GET', `/oauth/autorizar?${form(pedido)}`, undefined, { 'accept-language': 'pt-BR' });
+    const tela = await na('GET', `/oauth/authorize?${form(pedido)}`, undefined, { 'accept-language': 'pt-BR' });
     assert.equal(tela.statusCode, 200);
     assert.match(tela.body, /Claude quer usar a sua equipe do Ergon/);
     assert.match(String(tela.headers['content-security-policy']), /frame-ancestors 'none'/);
@@ -49,7 +54,7 @@ describe('OAuth da ponte', () => {
     assert.equal((await na('POST', '/oauth/autorizar', form({ ...pedido, usuario: 'alexandre', senha: 'errada', decisao: 'autorizar' }), { origin: `http://${host}` })).statusCode, 401);
     const recusa = await na('POST', '/oauth/autorizar', form({ ...pedido, decisao: 'recusar' }), { origin: `http://${host}` });
     assert.match(String(recusa.headers.location), /error=access_denied&state=xyz$/);
-    const ok = await na('POST', '/oauth/autorizar', form({ ...pedido, usuario: 'alexandre', senha: 'senha-local-123', decisao: 'autorizar' }), { origin: `http://${host}` });
+    const ok = await na('POST', '/oauth/authorize', form({ ...pedido, usuario: 'alexandre', senha: 'senha-local-123', decisao: 'autorizar' }), { origin: `http://${host}` });
     assert.equal(ok.statusCode, 302);
     const volta = new URL(String(ok.headers.location));
     assert.equal(volta.origin + volta.pathname, RETORNO); assert.equal(volta.searchParams.get('state'), 'xyz');
@@ -61,7 +66,7 @@ describe('OAuth da ponte', () => {
     assert.equal((await na('POST', '/oauth/token', form({ grant_type: 'authorization_code', code, client_id: cli.client_id, redirect_uri: RETORNO, code_verifier: verificador }))).json().error, 'invalid_grant', 'código de uso único');
 
     const mcp = (token: string) => na('POST', '/ponte/v1/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, { authorization: `Bearer ${token}` });
-    assert.equal((await mcp(tk.access_token)).json().result.serverInfo.name, 'ergon-ponte');
+    assert.equal((await mcp(tk.access_token)).json().result.serverInfo.name, 'ergon-bridge');
     const lista = (await req(h, 'GET', '/api/pontes', s)).json.pontes;
     const p = lista.find((x: { nome: string }) => x.nome === 'Claude');
     assert.ok(p, 'autorizar é parear: a ponte aparece no app');
@@ -79,7 +84,7 @@ describe('OAuth da ponte', () => {
   });
 
   test('revisão de segurança: com autenticador, a tela pede o código; só passkey não autoriza aqui', async () => {
-    const cli = (await na('POST', '/oauth/registrar', { client_name: 'Claude', redirect_uris: [RETORNO] })).json();
+    const cli = (await na('POST', '/oauth/register', { client_name: 'Claude', redirect_uris: [RETORNO] })).json();
     const pedido = { response_type: 'code', client_id: cli.client_id, redirect_uri: RETORNO, code_challenge: desafio, code_challenge_method: 'S256', state: 'xyz' };
     const o = { origin: `http://${host}` };
     await req(h, 'POST', '/api/session/unlock', s, { password: 'senha-local-123' });

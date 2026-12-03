@@ -1,132 +1,133 @@
 asyncapi: 3.0.0
 info:
-  title: Ponte do Ergon — eventos
+  title: Ergon Bridge — events
   version: "1.0.0"
   license:
-    name: PolyForm Noncommercial 1.0.0 (o Ergon; veja LICENSE e NOTICE: ponte não é obra derivada)
+    name: PolyForm Noncommercial 1.0.0 (Ergon; see LICENSE and NOTICE — a bridge is not a derivative work; the SDKs are MIT)
   description: |
-    Os eventos que uma ponte recebe (escopo eventos:ler), por `GET /ponte/v1/eventos?desde=<id>` (lista ou SSE). Cada
-    evento tem um id crescente: reconectar com `desde` não perde nem repete. Guardados por 24 horas. Campo desconhecido
-    é ignorado; tipos novos podem aparecer (ignore o que não conhece).
+    The events a bridge receives (scope events:read), through `GET /bridge/v1/events?since=<id>` (list or SSE). Each
+    event has an increasing id: reconnecting with `since` neither loses nor repeats. Kept for 24 hours. Unknown fields
+    are ignored; new types may appear (ignore what you do not know). Under `/ponte/v1/eventos` the same events come in
+    Portuguese (`tipo`, `dados`, `em`; `agente.disse`, …).
 
-    Os mesmos eventos chegam por três caminhos (faces ligadas no app, Conexões › Pontes):
-    - SSE ou lista: `GET /ponte/v1/eventos?desde=<id>` (face eventos);
-    - WebSocket: `ws://127.0.0.1:8788/ponte/v1/ws?desde=<id>`, com `Authorization: Bearer ergp_…` (face websocket). A
-      primeira mensagem é `ponte.conectada`; mande "ping" e receba "pong". Fecha com 4401 (ponte removida), 4423 (pessoa
-      bloqueou o sistema), 4403 (face desligada) ou 4503 (modo limpo);
-    - webhooks de saída (face webhooks): POST do envelope para o endereço configurado no app, com
-      `Ergon-Assinatura: t=<segundos>,v1=hex(HMAC-SHA256(segredo, "<t>.<corpo>"))`, `Ergon-Evento` e `Ergon-Entrega`
-      (o id). Em ordem; falhou, tenta de novo com recuo; 10 falhas seguidas desligam o webhook.
+    The same events arrive three ways (faces turned on in the app, Connections › Bridges):
+    - SSE or list: `GET /bridge/v1/events?since=<id>` (face events);
+    - WebSocket: `ws://127.0.0.1:8788/bridge/v1/ws?since=<id>`, with `Authorization: Bearer ergp_…` (face websocket).
+      The first message is `bridge.connected`; send "ping" and get "pong". Closes with 4401 (bridge removed or person
+      locked the system), 4403 (face off) or 4503 (safe mode);
+    - outgoing webhooks (face webhooks): a POST of the envelope to the address set in the app, with
+      `Ergon-Signature: t=<seconds>,v1=hex(HMAC-SHA256(secret, "<t>.<body>"))`, `Ergon-Event` and `Ergon-Delivery`
+      (the id). In order; on failure, retried with backoff; 10 failures in a row turn the webhook off.
 servers:
   local:
     host: 127.0.0.1:8788
     protocol: http
-    pathname: /ponte/v1/eventos
+    pathname: /bridge/v1/events
   localWs:
     host: 127.0.0.1:8788
     protocol: ws
-    pathname: /ponte/v1/ws
+    pathname: /bridge/v1/ws
 channels:
-  eventos:
-    address: /ponte/v1/eventos
+  events:
+    address: /bridge/v1/events
     messages:
-      agenteIniciativa: { $ref: "#/components/messages/agenteIniciativa" }
-      corpoChamada: { $ref: "#/components/messages/corpoChamada" }
-      corpoEncarnado: { $ref: "#/components/messages/corpoEncarnado" }
-      agenteDisse: { $ref: "#/components/messages/agenteDisse" }
-      tarefaMudou: { $ref: "#/components/messages/tarefaMudou" }
-      aguardandoMudou: { $ref: "#/components/messages/aguardandoMudou" }
-      aprovacaoPedida: { $ref: "#/components/messages/aprovacaoPedida" }
-      aprovacaoDecidida: { $ref: "#/components/messages/aprovacaoDecidida" }
-      rotinaMudou: { $ref: "#/components/messages/rotinaMudou" }
+      agentInitiative: { $ref: "#/components/messages/agentInitiative" }
+      bodyCall: { $ref: "#/components/messages/bodyCall" }
+      bodyEmbodied: { $ref: "#/components/messages/bodyEmbodied" }
+      agentSaid: { $ref: "#/components/messages/agentSaid" }
+      taskChanged: { $ref: "#/components/messages/taskChanged" }
+      waitingChanged: { $ref: "#/components/messages/waitingChanged" }
+      approvalRequested: { $ref: "#/components/messages/approvalRequested" }
+      approvalDecided: { $ref: "#/components/messages/approvalDecided" }
+      routineChanged: { $ref: "#/components/messages/routineChanged" }
 operations:
-  receberEventos:
+  receiveEvents:
     action: receive
-    channel: { $ref: "#/channels/eventos" }
+    channel: { $ref: "#/channels/events" }
 components:
   schemas:
     Envelope:
       type: object
-      required: [id, tipo, dados, em]
+      required: [id, type, data, at]
       properties:
-        id: { type: integer, description: "cursor: passe como desde para continuar daqui" }
-        tipo: { type: string }
-        dados: { type: object }
-        em: { type: string, format: date-time }
+        id: { type: integer, description: "cursor: pass it as since to continue from here" }
+        type: { type: string }
+        data: { type: object }
+        at: { type: string, format: date-time }
   messages:
-    corpoChamada:
-      name: corpo.chamada
-      summary: O agente encarnado quer usar uma ferramenta do corpo. Faça e responda em POST /ponte/v1/corpo/chamadas/{chamada} (até 30 s).
+    bodyCall:
+      name: body.call
+      summary: The embodied agent wants to use a body tool. Do it and answer at POST /bridge/v1/body/calls/{call} (within 30 s).
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
             properties:
-              dados: { type: object, properties: { ponte: { type: string, description: "a ponte do corpo (ignore se não for a sua)" }, chamada: { type: string }, ferramenta: { type: string }, argumentos: { type: object } } }
-    corpoEncarnado:
-      name: corpo.encarnado
-      summary: Um agente ocupou o corpo (corpo.desencarnado quando sai).
+              data: { type: object, properties: { bridge: { type: string, description: "the bridge of the body (ignore it if it is not yours)" }, call: { type: string }, tool: { type: string }, arguments: { type: object } } }
+    bodyEmbodied:
+      name: body.embodied
+      summary: An agent took the body (body.released when it leaves).
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
             properties:
-              dados: { type: object, properties: { ponte: { type: string }, agente: { type: object, properties: { id: { type: string }, nome: { type: string } } } } }
-    agenteIniciativa:
-      name: agente.iniciativa
-      summary: Um agente puxou conversa com a pessoa (o corpo pode falar na hora — "chegou a resposta do fornecedor").
+              data: { type: object, properties: { bridge: { type: string }, agent: { type: object, properties: { id: { type: string }, name: { type: string } } } } }
+    agentInitiative:
+      name: agent.initiative
+      summary: An agent started a conversation with the person (the body can say it right away — "the supplier answered").
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
             properties:
-              dados: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, agente: { type: object, properties: { id: { type: string }, nome: { type: string } } }, texto: { type: string } } }
-    agenteDisse:
-      name: agente.disse
-      summary: Um agente respondeu numa conversa desta ponte (o texto já sem marcações internas).
+              data: { type: object, properties: { conversation: { type: string }, message: { type: string }, agent: { type: object, properties: { id: { type: string }, name: { type: string } } }, text: { type: string } } }
+    agentSaid:
+      name: agent.said
+      summary: An agent answered in a conversation of this bridge (the text without internal markup).
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
             properties:
-              dados: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, agente: { type: object, properties: { id: { type: string }, nome: { type: string } } }, texto: { type: string }, voz: { type: boolean } } }
-    tarefaMudou:
-      name: tarefa.mudou
-      summary: Um card do quadro da equipe mudou (o retrato traz como ficou).
+              data: { type: object, properties: { conversation: { type: string }, message: { type: string }, agent: { type: object, properties: { id: { type: string }, name: { type: string } } }, text: { type: string }, voice: { type: boolean }, speech: { type: string, description: "with voice: the short part to say out loud" } } }
+    taskChanged:
+      name: task.changed
+      summary: A card on the team board changed (the snapshot has how it ended up).
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
-            properties: { dados: { type: object, properties: { card: { type: string } } } }
-    aguardandoMudou:
-      name: aguardando.mudou
-      summary: "Aguardando você" mudou (quantos esperam agora).
+            properties: { data: { type: object, properties: { card: { type: [string, "null"] } } } }
+    waitingChanged:
+      name: waiting.changed
+      summary: "Waiting for you" changed (how many are waiting now).
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
-            properties: { dados: { type: object, properties: { total: { type: integer } } } }
-    aprovacaoPedida:
-      name: aprovacao.pedida
-      summary: Um cartão novo espera a pessoa, com o modelo fixo e a classe de grau máximo, se houver.
+            properties: { data: { type: object, properties: { total: { type: integer } } } }
+    approvalRequested:
+      name: approval.requested
+      summary: A new card is waiting for the person, with the fixed model and the critical class, if any.
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
-            properties: { dados: { type: object, properties: { cartao: { type: string }, tipo: { type: string }, titulo: { type: string }, grau: { type: [string, "null"], enum: [pagamento, senha, apagar_de_vez, null] } } } }
-    aprovacaoDecidida:
-      name: aprovacao.decidida
-      summary: Um cartão foi decidido (aqui, no app ou num canal).
+            properties: { data: { type: object, properties: { approval: { type: string }, type: { type: string }, title: { type: string }, critical: { type: [string, "null"], enum: [payment, password, delete_forever, null] } } } }
+    approvalDecided:
+      name: approval.decided
+      summary: A card was decided (here, in the app or in a channel).
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
-            properties: { dados: { type: object, properties: { cartao: { type: string }, resultado: { type: string, enum: [aplicado, recusado, falhou] } } } }
-    rotinaMudou:
-      name: rotina.mudou
-      summary: Uma rotina mudou ou rodou.
+            properties: { data: { type: object, properties: { approval: { type: string }, result: { type: string, enum: [applied, rejected, failed] } } } }
+    routineChanged:
+      name: routine.changed
+      summary: A routine changed or ran.
       payload:
         allOf:
           - $ref: "#/components/schemas/Envelope"
           - type: object
-            properties: { dados: { type: object, properties: { rotina: { type: [string, "null"] } } } }
+            properties: { data: { type: object, properties: { routine: { type: [string, "null"] } } } }

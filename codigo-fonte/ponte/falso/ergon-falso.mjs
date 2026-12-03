@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Ergon falso: imita a Ponte (/ponte/v1) para testar uma ponte sem instalar o Ergon. Sem dependências.
+// Ergon falso (fake Ergon): imita a Ponte para testar uma ponte sem instalar o Ergon. Fala inglês em /bridge/v1 (o padrão)
+// e português em /ponte/v1, com o mesmo dicionário do Ergon de verdade. Precisa do Node 24 (roda o .ts do servidor).
 //
 //   node ponte/falso/ergon-falso.mjs [porta]        (padrão 8788)
 //
@@ -7,11 +8,12 @@
 // - PIN do grau máximo: 4826 (o cartão "Pagar fornecedor" é de grau máximo).
 // - O agente responde "Recebi: <texto>" meio segundo depois (evento agente.disse; com esperar: true, vem junto).
 // - "Ergon, bloquear sistema" devolve { bloqueado: true }.
-// - Corpo: POST /falso/chamar { ferramenta, argumentos } faz o agente chamar uma ferramenta do corpo (corpo.chamada);
-//   GET /falso/respostas mostra o que a ponte respondeu.
+// - Corpo: POST /fake/call { tool, arguments } (ou /falso/chamar) faz o agente chamar uma ferramenta do corpo (body.call);
+//   GET /fake/answers (ou /falso/respostas) mostra o que a ponte respondeu.
 // Não é o Ergon: é só o contrato, para o autor testar sozinho. Tudo fica na memória.
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { caminhoEmPortugues, erroEmIngles, eventoEmIngles, paraIngles, paraPortugues } from '../../server/src/services/ponte/ingles.ts';
 
 const PORTA = Number(process.argv[2] ?? process.env.PORTA ?? 8788);
 const CODIGO = 'TEST2345';
@@ -35,16 +37,22 @@ const AGENTES = [
 const cards = [{ id: 'tsk_falso_1', numero: 1, titulo: 'Relatório de vendas', coluna: 'Fazendo', responsavel: 'Hipátia', prazo: null, concluido: false }];
 
 const evento = (tipo, dados) => { eventos.push({ id: eventos.length + 1, tipo, dados, em: new Date().toISOString() }); };
-const json = (res, status, corpo) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(corpo)); };
-const erro = (res, status, codigo, mensagem) => json(res, status, { error: codigo, message: mensagem });
+// res.ingles: o pedido veio por /bridge/v1 (a resposta sai em inglês)
+const json = (res, status, corpo) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(res.ingles ? paraIngles(corpo) : corpo)); };
+const erro = (res, status, codigo, mensagem) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(res.ingles ? erroEmIngles(codigo, mensagem) : { error: codigo, message: mensagem })); };
 
 http.createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://falso');
+  const pt = caminhoEmPortugues(req.url ?? '/');
+  res.ingles = pt.ingles;
+  const url = new URL(pt.url, 'http://falso');
+  for (const [en, ptq] of [['since', 'desde'], ['limit', 'limite']]) if (url.searchParams.has(en) && !url.searchParams.has(ptq)) url.searchParams.set(ptq, url.searchParams.get(en));
   let corpo = {};
   if (req.method !== 'GET') { let b = ''; for await (const p of req) b += p; try { corpo = b ? JSON.parse(b) : {}; } catch { return erro(res, 400, 'json', 'JSON inválido'); } }
-  const rota = `${req.method} ${url.pathname}`;
+  if (url.pathname.startsWith('/ponte/v1/')) corpo = paraPortugues(corpo, { tipoDaPonte: url.pathname === '/ponte/v1/parear' });
+  // /fake/call e /fake/answers: os mesmos atalhos de teste em inglês
+  const rota = `${req.method} ${url.pathname.replace(/^\/fake\/call$/, '/falso/chamar').replace(/^\/fake\/answers$/, '/falso/respostas')}`;
   console.log(rota);
-  if (rota === 'GET /ponte/v1/compat') return json(res, 200, { api: 'ponte', versao: 1, falso: true, faces: { rest: true, eventos: true, sse: true }, recursos: ['parear', 'estado', 'eventos', 'falar', 'esperar', 'cards', 'cartoes', 'pin', 'corpo'] });
+  if (rota === 'GET /ponte/v1/compat') return json(res, 200, { api: 'ponte', versao: 1, fake: true, faces: { rest: true, eventos: true, sse: true }, recursos: ['parear', 'estado', 'eventos', 'falar', 'esperar', 'cards', 'cartoes', 'pin', 'corpo'] });
   if (rota === 'POST /ponte/v1/parear') {
     if (String(corpo.codigo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') !== CODIGO) return erro(res, 400, 'codigo', 'Código inválido (no Ergon falso é TEST-2345).');
     const token = `ergp_${crypto.randomBytes(32).toString('base64url')}`;
@@ -53,6 +61,7 @@ http.createServer(async (req, res) => {
     return json(res, 200, { token, ponte });
   }
   if (rota === 'POST /falso/chamar') {
+    corpo = paraPortugues(corpo);
     const chamada = `pch_falso_${crypto.randomBytes(6).toString('hex')}`;
     evento('corpo.chamada', { ponte: [...tokens.values()].at(-1)?.id ?? null, chamada, ferramenta: corpo.ferramenta, argumentos: corpo.argumentos ?? {} });
     return json(res, 200, { chamada });
@@ -77,7 +86,12 @@ http.createServer(async (req, res) => {
     }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     let cursor = desde ?? eventos.length;
-    const mandar = () => { for (const e of eventos.filter((x) => x.id > cursor)) { res.write(`id: ${e.id}\nevent: ${e.tipo}\ndata: ${JSON.stringify(e)}\n\n`); cursor = e.id; } };
+    const mandar = () => {
+      for (const e of eventos.filter((x) => x.id > cursor)) {
+        const x = res.ingles ? eventoEmIngles(e) : e;
+        res.write(`id: ${e.id}\nevent: ${x.type ?? e.tipo}\ndata: ${JSON.stringify(x)}\n\n`); cursor = e.id;
+      }
+    };
     mandar();
     const t = setInterval(mandar, 200);
     req.on('close', () => clearInterval(t));

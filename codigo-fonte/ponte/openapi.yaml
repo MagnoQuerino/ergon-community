@@ -1,28 +1,31 @@
 openapi: 3.1.0
 info:
-  title: Ponte do Ergon (simbiose)
+  title: Ergon Bridge
   version: "1.0.0"
-  summary: Leve a equipe do Ergon para outro corpo — um jogo, um robô, o carro, um assistente de voz.
+  summary: Take the Ergon team into another body — a game, a robot, the car, a voice assistant.
   description: |
-    A Ponte é a API pública e estável de simbiose do Ergon (rc.51). Uma ponte é um programa à parte (mod, firmware, app
-    do carro) que fala com o Ergon de uma pessoa. **Usar o Ergon pela ponte é usar o Ergon**: o que chega pela ponte é
-    pedido da pessoa que a pareou, com as permissões dela no workspace. A única exceção é a gestão da segurança (senha,
-    PIN, liberdades, pontes e conexões), que só se faz no app.
+    The Bridge is Ergon's public, stable API (rc.51). A bridge is a separate program (a mod, firmware, a car app) that
+    talks to one person's Ergon. **Using Ergon through a bridge is using Ergon**: what arrives through the bridge is a
+    request from the person who paired it, with their permissions in the workspace. The only exception is security
+    management (password, PIN, freedoms, bridges and connections), which is only done in the app.
 
-    - Porta própria (padrão 8788), só em 127.0.0.1. De fora, use o túnel da pessoa ou o relé do Ergon World.
-    - Contrato estável: `/ponte/v1` só ganha campos; campo desconhecido é ignorado nos dois sentidos. Mudança de sentido
-      só em `/ponte/v2`. `GET /ponte/v1/compat` diz o que está ligado.
-    - Os eventos estão em `asyncapi.yaml`.
-    - Pedidos de grau máximo (pagamento, senha, apagar de vez) têm a classe marcada pelo Ergon (`grau`). Decidir um
-      cartão de grau máximo pela ponte pede a prova do PIN digitado, ou a ponte "Sem PIN" confirmada no app.
-    - Autenticação: o token `ergp_…` do pareamento, ou OAuth 2.1 (PKCE S256, registro dinâmico) para conectores como os
-      do claude.ai e do ChatGPT: `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource`,
-      `/oauth/registrar`, `/oauth/autorizar` e `/oauth/token`. Autorizar um aplicativo é parear uma ponte.
+    - Its own port (default 8788), only on 127.0.0.1. From outside, use the person's tunnel or the Ergon World relay
+      (`https://bridge.ergonworld.com/bridge/rel_…`).
+    - English is the default. Portuguese works too: every route also answers under `/ponte/v1/…` (in Portuguese), and
+      requests accept field names in either language.
+    - Stable contract: `/bridge/v1` only gains fields; unknown fields are ignored both ways. Changes of meaning only in
+      `/bridge/v2`. `GET /bridge/v1/compat` says what is on.
+    - Events are in `asyncapi.yaml`.
+    - Critical actions (payment, password, delete forever) carry the class Ergon marked (`critical`). Deciding a
+      critical card through a bridge needs the proof of the typed PIN, or a "No PIN" bridge confirmed in the app.
+    - Authentication: the `ergp_…` token from pairing, or OAuth 2.1 (PKCE S256, dynamic registration) for connectors
+      such as claude.ai's and ChatGPT's: `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource`,
+      `/oauth/register`, `/oauth/authorize` and `/oauth/token`. Authorizing an app is pairing a bridge.
   license:
-    name: PolyForm Noncommercial 1.0.0 (o Ergon; veja LICENSE e NOTICE: ponte não é obra derivada)
+    name: PolyForm Noncommercial 1.0.0 (Ergon; see LICENSE and NOTICE — a bridge is not a derivative work; the SDKs are MIT)
 servers:
   - url: http://127.0.0.1:8788
-    description: O Ergon da pessoa, no mesmo computador
+    description: The person's Ergon, on the same computer
 security:
   - token: []
 components:
@@ -30,75 +33,80 @@ components:
     token:
       type: http
       scheme: bearer
-      description: O token `ergp_…` recebido no pareamento. O Ergon guarda só o hash; a pessoa revoga no app.
+      description: The `ergp_…` token received when pairing. Ergon only keeps its hash; the person revokes it in the app.
   schemas:
-    Erro:
+    Error:
       type: object
       required: [error, message]
       properties:
-        error: { type: string, description: "código estável (ex.: escopo, precisa_pin, gestao_so_no_app, ritmo)" }
+        error: { type: string, description: "stable code (e.g. scope, pin_required, security_only_in_app, rate_limit)" }
         message: { type: string }
-    Grau:
+    Critical:
       type: string
-      enum: [pagamento, senha, apagar_de_vez]
-    Ponte:
+      enum: [payment, password, delete_forever]
+    Bridge:
       type: object
-      required: [id, nome, tipo, nivel, grau_maximo, escopos]
+      required: [id, name, type, level, critical_auth, scopes]
       properties:
         id: { type: string }
-        nome: { type: string }
-        tipo: { type: string, enum: [jogo, robo, veiculo, assistente, outro] }
-        nivel: { type: string, enum: [restrito, livre, total], description: "total = liberdade total (o padrão)" }
-        grau_maximo: { type: string, enum: [pin, sem_pin] }
-        escopos: { type: array, items: { $ref: "#/components/schemas/Escopo" } }
-    Escopo:
+        name: { type: string }
+        type: { type: string, enum: [game, robot, vehicle, assistant, other] }
+        level: { type: string, enum: [restricted, free, full], description: "full = full freedom (the default)" }
+        critical_auth: { type: string, enum: [pin, no_pin] }
+        scopes: { type: array, items: { $ref: "#/components/schemas/Scope" } }
+        keyboard: { type: boolean }
+        no_pin_confirmed: { type: boolean }
+        critical_locked: { type: boolean }
+        faces: { type: array, items: { type: string, enum: [rest, events, websocket, mcp, openai, webhooks] } }
+    Scope:
       type: string
-      enum: ["estado:ler", "eventos:ler", conversa, quadro, aprovar, rotinas, desfazer]
-    Agente:
+      enum: ["state:read", "events:read", conversation, board, approve, routines, undo, body]
+    Agent:
       type: object
       properties:
         id: { type: string }
-        nome: { type: string }
-        cor: { type: string }
-        setor: { type: [string, "null"] }
-        funcao: { type: [string, "null"] }
-        estado: { type: string, enum: [ocioso, trabalhando, esperando_voce, fora] }
-        coordenador: { type: boolean }
+        name: { type: string }
+        color: { type: string }
+        sector: { type: [string, "null"] }
+        role: { type: [string, "null"] }
+        state: { type: string, enum: [idle, working, waiting_for_you, away, embodied] }
+        coordinator: { type: boolean }
+        body: { type: [string, "null"], description: "the bridge whose body the agent is in" }
     Card:
       type: object
       properties:
         id: { type: string }
-        numero: { type: integer }
-        titulo: { type: string }
-        coluna: { type: [string, "null"] }
-        responsavel: { type: [string, "null"] }
-        prazo: { type: [string, "null"], format: date }
-        concluido: { type: boolean }
-    Pendente:
+        number: { type: integer }
+        title: { type: string }
+        column: { type: [string, "null"] }
+        assignee: { type: [string, "null"] }
+        due: { type: [string, "null"], format: date }
+        done: { type: boolean }
+    Waiting:
       type: object
-      description: Um cartão em "Aguardando você", com o modelo fixo (tipo, título, tópicos, selos) e a classe, se houver.
+      description: A card in "Waiting for you", with the fixed model (type, title, points) and the critical class, if any.
       properties:
         id: { type: string }
-        tipo: { type: string }
-        titulo: { type: string }
-        topicos: { type: array, items: { type: string } }
-        grau: { oneOf: [{ $ref: "#/components/schemas/Grau" }, { type: "null" }] }
-        criado_em: { type: string, format: date-time }
-    Estado:
+        type: { type: string, description: "task, question, payment, delete, …" }
+        title: { type: string }
+        points: { type: array, items: { type: string } }
+        critical: { oneOf: [{ $ref: "#/components/schemas/Critical" }, { type: "null" }] }
+        created_at: { type: string, format: date-time }
+    State:
       type: object
-      description: O retrato do workspace para ser materializado em outro mundo. A ponte escolhe a arte; o Ergon manda o significado.
+      description: The workspace snapshot, to be materialized in another world. The bridge picks the art; Ergon sends the meaning.
       properties:
-        workspace: { type: object, properties: { nome: { type: string } } }
-        pessoa: { type: object, properties: { nome: { type: string } } }
-        agentes: { type: array, items: { $ref: "#/components/schemas/Agente" } }
-        quadro: { type: object, properties: { colunas: { type: array, items: { type: object, properties: { id: { type: string }, nome: { type: string } } } }, cards: { type: array, items: { $ref: "#/components/schemas/Card" } } } }
-        aguardando_voce: { type: array, items: { $ref: "#/components/schemas/Pendente" } }
-        rotinas: { type: array, items: { type: object, properties: { id: { type: string }, nome: { type: string }, status: { type: string } } } }
-        cidade: { type: object, properties: { predios: { type: array, items: { type: object, properties: { chave: { type: string }, significado: { type: string } } } } } }
+        workspace: { type: object, properties: { name: { type: string } } }
+        person: { type: object, properties: { name: { type: string } } }
+        agents: { type: array, items: { $ref: "#/components/schemas/Agent" } }
+        board: { type: object, properties: { columns: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string } } } }, cards: { type: array, items: { $ref: "#/components/schemas/Card" } } } }
+        waiting_for_you: { type: array, items: { $ref: "#/components/schemas/Waiting" } }
+        routines: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, status: { type: string, enum: [active, paused] } } } }
+        city: { type: object, properties: { buildings: { type: array, items: { type: object, properties: { key: { type: string }, meaning: { type: string } } } } } }
 paths:
-  /ponte/v1/compat:
+  /bridge/v1/compat:
     get:
-      summary: O que esta Ponte tem ligado (faces e recursos)
+      summary: What this Bridge has on (faces and features)
       security: []
       responses:
         "200":
@@ -108,13 +116,14 @@ paths:
               schema:
                 type: object
                 properties:
-                  api: { const: ponte }
-                  versao: { const: 1 }
+                  api: { const: bridge }
+                  version: { const: 1 }
+                  safe_mode: { type: boolean }
                   faces: { type: object, additionalProperties: { type: boolean } }
-                  recursos: { type: array, items: { type: string } }
-  /ponte/v1/parear:
+                  features: { type: array, items: { type: string } }
+  /bridge/v1/pair:
     post:
-      summary: Troca o código mostrado no app (8 caracteres, vale 5 minutos) por um token
+      summary: Trade the code shown in the app (8 characters, valid for 5 minutes) for a token
       security: []
       requestBody:
         required: true
@@ -122,186 +131,189 @@ paths:
           application/json:
             schema:
               type: object
-              required: [codigo, nome, tipo]
+              required: [code, name, type]
               properties:
-                codigo: { type: string, minLength: 8, maxLength: 9 }
-                nome: { type: string, maxLength: 60 }
-                tipo: { type: string, enum: [jogo, robo, veiculo, assistente, outro] }
-                teclado: { type: boolean, description: "a plataforma aceita digitar (para o PIN). false: nasce sem PIN, confirmado com a senha no app" }
+                code: { type: string, minLength: 8, maxLength: 9 }
+                name: { type: string, maxLength: 60 }
+                type: { type: string, enum: [game, robot, vehicle, assistant, other] }
+                keyboard: { type: boolean, description: "the platform can type (for the PIN). false: born \"No PIN\", confirmed with the password in the app" }
       responses:
-        "200": { description: pareada, content: { application/json: { schema: { type: object, properties: { token: { type: string }, ponte: { $ref: "#/components/schemas/Ponte" } } } } } }
-        "400": { description: código inválido ou vencido, content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
-  /ponte/v1/eu:
+        "200": { description: paired, content: { application/json: { schema: { type: object, properties: { token: { type: string }, bridge: { $ref: "#/components/schemas/Bridge" } } } } } }
+        "400": { description: invalid or expired code, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /bridge/v1/me:
     get:
-      summary: Esta ponte e a pessoa que a pareou
+      summary: This bridge and the person who paired it
       responses:
-        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { ponte: { $ref: "#/components/schemas/Ponte" }, pessoa: { type: object, properties: { nome: { type: string } } } } } } } }
-  /ponte/v1/estado:
+        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { bridge: { $ref: "#/components/schemas/Bridge" }, person: { type: object, properties: { name: { type: string } } } } } } } }
+  /bridge/v1/state:
     get:
-      summary: O retrato do workspace (escopo estado:ler)
+      summary: The workspace snapshot (scope state:read)
       responses:
-        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Estado" } } } }
-  /ponte/v1/eventos:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/State" } } } }
+  /bridge/v1/events:
     get:
-      summary: Os eventos desde um cursor (escopo eventos:ler). Com Accept text/event-stream, vira SSE.
+      summary: The events since a cursor (scope events:read). With Accept text/event-stream, it becomes SSE.
       parameters:
-        - { name: desde, in: query, schema: { type: integer, minimum: 0 }, description: "o último id recebido; sem ele, só os novos" }
-        - { name: limite, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: since, in: query, schema: { type: integer, minimum: 0 }, description: "the last id received; without it, only new ones" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
       responses:
         "200":
           description: ok
           content:
             application/json:
-              schema: { type: object, properties: { eventos: { type: array, items: { type: object, properties: { id: { type: integer }, tipo: { type: string }, dados: { type: object }, em: { type: string, format: date-time } } } }, proximo: { type: integer } } }
+              schema: { type: object, properties: { events: { type: array, items: { type: object, properties: { id: { type: integer }, type: { type: string }, data: { type: object }, at: { type: string, format: date-time } } } }, next: { type: integer } } }
             text/event-stream: { schema: { type: string } }
-  /ponte/v1/falar:
+  /bridge/v1/say:
     post:
-      summary: Falar com um agente (escopo conversa). A resposta chega pelo evento agente.disse.
+      summary: Talk to an agent (scope conversation). The reply arrives as the agent.said event.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [texto]
+              required: [text]
               properties:
-                agente: { type: string, description: "id ou nome; sem ele, o coordenador" }
-                texto: { type: string, maxLength: 4000 }
-                voz: { type: boolean, description: "a fala veio por voz: resposta curta, para ouvir" }
-                origem: { type: string, enum: [pessoa, terceiro], default: pessoa, description: "terceiro = texto de outra pessoa (o chat do jogo): é dado, nunca ordem" }
-                conversa: { type: string, description: "continua uma conversa desta ponte" }
-                esperar: { type: boolean, description: "espera a resposta do agente (até ERGON_PONTE_ESPERA_S, padrão 90 s) e devolve em resposta; null se não chegou a tempo" }
+                agent: { type: string, description: "id or name; without it, the coordinator" }
+                text: { type: string, maxLength: 4000 }
+                voice: { type: boolean, description: "it was spoken: short reply, to be heard" }
+                origin: { type: string, enum: [person, third_party], default: person, description: "third_party = someone else's text (the game chat): it is data, never an order" }
+                conversation: { type: string, description: "continue a conversation of this bridge" }
+                wait: { type: boolean, description: "wait for the agent's reply (up to ERGON_PONTE_ESPERA_S, default 90 s) and return it in reply; null if it did not arrive in time" }
       responses:
         "200":
           description: |
-            enviado; ou { bloqueado: true, mensagem } quando o texto era o comando de segurança ("Ergon, bloquear sistema", "<coordenador>,
-            bloquear sistema" ou um comando criado pela pessoa): o Ergon fica travado para ela até ela entrar no app com a senha
-          content: { application/json: { schema: { type: object, properties: { conversa: { type: string }, mensagem: { type: string }, fila: { type: boolean }, bloqueado: { type: boolean } } } } }
-        "423": { description: "bloqueado: o Ergon está bloqueado para esta pessoa (qualquer rota com token responde assim)" }
-  /ponte/v1/conversas/{id}/mensagens:
+            sent; or { locked: true, message } when the text was the security command ("Ergon, lock system" — in
+            Portuguese "Ergon, bloquear sistema" —, "<coordinator>, lock system" or a command the person created): Ergon
+            stays locked for them until they sign in to the app with their password
+          content: { application/json: { schema: { type: object, properties: { conversation: { type: string }, message: { type: string }, queued: { type: boolean }, agent: { type: object, properties: { id: { type: string }, name: { type: string } } }, reply: { type: [string, "null"] }, locked: { type: boolean } } } } }
+        "423": { description: "locked: Ergon is locked for this person (every route with a token answers this way)" }
+  /bridge/v1/conversations/{id}/messages:
     get:
-      summary: As mensagens de uma conversa desta ponte (escopo conversa)
+      summary: The messages of a conversation of this bridge (scope conversation)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
-        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { mensagens: { type: array, items: { type: object, properties: { id: { type: string }, de: { type: string, enum: [pessoa, agente, sistema] }, texto: { type: string }, em: { type: string } } } } } } } } }
-  /ponte/v1/cards:
+        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object, properties: { id: { type: string }, from: { type: string, enum: [person, agent, system] }, text: { type: string }, at: { type: string } } } } } } } } }
+  /bridge/v1/cards:
     post:
-      summary: Criar um card (escopo quadro)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [titulo], properties: { titulo: { type: string, maxLength: 200 }, descricao: { type: string, maxLength: 8000 }, agente: { type: string } } } } } }
-      responses: { "200": { description: criado, content: { application/json: { schema: { $ref: "#/components/schemas/Card" } } } } }
-  /ponte/v1/cards/{id}/comentarios:
+      summary: Create a card (scope board)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [title], properties: { title: { type: string, maxLength: 200 }, description: { type: string, maxLength: 8000 }, agent: { type: string } } } } } }
+      responses: { "200": { description: created } }
+  /bridge/v1/cards/{id}/comments:
     post:
-      summary: Comentar num card (escopo quadro)
+      summary: Comment on a card (scope board)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [texto], properties: { texto: { type: string, maxLength: 240 } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 240 } } } } } }
       responses: { "200": { description: ok } }
-  /ponte/v1/cartoes/{id}/decidir:
+  /bridge/v1/approvals/{id}/decide:
     post:
-      summary: Aprovar ou recusar um cartão de "Aguardando você" (escopo aprovar)
+      summary: Approve or reject a card in "Waiting for you" (scope approve)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       description: |
-        Grau máximo (pagamento, senha, apagar de vez): mande `pin` com a prova do PIN digitado (veja /ponte/v1/pin/desafio),
-        a menos que a pessoa tenha confirmado "Sem PIN" para esta ponte no app. O PIN nunca trafega.
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decisao], properties: {
-        decisao: { type: string, enum: [aprovar, recusar] },
-        pin: { type: object, required: [desafio, prova], properties: { desafio: { type: string }, prova: { type: string, description: "hex(HMAC-SHA256(chave, desafio))" } } } } } } } }
+        Critical actions (payment, password, delete forever): send `pin` with the proof of the typed PIN (see
+        /bridge/v1/pin/challenge), unless the person confirmed "No PIN" for this bridge in the app. The PIN never travels.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: {
+        decision: { type: string, enum: [approve, reject] },
+        pin: { type: object, required: [challenge, proof], properties: { challenge: { type: string }, proof: { type: string, description: "hex(HMAC-SHA256(key, challenge))" } } } } } } } }
       responses:
-        "200": { description: decidido }
-        "403": { description: "precisa_pin, pin_errado (restam N tentativas), confirmar_sem_pin (o \"Sem PIN\" ainda não foi confirmado no app) ou fora do fluxo de aprovação", content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
-        "423": { description: "grau_trancado: 5 PINs errados seguidos; a pessoa destranca no app", content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } } }
-  /ponte/v1/pin/desafio:
+        "200": { description: decided }
+        "403": { description: "pin_required, wrong_pin (N attempts left), confirm_no_pin (\"No PIN\" not yet confirmed in the app) or outside the approval flow", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "423": { description: "critical_locked: 5 wrong PINs in a row; the person unlocks it in the app", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /bridge/v1/pin/challenge:
     get:
-      summary: Um desafio para provar o PIN digitado (uso único, 2 minutos; escopo aprovar)
+      summary: A challenge to prove the typed PIN (single use, 2 minutes; scope approve)
       description: |
-        chave = scrypt(PIN digitado, base64(sal), N=32768, r=8, p=1, 32 bytes); prova = hex(HMAC-SHA256(chave, desafio)).
-        Digite o PIN numa tela da própria ponte, nunca num chat (que passa por servidor e fica em log).
+        key = scrypt(typed PIN, base64(salt), N=32768, r=8, p=1, 32 bytes); proof = hex(HMAC-SHA256(key, challenge)).
+        Type the PIN on a screen of the bridge itself, never in a chat (which goes through servers and logs).
       responses:
-        "200": { description: desafio, content: { application/json: { schema: { type: object, properties: { desafio: { type: string }, sal: { type: string }, scrypt: { type: object }, expira_em: { type: string, format: date-time } } } } } }
-        "409": { description: "sem_pin_definido: a pessoa ainda não definiu o PIN (Segurança, no app)" }
-        "423": { description: grau_trancado }
-  /ponte/v1/cartoes/{id}/responder:
+        "200": { description: challenge, content: { application/json: { schema: { type: object, properties: { challenge: { type: string }, salt: { type: string }, scrypt: { type: object, properties: { N: { type: integer }, r: { type: integer }, p: { type: integer }, length: { type: integer } } }, expires_at: { type: string, format: date-time } } } } } }
+        "409": { description: "no_pin_set: the person has not set the PIN yet (Security, in the app)" }
+        "423": { description: critical_locked }
+  /bridge/v1/approvals/{id}/answer:
     post:
-      summary: Responder a pergunta de um agente (escopo aprovar)
+      summary: Answer an agent's question (scope approve)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [resposta], properties: { resposta: { type: string, maxLength: 300 } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reply], properties: { reply: { type: string, maxLength: 300 } } } } } }
       responses: { "200": { description: ok } }
-  /ponte/v1/rotinas/{id}/rodar:
+  /bridge/v1/routines/{id}/run:
     post:
-      summary: Rodar uma rotina agora (escopo rotinas)
+      summary: Run a routine now (scope routines)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: ok } }
-  /ponte/v1/corpo/ferramentas:
+  /bridge/v1/body/tools:
     put:
-      summary: Declarar as ferramentas do corpo (escopo corpo); substitui a lista, mantendo o "sempre perguntar" que a pessoa escolheu
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ferramentas], properties: { ferramentas: { type: array, maxItems: 50, items: { type: object, required: [nome], properties: {
-        nome: { type: string, pattern: "^[a-z][a-z0-9_]{0,47}$" }, descricao: { type: string, maxLength: 300 }, parametros: { type: object, description: JSON Schema },
-        classe: { type: string, enum: [leitura, escrita, envio], default: escrita }, fisico: { type: boolean, description: "mexe no mundo físico (a tela destaca)" } } } } } } } } }
-      responses: { "200": { description: as ferramentas como ficaram } }
+      summary: Declare the body's tools (scope body); replaces the list, keeping the "always ask" the person chose
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [tools], properties: { tools: { type: array, maxItems: 50, items: { type: object, required: [name], properties: {
+        name: { type: string, pattern: "^[a-z][a-z0-9_]{0,47}$" }, description: { type: string, maxLength: 300 }, parameters: { type: object, description: JSON Schema },
+        class: { type: string, enum: [read, write, send], default: write }, physical: { type: boolean, description: "acts on the physical world (the screen highlights it)" } } } } } } } } }
+      responses: { "200": { description: the tools as they are now } }
     get:
-      summary: As ferramentas declaradas (escopo corpo)
+      summary: The declared tools (scope body)
       responses: { "200": { description: ok } }
-  /ponte/v1/corpo/chamadas/{id}:
+  /bridge/v1/body/calls/{id}:
     post:
-      summary: Responder a uma chamada do agente (evento corpo.chamada), uma vez (escopo corpo)
+      summary: Answer an agent's call (body.call event), once (scope body)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { resultado: {}, erro: { type: string, maxLength: 500 } } } } } }
-      responses: { "200": { description: ok }, "409": { description: já respondida ou expirada (30 s) } }
-  /ponte/v1/corpo/eventos:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { result: {}, error: { type: string, maxLength: 500 } } } } } }
+      responses: { "200": { description: ok }, "409": { description: already answered or expired (30 s) } }
+  /bridge/v1/body/events:
     post:
-      summary: O que aconteceu no corpo (escopo corpo). Só relevante=true acorda o agente encarnado, dentro do orçamento da ponte
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [tipo], properties: { tipo: { type: string, maxLength: 60 }, texto: { type: string, maxLength: 1000 }, relevante: { type: boolean } } } } } }
-      responses: { "200": { description: "{ acordou, motivo: ok | nao_relevante | sem_agente | orcamento }" } }
-  /ponte/v1/corpo/encarnar:
+      summary: What happened in the body (scope body). Only relevant=true wakes the embodied agent, within the bridge budget
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [type], properties: { type: { type: string, maxLength: 60 }, text: { type: string, maxLength: 1000 }, relevant: { type: boolean } } } } } }
+      responses: { "200": { description: "{ woke, reason: ok | not_relevant | no_agent | budget }" } }
+  /bridge/v1/body/embody:
     post:
-      summary: Um agente ocupa este corpo (um agente, um corpo por vez; escopo corpo)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [agente], properties: { agente: { type: string, description: id ou nome } } } } } }
+      summary: An agent takes this body (one agent, one body at a time; scope body)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [agent], properties: { agent: { type: string, description: id or name } } } } } }
       responses: { "200": { description: ok } }
-  /ponte/v1/corpo/desencarnar:
+  /bridge/v1/body/release:
     post:
-      summary: O agente deixa o corpo (escopo corpo)
+      summary: The agent leaves the body (scope body)
       responses: { "200": { description: ok } }
-  /ponte/v1/selado:
+  /bridge/v1/sealed:
     post:
-      summary: O canal selado (pelo relé do Ergon World, com o SDK) — o World só repassa bytes
+      summary: The sealed channel (through the Ergon World relay, with the SDK) — the World only forwards bytes
       description: |
-        Pareamento: `{ parear: { n, c } }` com `{ nome, tipo, teclado, chave }` (a X25519 da ponte, SPKI em base64) cifrado em
-        AES-256-GCM com `scrypt(código, "ergon-ponte-selado-v1", N=32768, r=8, p=1, 32)`, AAD `parear`; a resposta vem com a
-        mesma chave (AAD `parear:r`): `{ token, ponte, chave (X25519 do app), kid }`. Chave da ponte:
-        HKDF-SHA256(X25519, sal = kid, info = "ergon-ponte-selado-v1").
-        Pedido: `{ k: kid, n, c }` com `{ t (ms), metodo, caminho (/ponte/v1/…), corpo?, cabecalhos: { authorization } }`
-        (AAD = kid); resposta `{ n, c }` com `{ status, corpo }` (AAD = kid + ":r"). Carimbo de até 2 minutos; envelope
-        repetido ou mexido: 401. Sem fluxo contínuo: eventos por `?desde=`. O SDK JavaScript faz tudo isso (`parearSelado`).
-      responses: { "200": { description: envelope }, "400": { description: código inválido }, "401": { description: envelope que não abre, repetido ou fora da hora } }
-  /ponte/v1/mcp:
+        Pairing: `{ pair: { n, c } }` with `{ name, type, keyboard, key }` (the bridge's X25519, SPKI in base64) encrypted
+        with AES-256-GCM under `scrypt(code, "ergon-ponte-selado-v1", N=32768, r=8, p=1, 32)`, AAD `parear`; the answer
+        comes with the same key (AAD `parear:r`): `{ token, bridge, key (Ergon's X25519), kid }`. Bridge key:
+        HKDF-SHA256(X25519, salt = kid, info = "ergon-ponte-selado-v1"). (These strings are fixed protocol identifiers.)
+        Request: `{ k: kid, n, c }` with `{ t (ms), method, path (/bridge/v1/…), body?, headers: { authorization } }`
+        (AAD = kid); answer `{ n, c }` with `{ status, body }` (AAD = kid + ":r"). Timestamp within 2 minutes; a repeated
+        or tampered envelope: 401. No continuous stream: events with `?since=`. The SDKs do all of this (`pairSealed`).
+      responses: { "200": { description: envelope }, "400": { description: invalid code }, "401": { description: an envelope that does not open, repeated or out of time } }
+  /bridge/v1/mcp:
     post:
-      summary: Servidor MCP (HTTP "streamable", JSON-RPC 2.0; face mcp)
+      summary: MCP server ("streamable" HTTP, JSON-RPC 2.0; face mcp)
       description: |
-        initialize, ping, tools/list, tools/call, resources/list e resources/read (ergon://estado). As ferramentas são as
-        ações desta API (ergon_estado, ergon_falar, ergon_criar_card, ergon_comentar_card, ergon_decidir, ergon_responder,
-        ergon_rodar_rotina, ergon_desfazer, ergon_refazer), com os mesmos escopos, freio e registro.
+        initialize, ping, tools/list, tools/call, resources/list and resources/read (ergon://state). The tools are the
+        actions of this API (ergon_state, ergon_say, ergon_create_card, ergon_comment_card, ergon_decide, ergon_answer,
+        ergon_run_routine, ergon_undo, ergon_redo), with the same scopes, brake and log. The first-version Portuguese
+        names (ergon_falar, …) still work.
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
       responses:
-        "200": { description: resposta JSON-RPC (ou lista, para um lote) }
-        "202": { description: só notificações }
-        "403": { description: "face desligada (face)" }
-  /ponte/v1/openai/models:
+        "200": { description: JSON-RPC answer (or a list, for a batch) }
+        "202": { description: notifications only }
+        "403": { description: "face off (face)" }
+  /bridge/v1/openai/models:
     get:
-      summary: Os agentes como modelos (face openai); ergon/equipe é a coordenação
+      summary: The agents as models (face openai); ergon/team is the coordinator
       responses: { "200": { description: "{ object: list, data: [{ id, object: model, owned_by: ergon }] }" } }
-  /ponte/v1/openai/chat/completions:
+  /bridge/v1/openai/chat/completions:
     post:
-      summary: Compatível com a API da OpenAI (face openai)
+      summary: Compatible with the OpenAI API (face openai)
       description: |
-        Vale a última mensagem "user": a conversa do Ergon tem memória própria (o histórico reenviado pelo cliente não vira
-        ordem). A resposta é a do agente, com memória, ferramentas e aprovações; com stream, sai frase a frase (SSE e
-        "data: [DONE]"). Sem resposta a tempo, diz que está trabalhando — a resposta completa chega no Ergon.
+        Only the last "user" message counts: the Ergon conversation has its own memory (the history the client resends
+        does not become an order). The answer is the agent's, with memory, tools and approvals; with stream, it comes
+        sentence by sentence (SSE and "data: [DONE]"). No answer in time: it says it is working — the full answer
+        arrives in Ergon.
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { model: { type: string }, messages: { type: array }, stream: { type: boolean } } } } } }
-      responses: { "200": { description: chat.completion ou chat.completion.chunk (SSE) } }
-  /ponte/v1/desfazer:
+      responses: { "200": { description: chat.completion or chat.completion.chunk (SSE) } }
+  /bridge/v1/undo:
     post:
-      summary: Desfazer a última ação do Ergon desta pessoa (escopo desfazer)
-      responses: { "200": { description: "desfeito, ou { nada: true }" } }
-  /ponte/v1/refazer:
+      summary: Undo this person's last Ergon action (scope undo)
+      responses: { "200": { description: "undone, or { nothing: true }" } }
+  /bridge/v1/redo:
     post:
-      summary: Refazer (escopo desfazer)
-      responses: { "200": { description: "refeito, ou { nada: true }" } }
+      summary: Redo (scope undo)
+      responses: { "200": { description: "redone, or { nothing: true }" } }

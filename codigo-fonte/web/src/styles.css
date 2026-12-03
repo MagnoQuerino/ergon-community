@@ -4184,3 +4184,78 @@ kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding
 .freio h4 { margin: 14px 0 4px; }
 .ponte-num { width: 6em; }
 .loja-pontes { display: grid; gap: 8px; }
+
+/* rc.51, padronização: as seis peças comuns (protótipo aprovado em 03/12). Só cores de função dos temas. */
+/* peça 2: o selo de estado — uma palavra, com ícone; "Esperando você" é o único que pede ação (amarelo) */
+.estado { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 12.5px; font-weight: 600; line-height: 1.5; border: 1px solid; white-space: nowrap; }
+.estado--neutro { background: var(--neutro-suave); color: var(--neutro-texto); border-color: var(--neutro-borda); }
+.estado--info { background: var(--info-suave); color: var(--info-texto); border-color: var(--info-borda); }
+.estado--atencao { background: var(--atencao-suave); color: var(--atencao-texto); border-color: var(--atencao-borda); }
+.estado--marca { background: var(--marca-suave); color: var(--marca-texto); border-color: var(--marca-borda); }
+.estado--sucesso { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+.estado--perigo { background: var(--perigo-suave); color: var(--perigo-texto); border-color: var(--perigo-borda); }
+.estado--urgente { background: var(--urgente-suave); color: var(--urgente-texto); border-color: var(--urgente-borda); }
+.estado--agua { background: var(--agua-suave); color: var(--agua-texto); border-color: var(--agua-borda); }
+.estado--apagado { background: transparent; color: var(--muted); border-color: var(--line); border-style: dashed; }
+
+/* peça 3: o modelo de erro */
+.erro-cartao { background: var(--perigo-suave-3); color: var(--ink); border: 1px solid var(--perigo-borda); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 10px; }
+.erro-cartao__cab { display: flex; gap: 10px; align-items: flex-start; }
+.erro-cartao__cab > svg { color: var(--perigo-texto); flex: none; margin-top: 1px; }
+.erro-cartao__cab p { margin: 2px 0 0; color: var(--ink); }
+.erro-cartao__acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.erro-cartao__tecnico summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.erro-cartao__tecnico pre { margin: 6px 0 0; padding: 8px 10px; background: var(--codigo-fundo); color: var(--codigo-texto); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+
+/* peça 4: a linha de evento na conversa */
+.evento { border-left: 3px solid var(--line); padding: 4px 0 4px 10px; margin: 6px 0; color: var(--ink); }
+.evento__linha { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.evento__selo { display: inline-flex; width: 24px; height: 24px; border-radius: 7px; align-items: center; justify-content: center; flex: none; }
+.evento__frase { flex: 1; min-width: 0; font-size: 13.5px; }
+.evento__hora { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.evento__abrir[aria-expanded="true"] svg { transform: rotate(180deg); }
+.evento__corpo { margin: 6px 0 2px 32px; font-size: 13px; }
+.evento--riscado .evento__frase { text-decoration: line-through; color: var(--muted); }
+.evento--info { border-left-color: var(--info-borda); } .evento--info .evento__selo { background: var(--info-suave); color: var(--info-texto); }
+.evento--agua { border-left-color: var(--agua-borda); } .evento--agua .evento__selo { background: var(--agua-suave); color: var(--agua-texto); }
+.evento--sucesso { border-left-color: var(--sucesso-borda); } .evento--sucesso .evento__selo { background: var(--sucesso-suave); color: var(--sucesso-texto); }
+.evento--marca { border-left-color: var(--marca-borda); } .evento--marca .evento__selo { background: var(--marca-suave); color: var(--marca-texto); }
+.evento--dourado { border-left-color: var(--dourado-borda); } .evento--dourado .evento__selo { background: var(--dourado-suave); color: var(--dourado-texto); }
+.evento--urgente { border-left-color: var(--urgente-borda); } .evento--urgente .evento__selo { background: var(--urgente-suave); color: var(--urgente-texto); }
+.evento--neutro { border-left-color: var(--neutro-borda); } .evento--neutro .evento__selo { background: var(--neutro-suave); color: var(--neutro-texto); }
+.evento--atencao { border-left-color: var(--atencao-borda); } .evento--atencao .evento__selo { background: var(--atencao-suave); color: var(--atencao-texto); }
+.evento--perigo { border-left-color: var(--perigo-borda); } .evento--perigo .evento__selo { background: var(--perigo-suave); color: var(--perigo-texto); }
+
+/* peça 5: o painel "Mostrar detalhes" — ao lado no computador, por cima no celular */
+.painel-detalhes { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); z-index: 60; background: var(--panel); color: var(--ink); border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgba(16, 24, 32, .14); display: flex; flex-direction: column; }
+.painel-detalhes__alca { display: none; }
+.painel-detalhes__cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px 8px; }
+.painel-detalhes__abas { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); overflow-x: auto; overscroll-behavior-x: contain; }
+.painel-detalhes__abas [role="tab"] { border: 0; background: transparent; color: var(--muted); padding: 8px 10px; cursor: pointer; border-bottom: 2px solid transparent; font: inherit; font-size: 13.5px; white-space: nowrap; }
+.painel-detalhes__abas [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--marca-borda-forte); font-weight: 600; }
+.painel-detalhes__aba { flex: 1; overflow: auto; padding: 12px 14px 16px; }
+@media (max-width: 720px) {
+  .painel-detalhes { top: auto; left: 0; width: 100%; max-height: 82vh; border-left: 0; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; box-shadow: 0 -10px 30px rgba(16, 24, 32, .18); }
+  .painel-detalhes__alca { display: block; width: 40px; height: 4px; border-radius: 4px; background: var(--borda-forte); margin: 8px auto 0; }
+}
+
+/* peça 6: "O que muda" — antes e depois, linha a linha */
+.muda { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); overflow: hidden; }
+.muda__cab { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.muda__titulo { font-weight: 600; margin-right: auto; }
+.muda__resumo { display: flex; gap: 6px; flex-wrap: wrap; }
+.muda__l { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 1fr; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line-suave); font-size: 13px; align-items: baseline; }
+.muda__l--cab { border-top: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.muda__campo { color: var(--muted); }
+.muda__igual { grid-column: 2 / 4; color: var(--muted); }
+.muda__antes { background: var(--perigo-suave); color: var(--perigo-texto); border-radius: 6px; padding: 1px 6px; text-decoration: line-through; }
+.muda__depois { background: var(--sucesso-suave); color: var(--sucesso-texto); border-radius: 6px; padding: 1px 6px; }
+.muda__vazio { color: var(--muted); }
+.muda--linha .muda__l { grid-template-columns: minmax(90px, 160px) 1fr; }
+.muda--linha .muda__l--cab { display: none; }
+.muda--linha .muda__antes, .muda--linha .muda__depois { grid-column: 2; }
+.muda--linha .muda__igual { grid-column: 2; }
+.muda--linha .muda__vazio { display: none; }
+@media (max-width: 560px) { .muda__l { grid-template-columns: 1fr; } .muda__l--cab { display: none; } .muda__igual, .muda__antes, .muda__depois { grid-column: auto; } }
+.muda .seg button { font: inherit; font-size: 12.5px; padding: 3px 9px; color: var(--ink); }
+.muda .seg button.is-on { color: var(--marca-sobre); }

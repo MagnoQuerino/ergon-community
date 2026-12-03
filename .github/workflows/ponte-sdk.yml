@@ -1,0 +1,71 @@
+# Publicação dos SDKs da Ponte (MIT): uma etiqueta bridge-vX.Y.Z (igual à versão do package.json e do pyproject)
+# publica @ergon/bridge no npm e ergon-bridge no PyPI. Sem token guardado: os dois registros confiam neste workflow
+# (trusted publishing por OIDC), configurado uma vez pelo fundador em cada registro.
+#   git tag bridge-v1.0.0 && git push origin bridge-v1.0.0
+name: SDKs da Ponte
+on:
+  push:
+    tags: ['bridge-v*.*.*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: codigo-fonte
+
+jobs:
+  conferir:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.1
+      - name: Etiqueta igual às versões dos dois pacotes
+        run: |
+          V="${GITHUB_REF_NAME#bridge-v}"
+          J=$(node -p "require('./ponte/sdk/js/package.json').version")
+          P=$(python3 -c "import tomllib;print(tomllib.load(open('ponte/sdk/python/pyproject.toml','rb'))['project']['version'])")
+          [ "$V" = "$J" ] && [ "$V" = "$P" ] || { echo "::error::etiqueta $V, npm $J, PyPI $P"; exit 1; }
+      - name: SDKs sem nada do app, MIT
+        run: node ponte/conferir-sdk.mjs
+      - name: SDK Python contra o Ergon falso
+        run: pip install "cryptography>=42" && python3 -I ponte/sdk/python/test_ergon_bridge.py
+
+  npm:
+    needs: conferir
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.1
+          registry-url: https://registry.npmjs.org
+      - name: Publicar @ergon/bridge
+        working-directory: codigo-fonte/ponte/sdk/js
+        run: npm publish --access public --provenance
+
+  pypi:
+    needs: conferir
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Montar ergon-bridge
+        working-directory: codigo-fonte/ponte/sdk/python
+        run: pip install build && python -m build --outdir dist
+      - name: Publicar ergon-bridge
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: codigo-fonte/ponte/sdk/python/dist

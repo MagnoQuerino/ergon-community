@@ -10,6 +10,7 @@ import { after, before, describe, test } from 'node:test';
 import { recordProposals } from '../src/services/proposals.ts';
 import { throttle } from '../src/security/factors.ts';
 import { harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
+import { caminhoEmPortugues } from '../src/services/ponte/ingles.ts';
 
 let h: Harness; let s: Session; let host: string;
 const ponte = (metodo: 'GET' | 'POST', url: string, token: string | null, corpo?: unknown, extra: Record<string, string> = {}) =>
@@ -122,11 +123,11 @@ describe('a Ponte', () => {
     const { token } = await parear();
     for (const u of ['/api/pontes', '/ponte/v1/pontes', '/ponte/v1/seguranca', '/api/security/password']) assert.equal((await ponte('GET', u, token)).statusCode, 404, u);
     const yaml = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'ponte', 'openapi.yaml'), 'utf8');
-    const caminhos = [...yaml.matchAll(/^  (\/ponte\/v1\/[^:\s]+):\s*$/gm)].map((m) => m[1]);
+    const caminhos = [...yaml.matchAll(/^  (\/(?:bridge|ponte)\/v1\/[^:\s]+):\s*$/gm)].map((m) => m[1]);
     assert.ok(caminhos.length >= 12);
     for (const c of caminhos) {
-      const url = c.replace(/\{(\w+)\}/g, ':$1');
-      assert.ok(['GET', 'POST'].some((method) => h.ponte.app.hasRoute({ method: method as 'GET', url })), `rota do contrato sem implementação: ${c}`);
+      const url = caminhoEmPortugues(c).url.replace(/\{(\w+)\}/g, ':$1');
+      assert.ok(['GET', 'POST', 'PUT'].some((method) => h.ponte.app.hasRoute({ method: method as 'GET', url })), `rota do contrato sem implementação: ${c}`);
     }
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Relé de pontes, o lado do app (rc.51, simbiose frente F). Com ele ligado, a ponte chega a este Ergon pelo World, sem
  * túnel: este app busca os pedidos (POST /v1/ponte-rele/esperar, espera até 25 s), roda cada um na Ponte local e devolve a
- * resposta no próximo pedido. Com o SDK do Ergon o conteúdo vai selado (/ponte/v1/selado) e o World não lê; MCP e OpenAI
+ * resposta no próximo pedido. Com o SDK do Ergon o conteúdo vai selado (/bridge/v1/sealed, ou /ponte/v1/selado) e o World não lê; MCP e OpenAI
  * passam em claro (a tela diz). Só para quem tem plano (o World confere). Ligar e desligar é só pela tela, pela pessoa.
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';

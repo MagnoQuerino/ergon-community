@@ -1,0 +1,24 @@
+{
+  "id": "simulated-body",
+  "name": "Simulated body",
+  "author": "Ergon (example)",
+  "description": "A bot on a text map that follows, collects and defends, with its mind in Ergon.",
+  "type": "game",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "repository": "https://github.com/magnoquerino/ergon-community/tree/main/codigo-fonte/ponte/examples/simulated-body.mjs",
+  "scopes": [
+    "body",
+    "conversation",
+    "events:read"
+  ],
+  "faces": [
+    "rest",
+    "events"
+  ],
+  "license": "MIT",
+  "version": "1.0.0"
+}

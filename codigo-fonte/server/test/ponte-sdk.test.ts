@@ -12,32 +12,35 @@ import { recordProposals } from '../src/services/proposals.ts';
 import { harness, loginAs, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
 const PONTE = path.join(import.meta.dirname, '..', '..', 'ponte');
-const { Ponte } = await import(path.join(PONTE, 'sdk', 'js', 'ergon-ponte.mjs')) as { Ponte: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+const { Bridge, Ponte } = await import(path.join(PONTE, 'sdk', 'js', 'ergon-bridge.mjs')) as { Bridge: any; Ponte: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-/** O roteiro de uma ponte com corpo: parear, falar esperando, declarar, encarnar, atender uma chamada, decidir com PIN. */
+/** O roteiro de uma ponte com corpo, em inglês (o padrão): parear, falar esperando, declarar, encarnar, atender uma chamada, decidir com PIN. */
 async function roteiro(endereco: string, codigo: string, x: { pin: string; chamar: (ferramenta: string) => Promise<void>; respondeu: () => Promise<boolean>; pagamento: () => Promise<string> }) {
-  assert.equal((await Ponte.compat(endereco)).api, 'ponte');
-  const { ponte } = await Ponte.parear(endereco, codigo, { nome: 'Teste do SDK', tipo: 'jogo' });
-  assert.ok((await ponte.eu()).ponte.id);
-  assert.ok((await ponte.estado()).agentes.length > 0);
-  const f = await ponte.falar('oi', { esperar: false });
-  assert.ok(f.conversa);
-  await ponte.declararFerramentas([{ nome: 'seguir', descricao: 'segue', classe: 'escrita' }]);
-  await ponte.encarnar('Hipátia');
-  const parar = new AbortController();
-  const atendendo = ponte.atenderCorpo(async (ferramenta: string) => ({ fiz: ferramenta }), { sinal: parar.signal });
+  assert.equal((await Bridge.compat(endereco)).api, 'bridge');
+  const { bridge } = await Bridge.pair(endereco, codigo, { name: 'SDK test', type: 'game' });
+  const me = await bridge.me();
+  assert.ok(me.bridge.id); assert.equal(me.bridge.type, 'game');
+  assert.ok((await bridge.state()).agents.length > 0);
+  const f = await bridge.say('oi', { wait: false });
+  assert.ok(f.conversation);
+  // o português segue valendo no SDK (nomes e opções)
+  assert.ok((await bridge.falar('oi de novo', { esperar: false })).conversation);
+  await bridge.declareTools([{ name: 'follow', description: 'follows the person', class: 'write' }]);
+  await bridge.embody('Hipátia');
+  const stop = new AbortController();
+  const serving = bridge.serveBody(async (tool: string) => ({ did: tool }), { signal: stop.signal });
   await new Promise((ok) => setTimeout(ok, 300));
-  await x.chamar('seguir');
+  await x.chamar('follow');
   for (let i = 0; i < 60 && !(await x.respondeu()); i++) await new Promise((ok) => setTimeout(ok, 100));
   assert.ok(await x.respondeu(), 'o SDK respondeu a chamada do corpo');
-  parar.abort();
-  await atendendo.catch(() => undefined);
-  const cartao = await x.pagamento();
-  await assert.rejects(() => ponte.decidir(cartao, 'aprovar'), (e: { codigo: string }) => e.codigo === 'precisa_pin');
-  await assert.rejects(() => ponte.decidir(cartao, 'aprovar', { pin: '000000' }), (e: { codigo: string }) => e.codigo === 'pin_errado');
-  const ok = await ponte.decidir(cartao, 'aprovar', { pin: x.pin });
-  assert.ok(ok);
-  assert.equal((await ponte.falar('Ergon, bloquear sistema')).bloqueado, true);
+  stop.abort();
+  await serving.catch(() => undefined);
+  const approval = await x.pagamento();
+  await assert.rejects(() => bridge.decide(approval, 'approve'), (e: { code: string }) => e.code === 'pin_required');
+  await assert.rejects(() => bridge.decide(approval, 'approve', { pin: '000000' }), (e: { code: string }) => e.code === 'wrong_pin');
+  assert.ok(await bridge.decide(approval, 'approve', { pin: x.pin }));
+  assert.equal(Ponte, Bridge, 'o nome em português é o mesmo SDK');
+  assert.equal((await bridge.say('Ergon, bloquear sistema')).locked, true);
 }
 
 describe('o kit das pontes', () => {
@@ -74,8 +77,8 @@ describe('o kit das pontes', () => {
     const base = `http://127.0.0.1:${portaFalso}`;
     await roteiro(base, 'TEST-2345', {
       pin: '4826',
-      chamar: async (ferramenta) => { await fetch(`${base}/falso/chamar`, { method: 'POST', body: JSON.stringify({ ferramenta, argumentos: {} }) }); },
-      respondeu: async () => ((await (await fetch(`${base}/falso/respostas`)).json()) as { respostas: unknown[] }).respostas.length > 0,
+      chamar: async (ferramenta) => { await fetch(`${base}/fake/call`, { method: 'POST', body: JSON.stringify({ tool: ferramenta, arguments: {} }) }); },
+      respondeu: async () => ((await (await fetch(`${base}/fake/answers`)).json()) as { respostas: unknown[] }).respostas.length > 0,
       pagamento: async () => 'prp_falso_pagamento',
     });
   });
@@ -83,7 +86,7 @@ describe('o kit das pontes', () => {
   test('Loja › Pontes: o catálogo, não verificado', async () => {
     s = await loginAs(h, 'alexandre', 'senha-local-123'); // o roteiro termina bloqueando o sistema
     const r = (await req(h, 'GET', '/api/loja/pontes', s)).json as { pontes: Array<{ id: string; verificada: boolean; repositorio: string }> };
-    assert.ok(r.pontes.some((p) => p.id === 'corpo-simulado'));
+    assert.ok(r.pontes.some((p) => p.id === 'simulated-body' && (p as { tipo?: string }).tipo === 'jogo'));
     assert.ok(r.pontes.every((p) => p.verificada === false && p.repositorio.startsWith('https://')));
   });
 

@@ -1,0 +1,23 @@
+{
+  "id": "terminal-chat",
+  "name": "Terminal chat",
+  "author": "Ergon (example)",
+  "description": "Talk to the team from the terminal.",
+  "type": "other",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "repository": "https://github.com/magnoquerino/ergon-community/tree/main/codigo-fonte/ponte/examples/terminal-chat.mjs",
+  "scopes": [
+    "conversation",
+    "events:read"
+  ],
+  "faces": [
+    "rest",
+    "events"
+  ],
+  "license": "MIT",
+  "version": "1.0.0"
+}

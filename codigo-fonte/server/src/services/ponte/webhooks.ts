@@ -2,7 +2,8 @@
  * Webhooks de saída da Ponte (rc.51, simbiose §1.1, face 5): cada evento da pessoa (o mesmo vocabulário do asyncapi.yaml)
  * vai por POST para o endereço que ela configurou no app — n8n, Node-RED, Zapier, Make, automações do Home Assistant.
  *
- * Assinatura: `Ergon-Assinatura: t=<segundos>,v1=<hex(HMAC-SHA256(segredo, "<t>.<corpo>"))>`; quem recebe confere e
+ * O envelope sai em inglês (o padrão da comunidade). Assinatura: `Ergon-Signature` (e `Ergon-Assinatura`, o mesmo valor):
+ * `t=<segundos>,v1=<hex(HMAC-SHA256(segredo, "<t>.<corpo>"))>`; quem recebe confere e
  * recusa carimbo com mais de 5 minutos. Ordem garantida por webhook (um evento só sai depois do anterior). Falhou:
  * tenta de novo com recuo (5 s, 10 s, 20 s… até 1 h); 10 falhas seguidas desligam o webhook e a pessoa é avisada no app.
  * Só sai com a face "webhooks" ligada na ponte, com a pessoa desbloqueada e fora do modo limpo.
@@ -10,6 +11,7 @@
 import crypto from 'node:crypto';
 import { Recusado, conferirUrl, postarSeguro } from '../visuais/rede.ts';
 import type { Db } from '../../db/db.ts';
+import { EVENTOS_EN, eventoEmIngles } from './ingles.ts';
 import { HttpError, id, now } from '../../lib/util.ts';
 import { audit, type Bus } from '../bus.ts';
 import { estaBloqueado } from '../freio.ts';
@@ -97,12 +99,15 @@ export class WebhooksDaPonte {
     const r = this.d.eventos(w.workspace_id, userId, w.cursor, LOTE);
     let n = 0;
     for (const e of r.eventos) {
-      if (filtro.size && !filtro.has(e.tipo)) { this.d.db.run('UPDATE ponte_webhooks SET cursor = ? WHERE id = ?', e.id, w.id); continue; }
-      const corpo = JSON.stringify({ id: e.id, tipo: e.tipo, dados: e.dados, em: e.em });
+      if (filtro.size && !filtro.has(e.tipo) && !filtro.has(EVENTOS_EN[e.tipo] ?? '')) { this.d.db.run('UPDATE ponte_webhooks SET cursor = ? WHERE id = ?', e.id, w.id); continue; }
+      const corpo = JSON.stringify(eventoEmIngles({ id: e.id, tipo: e.tipo, dados: e.dados, em: e.em }));
       const t = Math.floor(Date.now() / 1000);
       let erro: string | null = null;
       try {
-        const cab = { 'content-type': 'application/json', 'user-agent': 'Ergon-Ponte/1', 'ergon-evento': e.tipo, 'ergon-entrega': String(e.id), 'ergon-assinatura': `t=${t},v1=${assinarWebhook(w.segredo, t, corpo)}` };
+        const assinatura = `t=${t},v1=${assinarWebhook(w.segredo, t, corpo)}`;
+        const evento = EVENTOS_EN[e.tipo] ?? e.tipo;
+        const cab = { 'content-type': 'application/json', 'user-agent': 'Ergon-Bridge/1', 'ergon-event': evento, 'ergon-delivery': String(e.id), 'ergon-signature': assinatura,
+          'ergon-evento': evento, 'ergon-entrega': String(e.id), 'ergon-assinatura': assinatura };
         const status = this.d.nuvem && !this.d.fetch
           ? (await postarSeguro(w.url, corpo, cab, { tempoMs: this.d.timeoutMs ?? 10_000 })).status
           : (await (this.d.fetch ?? fetch)(w.url, { method: 'POST', body: corpo, redirect: 'manual', signal: AbortSignal.timeout(this.d.timeoutMs ?? 10_000), headers: cab })).status;

@@ -1,0 +1,23 @@
+{
+  "id": "obs-overlay",
+  "name": "OBS overlay",
+  "author": "Ergon (example)",
+  "description": "The team at work, live, on your stream.",
+  "type": "other",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "repository": "https://github.com/magnoquerino/ergon-community/tree/main/codigo-fonte/ponte/examples/obs-overlay",
+  "scopes": [
+    "state:read",
+    "events:read"
+  ],
+  "faces": [
+    "rest",
+    "events"
+  ],
+  "license": "MIT",
+  "version": "1.0.0"
+}

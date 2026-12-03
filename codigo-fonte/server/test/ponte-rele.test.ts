@@ -4,13 +4,14 @@
  * O cliente do relé no app: liga pela tela (só com plano), busca os pedidos e devolve as respostas.
  */
 import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { throttle } from '../src/security/factors.ts';
 import { FakeWorld } from './fake-world.ts';
 import { harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
-const { Ponte } = await import(path.join(import.meta.dirname, '..', '..', 'ponte', 'sdk', 'js', 'ergon-ponte.mjs')) as { Ponte: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+const { Bridge } = await import(path.join(import.meta.dirname, '..', '..', 'ponte', 'sdk', 'js', 'ergon-bridge.mjs')) as { Bridge: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe('o canal selado', () => {
   let h: Harness; let s: Session; let porta: number;
@@ -26,25 +27,46 @@ describe('o canal selado', () => {
     const real = globalThis.fetch;
     globalThis.fetch = (async (u: string, init: RequestInit = {}) => { if (init.body) vistos.push(String(init.body)); const r = await real(u, init); const t = await r.clone().text(); vistos.push(t); return r; }) as typeof fetch;
     try {
-      const { ponte, token, selado } = await Ponte.parearSelado(base, codigo, { nome: 'Robô do quarto', tipo: 'robo' });
-      assert.match(token, /^ergp_/); assert.ok(selado.kid && selado.chave);
-      assert.ok((await ponte.estado()).agentes.length > 0);
-      assert.ok((await ponte.falar('oi')).conversa);
+      const { bridge: ponte, token, sealed: selado, info } = await Bridge.pairSealed(base, codigo, { name: 'Robô do quarto', type: 'robot' });
+      assert.match(token, /^ergp_/); assert.ok(selado.kid && selado.key);
+      assert.equal(info.type, 'robot', 'o pareamento selado também fala inglês');
+      assert.ok((await ponte.state()).agents.length > 0);
+      assert.ok((await ponte.say('oi')).conversation);
       const tudo = vistos.join('\n');
-      assert.ok(!tudo.includes(token) && !tudo.includes(codigo) && !tudo.includes('Robô do quarto') && !tudo.includes('agentes'), 'nada em claro no meio');
+      assert.ok(!tudo.includes(token) && !tudo.includes(codigo) && !tudo.includes('Robô do quarto') && !tudo.includes('agents'), 'nada em claro no meio');
       // repetir um envelope que passou: recusado
       const envelope = vistos.find((v) => v.includes('"k"'))!;
-      const r = await real(`${base}/ponte/v1/selado`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: envelope });
+      const r = await real(`${base}/bridge/v1/sealed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: envelope });
       assert.equal(r.status, 401);
       // mexido: recusado
       const mexido = JSON.parse(envelope); mexido.c = Buffer.from('x'.repeat(40)).toString('base64');
       assert.equal((await real(`${base}/ponte/v1/selado`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mexido) })).status, 401);
       // o código já foi usado: não pareia de novo
-      await assert.rejects(() => Ponte.parearSelado(base, codigo, { nome: 'De novo', tipo: 'robo' }));
+      await assert.rejects(() => Bridge.parearSelado(base, codigo, { nome: 'De novo', tipo: 'robo' }));
       // removida no app: o canal para
       await req(h, 'DELETE', `/api/pontes/${selado.kid}`, s);
-      await assert.rejects(() => ponte.estado());
+      await assert.rejects(() => ponte.state());
     } finally { globalThis.fetch = real; }
+  });
+});
+
+describe('o canal selado no SDK Python (com o pacote opcional cryptography)', () => {
+  const temPython = (() => { try { execFileSync('python3', ['-c', 'import cryptography'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+  let h: Harness; let s: Session; let porta: number;
+  before(async () => { if (!temPython) return; throttle.reset(); porta = 20000 + Math.floor(Math.random() * 20000); h = await harness({ pontePort: porta }); s = await setupOwner(h); });
+  after(async () => { if (!temPython) return; await h.ponte.app.close(); await h.close(); });
+
+  test('parear selado e ler o estado pelo Python', { skip: !temPython && 'sem python3 com cryptography nesta máquina' }, async () => {
+    const codigo = (await req(h, 'POST', '/api/pontes/codigo', s)).json.codigo as string;
+    for (let i = 0; i < 50 && !h.ponte.app.server.listening; i++) await new Promise((ok) => setTimeout(ok, 50));
+    const sdk = path.join(import.meta.dirname, '..', '..', 'ponte', 'sdk', 'python');
+    const script = `import sys, json; sys.path.insert(0, ${JSON.stringify(sdk)}); from ergon_bridge import Bridge
+b, token, sealed = Bridge.pair_sealed(sys.argv[1], sys.argv[2], name="Pi", type="robot")
+print(json.dumps({"token": token[:5], "agents": len(b.state()["agents"]), "kid": sealed["kid"]}))`;
+    const out = await new Promise<string>((ok, nok) => execFile('python3', ['-I', '-c', script, `http://127.0.0.1:${porta}`, codigo], (e, so, se) => (e ? nok(new Error(se || e.message)) : ok(so))));
+    const r = JSON.parse(out.trim().split('\n').at(-1)!);
+    assert.equal(r.token, 'ergp_'); assert.ok(r.agents > 0);
+    assert.ok(h.db.get('SELECT 1 FROM pontes WHERE id = ? AND e2e_chave IS NOT NULL', r.kid), 'a chave combinada ficou guardada');
   });
 });
 
