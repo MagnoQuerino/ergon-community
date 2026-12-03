@@ -185,7 +185,7 @@ interface CanaisDeps {
   /** o motor que chamou a ponte pode agir neste workspace? */
   permite: (motor: string, ws: string) => boolean;
   /** a mesma decisão de POST /api/proposals/:id */
-  decidir: (ws: string, userId: string, proposalId: string, decisao: 'apply' | 'reject') => Promise<{ status: string; result: string }>;
+  decidir: (ws: string, userId: string, proposalId: string, decisao: 'apply' | 'reject', canal?: string) => Promise<{ status: string; result: string }>;
   /** o papel do membro no Ergon World (admin, editor, viewer), quando o workspace é sincronizado; sem ele, 'member' é leitura */
   papelWorld?: (userId: string, ws: string) => string | null;
   /**
@@ -450,7 +450,7 @@ export class Canais {
     if (this.d.db.run('INSERT OR IGNORE INTO canais_entrada (chave, user_id, canal, tipo, request_id, recebida_em) VALUES (?, ?, ?, ?, ?, ?)', chave, v.user_id, v.canal, 'clique', pid, now()).changes === 0) return { ok: true };
     if (this.decidindo.has(pid)) return { ok: true };
     this.decidindo.add(pid);
-    void this.d.decidir(v.workspace_id, v.user_id, pid, decisao)
+    void this.d.decidir(v.workspace_id, v.user_id, pid, decisao, v.canal)
       .catch((err: unknown) => log.warn({ erro: (err as Error).message.slice(0, 120) }, 'canais: decisão pelo botão falhou'))
       .finally(() => { this.decidindo.delete(pid); this.atualizarCartoes(v.workspace_id); });
     return { ok: true };

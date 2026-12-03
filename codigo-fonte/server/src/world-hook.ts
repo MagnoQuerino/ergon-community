@@ -75,6 +75,11 @@ export interface WorldHost {
   salas?: Salas;
   /** as conexões desta instalação: com a nuvem do Ergon World, as que a pessoa escolher vão (cifradas só para ela) ao contêiner */
   integrations?: Integrations;
+  /**
+   * rc.51 (relé de pontes): roda na Ponte local um pedido que chegou pelo relé do World (o corpo e a resposta em base64).
+   * `base`: o endereço público do relé (a ponte vê os endereços do OAuth por ele).
+   */
+  ponte?: { executar: (p: { metodo: string; caminho: string; cabecalhos: Record<string, string>; corpo: string | null }, base: string) => Promise<{ status: number; cabecalhos: Record<string, string>; corpo: string }> };
   /** nuvem do Ergon World: o contêiner terminou de se preparar (workspace recebido, modelo ligado) */
   nuvemPronta?: (x: { userId: string; workspaceId: string; syncWorkspaceId: string }) => Promise<void> | void;
   /** nuvem: sair para o orquestrador recriar o contêiner com um token de partida novo (padrão: fechar e sair com 75) */

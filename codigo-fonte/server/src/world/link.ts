@@ -15,6 +15,19 @@ import { CLOSED_VALUE, SEALED_PREFIX } from '../security/fields.ts';
 import { instanceSetting, setInstanceSetting } from '../services/security.ts';
 import type { WorldConfig } from './config.ts';
 
+/**
+ * rc.51 (simbiose §3): o cabeçalho informativo Ergon-Client nas chamadas ao World, por exemplo
+ * "community/1.1.0-rc.51; build=oficial; pontes=2; liberdade_total=0; modo_limpo=0". Só para estatística e suporte:
+ * o World não muda comportamento por ele (um cliente modificado pode mandar o que quiser). O app informa na partida.
+ */
+let ergonClient: () => string = () => 'community';
+export function informarCliente(f: () => string): void { ergonClient = f; }
+export const ERGON_CLIENT = /^[A-Za-z0-9 .;=_/+-]{1,200}$/;
+const cabecalhoCliente = (): Record<string, string> => {
+  let v = ''; try { v = ergonClient(); } catch { v = ''; }
+  return ERGON_CLIENT.test(v) ? { 'ergon-client': v } : {};
+};
+
 const nowIso = () => new Date().toISOString();
 
 export interface LinkRow { user_id: string; workspace_id: string; account_id: string; device_id: string; account_email: string | null; email_verified: number; device_keys: string; session_token: string; authorized_until: string | null; entitlement: string | null; bound_workspace_id: string | null; status: string }
@@ -49,7 +62,7 @@ export class WorldClient {
    * Chamada ao World. Sem rede → 503 world_offline (nada foi alterado). Limite de pedidos (429): espera o Retry-After
    * (no máximo 10 min) sem chamar de novo com a mesma credencial; nunca insiste em seguida.
    */
-  async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, session?: string | null): Promise<T> {
+  async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, session?: string | null, timeoutMs = 10_000): Promise<T> {
     if (!this.cfg.url) throw new HttpError(503, 'world_unconfigured', 'O Ergon World não está configurado nesta instalação.');
     const cred = session ?? '';
     const wait = this.backoff.get(cred);
@@ -58,8 +71,8 @@ export class WorldClient {
     let r: Response;
     try {
       r = await this.fetchImpl(`${this.cfg.url}${p}`, {
-        method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(session ? { authorization: `Bearer ${session}` } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+        method, headers: { ...cabecalhoCliente(), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(session ? { authorization: `Bearer ${session}` } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new HttpError(503, 'world_offline', 'Sem conexão com o Ergon World agora. Tente de novo.'); }
     const j = await r.json().catch(() => ({})) as { error?: string; message?: string };

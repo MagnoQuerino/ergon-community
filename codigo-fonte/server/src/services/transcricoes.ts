@@ -8,6 +8,7 @@
  * Teto: 10 minutos de áudio (a tela para sozinha em 10:00; aqui o servidor confere pela duração lida do arquivo) e 25 MB
  * (o que a ponte aceita).
  */
+import { idiomaDoMotor } from './idioma-motor.ts';
 import type { Db } from '../db/db.ts';
 import { duracaoDoAudio } from '../lib/duracao-audio.ts';
 import { HttpError, now } from '../lib/util.ts';
@@ -45,7 +46,7 @@ const MOTIVOS = new Set(['componente', 'formato', 'tamanho', 'longo', 'falhou', 
 interface Deps {
   db: Db; bus: Bus; filesDir: string;
   /** a ponte do motor do workspace: voz/transcrever. Lança HttpError quando não há motor. */
-  transcrever: (workspaceId: string, audio: Buffer, nome: string) => Promise<RespostaPonte>;
+  transcrever: (workspaceId: string, audio: Buffer, nome: string, idioma?: string) => Promise<RespostaPonte>;
   /** o modelo de fala ainda vai ser baixado (1º uso)? null = não deu para saber */
   vaiPreparar?: (workspaceId: string) => Promise<boolean | null>;
 }
@@ -115,7 +116,10 @@ export class Transcricoes {
     try { prepara = (await this.d.vaiPreparar?.(ws)) ?? null; } catch { prepara = null; }
     if (prepara) { this.d.db.run("UPDATE audio_transcricoes SET estado = 'preparando', updated_at = ? WHERE artifact_id = ?", now(), artId); this.avisar(ws, artId); }
     let r: RespostaPonte;
-    try { r = await this.d.transcrever(ws, f.data, f.filename); }
+    // rc.50: no idioma de quem gravou (a tela dela), não no idioma único do motor
+    const dono = this.d.db.get<{ u: string }>('SELECT owner_user_id AS u FROM artifacts WHERE id = ? AND workspace_id = ?', artId, ws)?.u;
+    const idioma = idiomaDoMotor(this.d.db, dono);
+    try { r = await this.d.transcrever(ws, f.data, f.filename, idioma); }
     catch (err) {
       const semMotor = err instanceof HttpError && err.status === 503;
       return this.terminar(ws, artId, { estado: 'falhou', motivo: semMotor ? 'sem_motor' : 'falhou' });

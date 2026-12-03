@@ -318,6 +318,9 @@ export class McpProprios {
     return this.um(ws, nome);
   }
 
+  /** Os servidores conectados pela pessoa (o modo limpo bloqueia todos no motor). */
+  nomes(ws: string): string[] { return this.db.all<{ nome: string }>('SELECT nome FROM mcp_proprios WHERE workspace_id = ?', ws).map((l) => l.nome); }
+
   /** Para a política de cada sessão: {servidor: {ferramenta: classe}}. Vazio = nada a mandar (vale a sugestão pelo nome). */
   politica(ws: string): Record<string, Record<string, TipoFerramenta>> {
     const out: Record<string, Record<string, TipoFerramenta>> = {};

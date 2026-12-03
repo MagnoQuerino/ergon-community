@@ -38,6 +38,8 @@ const quadro: Traducao<typeof pt> = {
 
   'selo.enviadaPorVoce': 'sent by you',
   'selo.enviadaPorVoceDica': 'You sent this from your tasks',
+  'selo.deFora': 'From outside',
+  'selo.deForaDica': 'Created from {origem}: not your request',
   'selo.prioridade': 'priority',
   'selo.prioridadeDica': 'Priority: top of the queue',
   'selo.estadoDica': 'Work status: {estado}',

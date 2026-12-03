@@ -31,7 +31,7 @@ export function savePrefs(patch: Patch) {
   const dismissed = patch.resetTips ? [] : [...new Set([...current.dismissed, ...(patch.dismiss ?? [])])];
   current = { ...current, tips: patch.tips ?? current.tips, dismissed, tourDone: patch.tourDone ?? current.tourDone, updateNotice: patch.updateNotice ?? current.updateNotice,
     cityCalm: patch.cityCalm ?? current.cityCalm, musicVolume: patch.musicVolume ?? current.musicVolume, musicShuffle: patch.musicShuffle ?? current.musicShuffle,
-    cityBarCollapsed: patch.cityBarCollapsed ?? current.cityBarCollapsed, lang: patch.lang ?? current.lang };
+    cityBarCollapsed: patch.cityBarCollapsed ?? current.cityBarCollapsed, lang: patch.lang ?? current.lang, atalhos: patch.atalhos ?? current.atalhos };
   emit();
   void api.put<Prefs>('/api/me/prefs', patch).then((p) => { current = p; emit(); }).catch(() => {});
 }

@@ -8,20 +8,21 @@ import { AudioDaMensagem } from './AudioDaMensagem.tsx';
 import { ApiError, api, errMsg, requestId, uploadFile } from '../lib/api.ts';
 import { dragHasFiles, inlinePreview, isImage, kindOf, size } from '../lib/files.ts';
 import { useLiveEvent, useResource } from '../lib/live.ts';
+import { useAtalho } from '../lib/atalhos.ts';
 import { plainText, toWordHtml } from '../lib/markdown.ts';
 import { openCard } from '../lib/open.ts';
-import { PROPOSAL_KIND, stripControl, type Agent, type AiStatus, type Attachment, type Conversation, type Message, type Proposal } from '../lib/types.ts';
+import { stripControl, type Agent, type AiStatus, type Attachment, type Conversation, type Message, type Proposal } from '../lib/types.ts';
 import { ConfirmPopup } from './ConfirmPopup.tsx';
 import { HandoffCard, PermissionCard, QuestionCard, RequestCard, SecretCard, SystemNote } from './ChatCards.tsx';
-import { ComandosBar, DicaDeAtalhos, useFraseDoComando, type ResultadoComando } from './Comandos.tsx';
+import { ComandosBar, DicaDeAtalhos, MarcaDoComando, useFraseDoComando, type ResultadoComando } from './Comandos.tsx';
 import { Icon } from './Icon.tsx';
 import { NavegadorAoVivo } from './NavegadorAoVivo.tsx';
 import { OrientarCampo } from './AjustesEquipe.tsx';
 import { TextoLongo } from './TextoLongo.tsx';
-import { TextoDaAprovacao } from './CartaoAprovacao.tsx';
+import { CartaoModelo } from './CartaoModelo.tsx';
+import { EscolhaLiberar, extraDeLiberar, TextoDaAprovacao, type Liberar } from './CartaoAprovacao.tsx';
 import { BotoesPrazo, BotoesRegra, alcanceSugerido } from './CartaoRegra.tsx';
 import { ACAO, FILEIRA } from '../lib/cartoes-acoes.ts';
-import { Selo } from './Selo.tsx';
 import { AgentProfile, type ProfileFields } from './AgentProfile.tsx';
 import { Markdown } from './Markdown.tsx';
 import { RECURSOS, ehAudio, type RecursosEstado } from '../lib/recursos.ts';
@@ -157,7 +158,11 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const [deciding, setDeciding] = useState<Record<string, 'apply' | 'reject'>>({});
   // extra: o alcance do cartão de regra ou o prazo do cartão de aprovação (o botão escolhido)
   const decidindo = useRef(new Set<string>());
-  const decide = async (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string } = {}) => {
+  // rc.50 (item 13): o resultado do cartão decidido (o cartão recolhe numa linha com ele)
+  const RESULTADO = (p: Proposal) => <span className={`badge card-selo ${p.status === 'applied' ? 'badge--ok' : p.status === 'failed' ? 'badge--err' : ''}`}><Icon name={p.status === 'applied' ? 'check' : p.status === 'failed' ? 'alert' : 'x'} size={13} />{p.status === 'applied' ? (p.kind === 'permission' ? t('conversas.proposta.autorizada') : p.kind === 'conexao' ? t('conversas.proposta.feita') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovada') : t('conversas.proposta.aplicada')) : p.status === 'failed' ? t('conversas.proposta.falhou') : t('conversas.proposta.recusada')}</span>;
+  // rc.50: "e liberar" no cartão de um programa que só calcula (por cartão; o padrão é só desta vez)
+  const [liberarDe, setLiberarDe] = useState<Record<string, Liberar>>({});
+  const decide = async (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string; liberar?: string } = {}) => {
     if (decidindo.current.has(id)) return;
     decidindo.current.add(id);
     setErr(null); setDeciding((x) => ({ ...x, [id]: decision }));
@@ -324,6 +329,17 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const pending = useRef<{ id: string; text: string } | null>(null);
   /** Enter envia; com o colega trabalhando, a mensagem entra na fila e vai quando ele terminar (editável até ir). */
   const fraseComando = useFraseDoComando();
+  // rc.50 (item 8): os atalhos da conversa (o campo, parar o agente, revisão da última resposta)
+  useAtalho('conversa.campo', () => input.current?.focus());
+  useAtalho('conversa.parar', () => { if (working) void stop(); });
+  useAtalho('trabalho.revisao', () => { if (lastAgentId) void revisarMensagem(lastAgentId); });
+  // rc.50 (item 4): "Revisar" no balão: um colega revisa aquela resposta (com os arquivos dela); o parecer volta aqui
+  const revisarMensagem = async (mid: string) => {
+    if (!convId) return;
+    setErr(null);
+    try { setHint(fraseComando(await api.post<ResultadoComando>(`/api/conversations/${convId}/comandos`, { tipo: 'revisao', alvo: { tipo: 'mensagem', ref: mid } }))); }
+    catch (e) { setErr(errMsg(e)); }
+  };
   async function send() {
     const txt = text.trim();
     const ready = files.filter((f) => f.art).map((f) => f.art!);
@@ -607,6 +623,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
               const k = systemKind(m.content);
               return (
                 <div key={m.id} className={`msg msg--system msg--${k.kind} ${anim}`}>
+                  {m.comando && convId && <MarcaDoComando marca={m.comando} conversationId={convId} />}
                   <div className="msg__body">{k.kind === 'note' ? <SystemNote text={k.text} /> : k.text}</div>
                   {k.kind === 'fail' && m.id === lastMsg?.id && !busy && <span className={FILEIRA}><button type="button" className={ACAO.principal} onClick={() => void retry()}><Icon name="repeat" size={14} /> {t('conversas.acao.tentarDeNovo')}</button></span>}
                   {k.kind === 'docs' && k.undo && <button type="button" className={ACAO.leve} onClick={() => void undoDocs(k.undo!)}><Icon name="undo" size={12} /> {t('conversas.acao.desfazer')}</button>}
@@ -630,6 +647,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
               <div data-mid={m.id} className={`msg msg--${m.role} ${m.queued ? 'msg--queued' : ''} ${cont ? 'msg--cont' : ''} ${anim} ${flash === m.id ? 'msg--flash' : ''} ${panel === 'busca' && hits.includes(m.id) ? (hits[hitAt] === m.id ? 'msg--hit msg--hit-on' : 'msg--hit') : ''} ${m.marked ? 'msg--marked' : ''} ${m.id === lastAgentId ? 'msg--ultima' : ''}`}>
                 {quoted && <button type="button" className="msg__quote" onClick={() => goTo(quoted.id)}><b>{quoted.role === 'user' ? t('conversas.conversa.voce') : agent.name}</b>{quoteOf(quoted)}</button>}
                 {m.role === 'agent' && m.mode === 'simulated' && <span className="badge badge--warn">{t('conversas.conversa.semIa')}</span>}
+                {m.comando && convId && <MarcaDoComando marca={m.comando} conversationId={convId} />}
                 {body && <div className="msg__body">{m.role === 'agent' ? <Markdown text={body} /> : body}</div>}
                 {!!m.attachments?.length && <div className="msg__files">{m.attachments.map((f) => (
                   <Fragment key={f.id}>
@@ -651,6 +669,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
                       <button type="button" className="linkish" onClick={() => void fork(m)} title={t('conversas.acao.novoAssuntoDica')}><Icon name="plus" size={12} /> {t('conversas.acao.novoAssunto')}</button>
                       {m.role === 'agent' && body.length > 1200 && <button type="button" className="linkish" onClick={() => saveDoc(m)} title={t('conversas.acao.documentoDica')}><Icon name="download" size={12} /> {t('conversas.acao.documento')}</button>}
                       {m.role === 'agent' && body && podeOuvir && <button type="button" className={`linkish ${tocando === m.id ? 'is-on' : ''}`} onClick={() => void ouvir(m)} title={t('conversas.recursos.ouvirDica')}><Icon name={tocando === m.id ? 'stop' : 'play'} size={12} /> {tocando === m.id ? t('conversas.recursos.parar') : t('conversas.recursos.ouvir')}</button>}
+                      {m.role === 'agent' && body && !m.comando && convId && <button type="button" className="linkish" onClick={() => void revisarMensagem(m.id)} title={t('conversas.comando.revisarDica')}><Icon name="shield" size={12} /> {t('conversas.comando.revisar')}</button>}
                       {m.role === 'agent' && body && rec.data && m.id === lastAgentId && !busy && <button type="button" className="linkish" onClick={() => setConselho(true)} title={t('conversas.recursos.conselhoDica')}><Icon name="users" size={12} /> {t('conversas.recursos.conselho')}</button>}
                     </span>
                   ) : null}
@@ -683,20 +702,21 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
             : p.kind === 'handoff' ? <HandoffCard key={p.id} p={p} />
             : p.kind === 'permission' && p.status === 'proposed' ? <PermissionCard key={p.id} p={p} onDone={() => { props.reload(); msgs.reload(); }} onReject={() => decide(p.id, 'reject')} />
             : (
-              <div key={p.id} className={`proposal-card proposal-card--${p.status}`}>
-                <Selo icone={p.kind === 'purge' || p.kind === 'delete_task' ? 'trash' : p.kind === 'routine' || p.kind === 'routine_edit' ? 'repeat' : p.kind === 'conexao' ? 'plug' : p.kind === 'regra' || p.kind === 'depois_de_ler' || p.kind === 'aprovacao' || p.kind === 'permission' || p.kind === 'gestao' ? 'shield-check' : 'flag'}>{PROPOSAL_KIND[p.kind] ?? p.kind}</Selo>
-                <span className="proposal-card__txt">{p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : p.kind === 'conexao' || p.kind === 'depois_de_ler' || p.kind === 'regra' || p.kind === 'gestao' ? <TextoLongo texto={p.summary} /> : p.summary}{p.result && p.status !== 'proposed' ? <span className="muted"> — {p.result}</span> : null}</span>
-                {p.status === 'proposed' && p.kind === 'regra' ? <BotoesRegra sugerido={alcanceSugerido(p.payload)} ocupado={deciding[p.id] === 'reject' ? 'recusar' : deciding[p.id] ? 'aplicar' : false} onEscolher={(alcance) => void decide(p.id, 'apply', { alcance })} onRecusar={() => void decide(p.id, 'reject')} />
+              <CartaoModelo key={p.id} id={p.id} fluxo={p.fluxo} kind={p.kind} summary={p.summary} modelo={p.modelo} status={p.status}
+                meta={p.result && p.status !== 'proposed' ? <span>{p.result}</span> : null}
+                detalhes={p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : <TextoLongo texto={p.summary} />}
+                resultado={p.status === 'proposed' ? null : RESULTADO(p)}
+                acoes={p.status === 'proposed' && p.kind === 'regra' ? <BotoesRegra sugerido={alcanceSugerido(p.payload)} ocupado={deciding[p.id] === 'reject' ? 'recusar' : deciding[p.id] ? 'aplicar' : false} onEscolher={(alcance) => void decide(p.id, 'apply', { alcance })} onRecusar={() => void decide(p.id, 'reject')} />
                 : p.status === 'proposed' && p.kind === 'depois_de_ler' ? <BotoesPrazo ocupado={deciding[p.id] === 'reject' ? 'recusar' : deciding[p.id] ? 'aplicar' : false} onEscolher={(prazo) => void decide(p.id, 'apply', { prazo })} onRecusar={() => void decide(p.id, 'reject')} />
                 : p.status === 'proposed' ? (
                   // o cartão diz que está indo no próprio botão (aria-busy) e não aceita o segundo clique; apagar de vez é vermelho
                   <span className={FILEIRA}>
-                    <button className={p.kind === 'purge' ? ACAO.perigoso : ACAO.principal} aria-busy={deciding[p.id] === 'apply'} onClick={() => void decide(p.id, 'apply')}>{deciding[p.id] === 'apply' ? (p.kind === 'conexao' ? t('conversas.proposta.enviando') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovando') : p.kind === 'purge' ? t('conversas.proposta.apagando') : t('conversas.proposta.aplicando'))
+                    <button className={p.kind === 'purge' ? ACAO.perigoso : ACAO.principal} aria-busy={deciding[p.id] === 'apply'} onClick={() => void decide(p.id, 'apply', p.kind === 'aprovacao' && p.liberavel ? extraDeLiberar(liberarDe[p.id]) : {})}>{deciding[p.id] === 'apply' ? (p.kind === 'conexao' ? t('conversas.proposta.enviando') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovando') : p.kind === 'purge' ? t('conversas.proposta.apagando') : t('conversas.proposta.aplicando'))
                       : p.kind === 'conexao' ? t('conversas.proposta.confirmar') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovar') : p.kind === 'routine' ? t('conversas.proposta.ativarRotina') : p.kind === 'batch' ? t('conversas.proposta.abrirTodos') : p.kind === 'purge' ? t('conversas.proposta.apagarDeVez') : t('conversas.proposta.aplicar')}</button>
+                    {p.kind === 'aprovacao' && p.liberavel && <EscolhaLiberar valor={liberarDe[p.id] ?? 'uma'} onChange={(v) => setLiberarDe((x) => ({ ...x, [p.id]: v }))} />}
                     <button className={ACAO.secundario} aria-busy={deciding[p.id] === 'reject'} onClick={() => void decide(p.id, 'reject')}>{deciding[p.id] === 'reject' ? t('conversas.proposta.recusando') : t('conversas.proposta.recusar')}</button>
                   </span>
-                ) : <span className={`badge card-selo ${p.status === 'applied' ? 'badge--ok' : p.status === 'failed' ? 'badge--err' : ''}`}><Icon name={p.status === 'applied' ? 'check' : p.status === 'failed' ? 'alert' : 'x'} size={13} />{p.status === 'applied' ? (p.kind === 'permission' ? t('conversas.proposta.autorizada') : p.kind === 'conexao' ? t('conversas.proposta.feita') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovada') : t('conversas.proposta.aplicada')) : p.status === 'failed' ? t('conversas.proposta.falhou') : t('conversas.proposta.recusada')}</span>}
-              </div>
+                ) : null} />
             );
         })}
         {shownOptimistic.map((o) => (

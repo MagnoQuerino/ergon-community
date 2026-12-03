@@ -12,6 +12,7 @@ services:
     image: ergon:dev
     ports:
       - "127.0.0.1:${ERGON_PORT:-8787}:8787"   # só localhost; nunca na LAN
+      - "127.0.0.1:${ERGON_PONTE_PORT:-8788}:8788"   # rc.51: a Ponte (simbiose), só localhost; só escuta com uma ponte pareada
     env_file:
       - path: ${ERGON_SECRETS_DIR:-./secrets}/ergon.env   # segredos fora do Git (gerados pelo lançador: ergon install)
         required: false
@@ -32,6 +33,7 @@ services:
       ERGON_OAUTH_REDIRECT_BASE: ${ERGON_OAUTH_REDIRECT_BASE:-}   # só se o Ergon for aberto por outro endereço que não localhost
       ERGON_MODE: local
       ERGON_PUBLIC_URL: http://localhost:${ERGON_PORT:-8787}
+      ERGON_PONTE_HOSTS: 127.0.0.1:${ERGON_PONTE_PORT:-8788},localhost:${ERGON_PONTE_PORT:-8788}   # os nomes pelos quais a Ponte é chamada (Host conferido)
       ERGON_HERMES_VAULT_URL: http://hermes:8644   # um motor só (sem gerente): o Ergon entrega a chave do cofre dele
       ERGON_MOTOR_MANAGER_URL: http://motores:8645   # um motor de IA por pessoa
       ERGON_UPDATE_URL: ${ERGON_UPDATE_URL:-}   # aviso de versão nova (vazio aqui: a cópia do código atualiza com git pull)

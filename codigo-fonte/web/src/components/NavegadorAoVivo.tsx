@@ -140,10 +140,19 @@ function Painel({ runId, est, setEst, agente, rebuscar }: { runId: string; est: 
     } catch (e) { setErro(errMsg(e)); void rebuscar(); }
     setOcupado(false);
   };
+  // rc.50 (item 9): devolver com uma instrução (o agente segue dali) e "Encerrar" (o navegador é do trabalho: fica aberto
+  // entre as mensagens até a pessoa encerrar ou 30 min sem uso)
+  const [instrucao, setInstrucao] = useState('');
+  const encerrar = async () => {
+    setErro(''); setOcupado(true);
+    try { await api.post(`/api/runs/${runId}/navegador/encerrar`); } catch (e) { setErro(errMsg(e)); }
+    setOcupado(false);
+  };
   const devolver = async () => {
     setErro(''); setOcupado(true);
     try {
-      const r = await api.post<Estado & { senhas: number }>(`/api/runs/${runId}/navegador/controle`, { pessoa: false });
+      const r = await api.post<Estado & { senhas: number }>(`/api/runs/${runId}/navegador/controle`, { pessoa: false, ...(instrucao.trim() ? { instrucao: instrucao.trim() } : {}) });
+      setInstrucao('');
       setEst(r);
       setNota(r.senhas > 0 ? t('conversas.navegador.devolvidoSenhas', { nome: agente }) : t('conversas.navegador.devolvido', { nome: agente }));
     } catch (e) { setErro(errMsg(e)); }
@@ -250,7 +259,9 @@ function Painel({ runId, est, setEst, agente, rebuscar }: { runId: string; est: 
       <span className="navv__end" title={pagina?.url || undefined}><Icon name="globe" size={14} /><span className="navv__url">{pagina?.url || t('conversas.navegador.semEndereco')}</span></span>
       <span className="navv__acoes">
         {est.controle === 'agente' && <button type="button" className="btn btn--primary btn--sm" onClick={() => void assumir()} disabled={ocupado || !ligacao} aria-busy={ocupado}><Icon name="walk" size={14} /> {t('conversas.navegador.assumir')}</button>}
+        {euControlo && <input className="navv__instrucao" value={instrucao} maxLength={2000} onChange={(e) => setInstrucao(e.target.value)} placeholder={t('conversas.navegador.instrucao', { nome: agente })} aria-label={t('conversas.navegador.instrucao', { nome: agente })} />}
         {euControlo && <button type="button" className="btn btn--gold btn--sm" onClick={() => void devolver()} disabled={ocupado} aria-busy={ocupado}><Icon name="undo" size={14} /> {t('conversas.navegador.devolver')}</button>}
+        {est.controle !== 'outra' && <button type="button" className="btn btn--ghost btn--sm" onClick={() => void encerrar()} disabled={ocupado} title={t('conversas.navegador.encerrarDica')}><Icon name="stop" size={13} /> {t('conversas.navegador.encerrar')}</button>}
         {euControlo && min !== null && <span className="navv__prazo" title={t('conversas.navegador.prazoDica', { n: Math.max(1, min) })}><Icon name="clock" size={13} />{t('conversas.navegador.prazo', { n: Math.max(1, min) })}</span>}
         {grande
           ? <button type="button" className="icon-btn" onClick={() => setAmpliado(false)} aria-label={t('conversas.navegador.reduzir')} title={t('conversas.navegador.reduzir')}><Icon name="x" /></button>

@@ -8,6 +8,7 @@
  * de forma explícita (releasePackageFx), e o agente fica como está.
  */
 import type { Db } from '../db/db.ts';
+import { modoLimpo } from './modo-limpo.ts';
 import { HttpError, now } from '../lib/util.ts';
 import type { PackageData, Target } from './ergon-package.ts';
 
@@ -20,7 +21,7 @@ interface FxEffect { agentId: string; effect: string; color: string; intensity: 
 
 /** Efeitos utilizáveis: os dos pacotes de efeito instalados e ativos neste workspace (a loja é outro caminho). */
 export function fxOptions(db: Db, workspaceId: string): FxOption[] {
-  const rows = db.all<{ id: string; title: string; data: string }>("SELECT id, title, data FROM installed_packages WHERE workspace_id = ? AND status = 'active' AND kind = 'fx' ORDER BY installed_at", workspaceId);
+  const rows = db.all<{ id: string; title: string; data: string }>("SELECT id, title, data FROM installed_packages WHERE workspace_id = ? AND status = 'active' AND kind = 'fx' AND (verified = 1 OR ? = 0) ORDER BY installed_at", workspaceId, modoLimpo(db) ? 1 : 0);
   return rows.flatMap((r) => {
     let d: PackageData; try { d = JSON.parse(r.data) as PackageData; } catch { return []; }
     return (d.effects ?? []).map((e, item) => ({ id: `${r.id}:${item}`, packageId: r.id, item, title: r.title, effect: e.effect, label: FX_LABEL[e.effect] ?? e.effect, color: e.color, intensity: e.intensity, target: e.target }));

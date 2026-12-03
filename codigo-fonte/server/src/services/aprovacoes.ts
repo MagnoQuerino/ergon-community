@@ -16,6 +16,7 @@
  * depois, o comando fica aprovado para a mesma conversa (ou card) por PREVIA_VALE_MS e o agente recebe a continuação para
  * rodar de novo; o pedido seguinte do motor sai aprovado sem outro cartão. Nada do trabalho se perde.
  */
+import { NOME_DO_GRAU, ehGrau, grauDoComando, type Grau } from '../../../shared/grau.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../db/db.ts';
 import { HttpError, clip, id, notFound, now } from '../lib/util.ts';
@@ -25,6 +26,7 @@ import type { HermesClient, RunEvent } from './hermes.ts';
 import { cartaoDeAprovacao } from './aprovacao-cartao.ts';
 import { recordProposals } from './proposals.ts';
 import { sessionKeyFor, type RunRow } from './runs.ts';
+import { soCalculaSeguro } from './aprovacao-cartao.ts';
 
 /** O prazo do motor para uma aprovação (approvals.timeout no cofre, migração 9): até lá o turno fica parado esperando. */
 export const PRAZO_DO_MOTOR_MS = 300_000;
@@ -36,7 +38,9 @@ const CARTAO_DO_ERGON = /^plugin_rule:ergon_(apr_[0-9a-f]{32})$/;
  * Enviar em nome da pessoa por um aplicativo conectado (MCP, rc.29): o plugin pede o portão do motor com esta regra, e o
  * pedido inteiro (aplicativo, ferramenta e parâmetros) vem na descrição. A conferência na regra = um envio, como está.
  */
-const ENVIO_POR_APLICATIVO = /^plugin_rule:ergon_mcp_[0-9a-f]{24}$/;
+// rc.51: com a classe de grau máximo na chave (ergon_mcp_pagamento_…), o cartão leva a classe
+// e (corpos) a ferramenta do corpo marcada "sempre perguntar": ergon_corpo_…, o pedido inteiro na descrição
+const ENVIO_POR_APLICATIVO = /^plugin_rule:ergon_(?:mcp_(?:(pagamento|senha|apagar_de_vez)_)?|corpo_)[0-9a-f]{24}$/;
 const ATIVA = (r: Pick<RunRow, 'status'> | null | undefined) => !!r && (r.status === 'running' || r.status === 'waiting_user');
 
 interface Linha {
@@ -47,9 +51,13 @@ interface Linha {
  * descricao: a regra de perigo do motor (em inglês, só para classificar: nunca aparece); contexto: a etapa ou o card em que
  * a execução estava (a frase do cartão diz para quê); resumo: a frase em linguagem simples, sem o comando (aprovacao-cartao.ts)
  */
-interface PedidoDeAprovacao { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true }
+interface PedidoDeAprovacao { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true; grau?: Grau | null }
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+
+/** rc.50 (item 11): por quanto tempo a pessoa libera os programas que só calculam, no clique de aprovar. */
+export const LIBERAR = ['conversa', '24h', 'agente', 'equipe'] as const;
+export type Liberar = (typeof LIBERAR)[number];
 
 export class Aprovacoes {
   private readonly db: Db; private readonly bus: Bus;
@@ -74,9 +82,12 @@ export class Aprovacoes {
     const run = this.run(dele.id) ?? dele;
     const requestId = clip(e.requestId || `sem-id-${hash(`${e.patternKey ?? ''}|${e.command ?? ''}`).slice(0, 16)}`, 64);
     const cartao = CARTAO_DO_ERGON.exec(e.patternKey ?? '')?.[1] ?? null;
-    const envio = ENVIO_POR_APLICATIVO.test(e.patternKey ?? '');
+    const porApp = ENVIO_POR_APLICATIVO.exec(e.patternKey ?? '');
+    const envio = !!porApp;
     // no envio por aplicativo, o que a pessoa aprova é o pedido da descrição (o "comando" do motor é só o nome da ferramenta)
     const comando = clip((envio ? e.description : e.command) ?? '', 4000);
+    // rc.51: a classe de grau máximo, marcada pelo sistema: a do aplicativo (chave da regra) ou a do comando
+    const grau: Grau | null = porApp ? (ehGrau(porApp[1]) ? porApp[1] : null) : grauDoComando(comando);
     const ins = this.db.run(`INSERT OR IGNORE INTO aprovacoes_motor (run_id, request_id, workspace_id, proposal_id, tipo, comando, padrao, estado, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'esperando', ?)`, run.id, requestId, run.workspace_id, cartao, cartao ? 'cartao' : 'motor',
       this.db.seal(run.workspace_id, comando || null), clip(e.patternKey ?? '', 200) || null, new Date(this.agora()).toISOString());
@@ -98,21 +109,58 @@ export class Aprovacoes {
       await this.enviar(run, requestId, true);
       return;
     }
+    // rc.50: a pessoa liberou os programas que só calculam (nesta conversa, por 24 h, para este agente ou para a equipe):
+    // o código é conferido (soCalculaSeguro) e sai sem cartão; um cartão a cada conta era o que fazia a pessoa desistir
+    if (!envio && this.liberado(run, comando, e.description ?? null)) {
+      audit(this.db, this.bus, { workspaceId: run.workspace_id, actorType: 'system', actorId: 'ergon', action: 'aprovacao.motor.liberada', targetType: 'run', targetId: run.id,
+        evidence: { run: run.id, tipo: 'calcula' }, result: 'programa que só calcula, liberado pela pessoa: sem cartão' });
+      await this.enviar(run, requestId, true);
+      return;
+    }
     const agente = this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', run.agent_id)?.name ?? 'O agente';
     const descricao = envio ? '' : clip((e.description ?? '').replace(/\s+/g, ' ').trim(), 300);
     // a etapa (ou o card) em que a execução está: é para isso que o comando serve
     const contexto = envio ? null : this.contexto(run);
     // o comando nunca vai no texto do cartão (nem nos canais): a frase diz o que é e para quê, e o comando fica nos detalhes
     const resumo = envio
-      ? `${agente} quer enviar algo em seu nome por um aplicativo conectado. Confira antes de aprovar (vale só para este envio):\n${clip(comando || '(sem o pedido)', 3000)}`
+      ? (grau ? `${agente} pede um ${NOME_DO_GRAU[grau]} (grau máximo) por um aplicativo conectado. Confira antes de aprovar (vale só para este pedido):\n${clip(comando || '(sem o pedido)', 3000)}`
+        : `${agente} quer enviar algo em seu nome por um aplicativo conectado. Confira antes de aprovar (vale só para este envio):\n${clip(comando || '(sem o pedido)', 3000)}`)
       : cartaoDeAprovacao({ agente, comando, descricao, contexto }).resumo;
-    const payload: PedidoDeAprovacao = { kind: 'aprovacao', pedido: requestId, agente, comando, descricao, resumo, ...(contexto ? { contexto } : {}), ...(envio ? { envio: true as const } : {}) };
-    recordProposals(this.db, this.bus, run.workspace_id, { conversationId: run.conversation_id ?? null, runId: run.id }, [payload]);
+    const payload: PedidoDeAprovacao = { kind: 'aprovacao', pedido: requestId, agente, comando, descricao, resumo, ...(contexto ? { contexto } : {}), ...(envio ? { envio: true as const } : {}), ...(grau ? { grau } : {}) };
+    // rc.50: o pedido de um card nascido de uma conversa aparece também nela (antes, só no card e em "Aguardando você", e passava batido)
+    recordProposals(this.db, this.bus, run.workspace_id, { conversationId: this.conversaDeOrigem(run), runId: run.id }, [payload]);
     const pid = this.db.get<{ id: string }>("SELECT id FROM agent_proposals WHERE workspace_id = ? AND run_id = ? AND kind = 'aprovacao' ORDER BY created_at DESC, rowid DESC LIMIT 1", run.workspace_id, run.id)?.id ?? null;
     this.db.run('UPDATE aprovacoes_motor SET proposal_id = ? WHERE run_id = ? AND request_id = ?', pid, run.id, requestId);
     audit(this.db, this.bus, { workspaceId: run.workspace_id, actorType: 'agent', actorId: run.agent_id, action: 'aprovacao.motor.pedido', targetType: 'run', targetId: run.id,
-      evidence: { run: run.id, padrao: e.patternKey ?? null }, result: envio ? `${agente} pediu aprovação para um envio` : `pediu aprovação: ${resumo}` });
+      evidence: { run: run.id, padrao: e.patternKey ?? null, grau }, result: envio ? `${agente} pediu aprovação para um envio` : `pediu aprovação: ${resumo}` });
     this.avisar(run);
+  }
+
+  /** A conversa da execução ou, num card, a conversa em que o card nasceu (null quando não há). */
+  private conversaDeOrigem(run: RunRow): string | null {
+    if (run.conversation_id) return run.conversation_id;
+    if (!run.task_id) return null;
+    return this.db.get<{ c: string | null }>('SELECT conversation_id AS c FROM tasks WHERE id = ? AND workspace_id = ?', run.task_id, run.workspace_id)?.c ?? null;
+  }
+
+  /** rc.50: há uma liberação de "programas que só calculam" que cobre esta execução, e o código confere? */
+  private liberado(run: RunRow, comando: string, descricao: string | null): boolean {
+    if (!soCalculaSeguro(comando, descricao)) return false;
+    const agora = new Date(this.agora()).toISOString();
+    return !!this.db.get(`SELECT 1 AS x FROM liberacoes_tipo WHERE workspace_id = ? AND tipo = 'calcula' AND (expires_at IS NULL OR expires_at > ?)
+      AND (escopo = 'equipe' OR (escopo = 'agente' AND agent_id = ?) OR (escopo = 'conversa' AND sessao = ?)) LIMIT 1`, run.workspace_id, agora, run.agent_id, sessionKeyFor(run));
+  }
+
+  /** As liberações em vigor (Configurações › Segurança): para ver e revogar. */
+  liberacoes(workspaceId: string): Array<{ id: string; tipo: string; escopo: string; agente: string | null; expires_at: string | null; created_at: string }> {
+    return this.db.all<{ id: string; tipo: string; escopo: string; agente: string | null; expires_at: string | null; created_at: string }>(
+      `SELECT l.id, l.tipo, l.escopo, a.name AS agente, l.expires_at, l.created_at FROM liberacoes_tipo l LEFT JOIN agents a ON a.id = l.agent_id
+       WHERE l.workspace_id = ? AND (l.expires_at IS NULL OR l.expires_at > ?) ORDER BY l.created_at DESC LIMIT 100`, workspaceId, new Date(this.agora()).toISOString());
+  }
+  revogar(workspaceId: string, userId: string, liberacaoId: string): void {
+    const r = this.db.run('DELETE FROM liberacoes_tipo WHERE id = ? AND workspace_id = ?', liberacaoId, workspaceId);
+    if (!r.changes) throw notFound('liberação');
+    audit(this.db, this.bus, { workspaceId, actorType: 'user', actorId: userId, action: 'aprovacao.liberacao.revogada', targetType: 'liberacao', targetId: liberacaoId, evidence: {}, result: 'liberação revogada' });
   }
 
   /** A etapa do card que esta execução faz ou, sem etapa, o título do card (null numa conversa). */
@@ -183,7 +231,7 @@ export class Aprovacoes {
   }
 
   /** A decisão da pessoa num cartão de comando do motor (kind 'aprovacao'): a tela, o Teams, o Telegram e o Discord. */
-  async decidir(workspaceId: string, userId: string, proposalId: string, decisao: 'apply' | 'reject'): Promise<{ status: string; result: string }> {
+  async decidir(workspaceId: string, userId: string, proposalId: string, decisao: 'apply' | 'reject', liberar?: Liberar): Promise<{ status: string; result: string }> {
     const p = this.db.get<{ payload: string; status: string; run_id: string | null; conversation_id: string | null }>('SELECT payload, status, run_id, conversation_id FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', proposalId, workspaceId, KIND_APROVACAO);
     if (!p) throw notFound('pedido de aprovação');
     if (p.status !== 'proposed') throw new HttpError(409, 'decided', 'este pedido já foi decidido');
@@ -195,6 +243,16 @@ export class Aprovacoes {
       evidence: { run: p.run_id }, result: `${result}: comando de ${x.agente}` });
     this.bus.publish(workspaceId, 'proposals.changed', { conversationId: p.conversation_id });
     const run = p.run_id ? this.run(p.run_id) : undefined;
+    // rc.50: aprovar e liberar o tipo (só para programas que só calculam, conferidos pelo código): as contas seguintes saem sem cartão
+    if (ok && liberar && run && !x.envio && soCalculaSeguro(x.comando, x.descricao)) {
+      const t = this.agora();
+      const escopo = liberar === '24h' ? 'equipe' : liberar;
+      this.db.run('INSERT INTO liberacoes_tipo (id, workspace_id, tipo, escopo, sessao, agent_id, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        id('lib'), workspaceId, 'calcula', escopo, escopo === 'conversa' ? sessionKeyFor(run) : null, escopo === 'agente' ? run.agent_id : null,
+        liberar === '24h' ? new Date(t + 24 * 3600_000).toISOString() : null, userId, new Date(t).toISOString());
+      audit(this.db, this.bus, { workspaceId, actorType: 'user', actorId: userId, action: 'aprovacao.liberacao', targetType: 'proposal', targetId: proposalId,
+        evidence: { tipo: 'calcula', liberar }, result: `programas que só calculam liberados (${liberar})` });
+    }
     if (run) this.avisar(run);
     // o motor ainda segura o turno: a resposta vai direto, e o agente segue no mesmo trabalho
     if (this.aoVivo(workspaceId, proposalId) && await this.responder(workspaceId, proposalId, ok)) return { status: ok ? 'applied' : 'rejected', result };
@@ -216,8 +274,9 @@ export class Aprovacoes {
   }
 
   private avisar(run: RunRow): void {
-    this.bus.publish(run.workspace_id, 'proposals.changed', { conversationId: run.conversation_id });
-    if (run.conversation_id) this.bus.publish(run.workspace_id, 'messages.changed', { conversationId: run.conversation_id });
+    const conv = this.conversaDeOrigem(run);
+    this.bus.publish(run.workspace_id, 'proposals.changed', { conversationId: conv });
+    if (conv) this.bus.publish(run.workspace_id, 'messages.changed', { conversationId: conv });
     if (run.task_id) this.bus.publish(run.workspace_id, 'tasks.changed', { id: run.task_id });
   }
 }

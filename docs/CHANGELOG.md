@@ -1,5 +1,16 @@
 # Novidades
 
+## 1.1.0-rc.51 (pré-versão de teste)
+
+- **Pontes:** leve a equipe para um jogo, um robô, o carro ou o Claude e o ChatGPT. Conexões › Pontes pareia por código; pela ponte vale o que vale no app, como se fosse você. Pagamento, senha e apagar de vez pedem o PIN digitado na tela da ponte (ou "Sem PIN", que você confirma no app). "Ergon, bloquear sistema" trava tudo de qualquer ponte. Mexer na segurança, só no app.
+- **Jeitos de conectar:** REST, eventos (lista, SSE e WebSocket), MCP com OAuth (conector do claude.ai e do ChatGPT), compatível com OpenAI (Home Assistant, Open WebUI) e webhooks assinados (n8n, Node-RED, Zapier). Kit para criar a sua: SDK em JavaScript e Python, um Ergon falso para testar e exemplos.
+- **Corpos:** um agente ocupa o corpo da ponte e usa as ferramentas dela; "sempre perguntar" por ferramenta, desligado por padrão. Eventos do corpo acordam o agente dentro de um orçamento por hora e por dia.
+- **Relé do Ergon World:** quem tem plano chega ao Ergon de fora sem túnel; com o SDK, cifrado de ponta a ponta.
+- **Suporte:** chamados com a equipe do Ergon (quem tem plano) e "Relatar um problema" com sugestão e ponte. Ajuda › Esta instalação mostra se a build é a oficial e liga o modo limpo (testar sem pontes e mods).
+- **Livre mais livre:** no nível Livre, o que veio de um e-mail vira tarefa, nunca ordem: criar card, anotar e mover seguem sem cartão; responder, encaminhar e apagar pedem. Rotinas rodam em seu nome e mandam para os destinos das instruções delas. O coordenador dá e tira ferramentas de um colega, com aviso e Ctrl+Z (o controle do computador continua com você). Card criado depois de ler conteúdo de fora ganha o selo "Veio de fora".
+- **Tema da plataforma:** Configurações › Aparência muda as cores do Ergon inteiro (claro e escuro), a fonte do texto, o tamanho, a densidade, os cantos e a largura. Dê as cores da sua empresa e o Ergon monta a paleta, sempre legível. Para você ou para todos; vira um pacote `.ergon` e tem categoria na Loja. O nome e a logo do Ergon não mudam.
+- **Segurança:** revisão completa da Ponte e do relé antes da versão (ids estritos, 2º fator no OAuth, fluxos que fecham ao revogar, webhooks só para endereço público na nuvem, limites de memória e de ritmo no relé).
+
 ## 1.1.0-rc.49 (pré-versão de teste)
 
 - **Nova licença:** a partir desta versão, o Ergon Community é distribuído sob a PolyForm Noncommercial 1.0.0. Uso pessoal, estudo, pesquisa e entidades sem fins lucrativos seguem livres; uso comercial (numa empresa, para vender, redistribuir ou oferecer como serviço) depende de autorização. As versões até a rc.48 seguem sob a Apache-2.0.

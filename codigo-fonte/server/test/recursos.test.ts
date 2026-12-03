@@ -182,6 +182,16 @@ describe('capacidades da equipe', () => {
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.match(String(r.res.headers['content-type']), /audio\/mpeg/);
     assert.equal(ponte.chamadas.find((c) => c.sub === 'voz/falar')!.body.texto, 'Bom dia', 'sem as marcações da equipe');
+    // rc.50 (item 2): no modo voz, a resposta longa é lida até umas três frases e a voz diz que o resto está na tela
+    const longa = 'msg_' + crypto.randomBytes(16).toString('hex');
+    h.db.run("INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'agent', ?, 'real', ?)", longa, s.workspaceId, conv,
+      Array.from({ length: 30 }, (_, i) => `Frase ${i + 1} do relatório, com detalhes.`).join(' '), new Date().toISOString());
+    assert.equal((await req(h, 'POST', '/api/recursos/voz/falar', s, { mensagem: longa, curto: true })).status, 200);
+    const curto = ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body.texto as string;
+    assert.match(curto, /^Frase 1 do relatório[\s\S]*O resto está na tela\.$/);
+    assert.ok(curto.length < 500);
+    await req(h, 'POST', '/api/recursos/voz/falar', s, { mensagem: longa });
+    assert.match(ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body.texto as string, /Frase 30/, 'sem "curto": inteira (o Ouvir da conversa)');
     const audio = saveArtifact(h.db, h.bus, h.cfg.filesDir, 10_000_000, s.workspaceId, s.userId, { filename: 'nota.ogg', mime: 'audio/ogg', data: Buffer.from('OggS-falso') });
     const t1 = await req(h, 'POST', '/api/recursos/voz/transcrever', s, { arquivo: audio.id });
     assert.equal(t1.status, 409);
@@ -202,5 +212,47 @@ describe('motor de antes (sem a capacidade das capacidades)', () => {
     const r = await req(h, 'GET', '/api/recursos', s);
     assert.equal(r.status, 409);
     assert.match(JSON.stringify(r.json), /próxima atualização/);
+  });
+});
+
+describe('rc.50 (item 5): uma voz diferente de verdade para cada agente', () => {
+  const EQUIPE = ['aristoteles', 'hesiodo', 'diogenes', 'aspasia', 'herodoto', 'fidias', 'platao', 'socrates', 'hipatia', 'arquimedes', 'euclides', 'hipodamo'];
+  test('a equipe de partida: doze vozes diferentes, cada uma pensada para o personagem', async () => {
+    const { chaveDaVoz } = await import('../../shared/vozes.ts');
+    const perfis = await Promise.all(EQUIPE.map(async (k) => (await req(h, 'GET', `/api/agents/${agente(k)}/voz`, s)).json.perfil));
+    assert.equal(new Set(perfis.map(chaveDaVoz)).size, 12, 'doze timbres diferentes');
+    assert.equal(perfis[EQUIPE.indexOf('aspasia')].genero, 'f');
+    assert.equal(perfis[EQUIPE.indexOf('hipatia')].genero, 'f');
+    assert.ok(perfis[EQUIPE.indexOf('aristoteles')].velocidade < 1, 'Aristóteles calmo');
+    assert.ok(perfis[EQUIPE.indexOf('hipatia')].velocidade > 1, 'Hipátia rápida');
+  });
+  test('o Ouvir manda à ponte a voz Kokoro do agente, no idioma da pessoa (e o perfil para a reserva)', async () => {
+    const conv = await conversa(agente('aspasia'));
+    const msg = 'msg_' + crypto.randomBytes(16).toString('hex');
+    h.db.run("INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'agent', ?, 'real', ?)", msg, s.workspaceId, conv, 'Bom dia.', new Date().toISOString());
+    assert.equal((await req(h, 'POST', '/api/recursos/voz/falar', s, { mensagem: msg })).status, 200);
+    const corpo = ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body;
+    assert.deepEqual(corpo.voz, { base: 'pf_dora', mistura: { voz: 'af_nicole', peso: 0.3 }, velocidade: 1, lingua: 'pt-br' });
+    assert.equal(typeof corpo.perfil, 'number');
+    h.db.run("UPDATE users SET lang = 'en' WHERE id = ?", s.userId);
+    await req(h, 'POST', '/api/recursos/voz/falar', s, { mensagem: msg });
+    assert.equal(ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body.voz.lingua, 'en-us', 'em inglês, a voz inglesa do mesmo perfil');
+    h.db.run("UPDATE users SET lang = NULL WHERE id = ?", s.userId);
+  });
+  test('sortear outra: do mesmo gênero e que nenhum colega usa; voz inválida recusada; a prévia fala com ela', async () => {
+    const { chaveDaVoz } = await import('../../shared/vozes.ts');
+    const id = agente('socrates');
+    const antes = (await req(h, 'GET', `/api/agents/${id}/voz`, s)).json.perfil;
+    const outras = new Set(await Promise.all(EQUIPE.map(async (k) => chaveDaVoz((await req(h, 'GET', `/api/agents/${agente(k)}/voz`, s)).json.perfil))));
+    const nova = (await req(h, 'PUT', `/api/agents/${id}/voz`, s, { sortear: true })).json.perfil;
+    assert.equal(nova.genero, antes.genero);
+    assert.ok(!outras.has(chaveDaVoz(nova)), 'ninguém da equipe tem essa voz');
+    const ruim = await req(h, 'PUT', `/api/agents/${id}/voz`, s, { perfil: { genero: 'm', base: 0, mistura: 'af_bella', peso: 0.3, velocidade: 1 } });
+    assert.equal(ruim.status, 400, 'mistura de outro gênero: não');
+    const p = await req(h, 'POST', `/api/agents/${id}/voz/previa`, s);
+    assert.equal(p.status, 200);
+    const corpo = ponte.chamadas.filter((c) => c.sub === 'voz/falar').at(-1)!.body;
+    assert.match(corpo.texto, /Sócrates/);
+    assert.equal(corpo.voz.mistura?.voz ?? null, nova.mistura);
   });
 });

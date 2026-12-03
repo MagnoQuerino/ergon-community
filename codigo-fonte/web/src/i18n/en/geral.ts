@@ -3,6 +3,12 @@ import type pt from '../pt/geral.ts';
 import type { Traducao } from '../tipos.ts';
 
 const geral: Traducao<typeof pt> = {
+  'desfazer.feito': "Undone: {alvo}",
+  'desfazer.refeito': "Redone: {alvo}",
+  'desfazer.nada': "Nothing to undo here (sent emails and messages cannot be taken back).",
+  'desfazer.nadaRefazer': "Nothing to redo.",
+  'desfazer.refazer': "Redo",
+  'desfazer.desfazer': "Undo",
   'barra.pularConteudo': 'Skip to content',
   'barra.menu': 'Menu',
   'barra.menuAvisos': { one: '{n} warning in Status', other: '{n} warnings in Status' },

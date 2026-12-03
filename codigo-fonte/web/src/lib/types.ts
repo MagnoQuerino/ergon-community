@@ -149,7 +149,8 @@ export interface EstadoDpdp { ligado: boolean; versao: string; aceito: boolean; 
 /** Preferências da pessoa: dicas ligadas, dicas dispensadas e tour inicial feito. */
 /** updateNotice: procurar versão nova ao abrir e mostrar "Atualização disponível" (ligado por padrão) */
 /** lang: o idioma escolhido pela pessoa (sem escolha: o do navegador) */
-export interface Prefs { tips: boolean; dismissed: string[]; tourDone: boolean; updateNotice: boolean; cityCalm: boolean; musicVolume: number; musicShuffle: boolean; cityBarCollapsed?: boolean; lang?: Idioma }
+export interface Prefs { tips: boolean; dismissed: string[]; tourDone: boolean; updateNotice: boolean; cityCalm: boolean; musicVolume: number; musicShuffle: boolean; cityBarCollapsed?: boolean; lang?: Idioma;
+  /** rc.50 (item 8): os atalhos da pessoa */ atalhos?: import('./atalhos.ts').PrefAtalhos }
 export interface OnboardingOptions {
   state: 'pending' | 'done'; choice: { use?: string; niche?: string; preset?: string; skipped?: boolean } | null;
   uses: Array<{ key: string; label: string; hint: string }>; niches: Array<{ key: string; label: string }>;
@@ -203,7 +204,7 @@ export interface ProcessLimit {
 export interface TaskCard {
   id: string; number: number; column_id: string; agent_id: string | null; title: string; description: string; completed: number;
   completed_by: string | null; origin: string; is_fixture: number; revision: number; link_state: string | null; link_conflict: string | null; proposals: number;
-  external_assignee: string | null; parent_task_id: string | null; run_status: string | null; handoffs: number; is_help: number; team_number: number | null; team_agent_id: string | null;
+  external_assignee: string | null; parent_task_id: string | null; run_status: string | null; de_fora?: string | null; handoffs: number; is_help: number; team_number: number | null; team_agent_id: string | null;
   updated_at: string;
   /** prazo (AAAA-MM-DD) ou null */
   due_on: string | null;
@@ -243,7 +244,10 @@ export interface Attachment { id: string; filename: string; mime: string; size: 
 export interface Message { id: string; role: 'user' | 'agent' | 'system'; content: string; mode: 'real' | 'simulated' | 'local'; run_id: string | null; created_at: string; run_status: string | null; queued?: number; attachments?: Attachment[];
   /** responde citando esta mensagem */ reply_to?: string | null;
   /** entrega de cards: os cards dela (estado e rodada), para Revisar ali mesmo */ cards?: Array<{ id: string; number: number; title: string; completed: number; work_state: string | null; review_round: number }>;
-  /** marcada por você */ marked?: number }
+  /** marcada por você */ marked?: number;
+  /** rc.50 (itens 4 e 7): a marca do comando que gerou esta mensagem (quem executou, a rodada, o veredito) */
+  comando?: MarcaComando }
+export interface MarcaComando { cmd: string; tipo: 'meta' | 'repetir' | 'checagem' | 'revisao'; rodada?: number; total?: number; quem?: string; veredito?: 'aprovado' | 'ajustar' | 'refazer' | null; falhou?: boolean }
 /** purpose: conversa aberta por uma rotina ("routine:<id>", "routine-recommend"); null = conversa comum com o agente */
 export interface Conversation { id: string; agent_id: string; title: string; created_at: string; last_at: string | null; purpose?: string | null; read_at?: string | null; archived_at?: string | null; pinned_at?: string | null }
 /**
@@ -274,7 +278,11 @@ function rotulos(chaves: readonly string[], chave: (k: string) => Chave): Record
 export const PROPOSAL_KIND: Record<string, string> = rotulos(TIPOS, (k) => `servidor.tipo.${k}` as Chave);
 export interface Proposal { id: string; conversation_id: string | null; run_id: string | null; kind: 'conexao' | 'depois_de_ler' | 'aprovacao' | 'regra' | 'gestao' | 'sector' | 'create_agent' | 'tools' | 'permission' | 'routine' | 'routine_edit' | 'question' | 'edit_agent' | 'deactivate_agent' | 'reactivate_agent' | 'sector_edit' | 'sector_new' | 'task' | 'ledger' | 'delete_task' | 'info_request' | 'handoff' | 'batch' | 'purge' | 'segredo' | 'canal_externo'; summary: string; status: 'proposed' | 'applied' | 'rejected' | 'failed'; result: string | null; created_at: string; payload?: string | null;
   /** comando para aprovar (rc.33): o comando, só para "Ver detalhes técnicos", e a etiqueta do risco */
-  detalhe?: string | null; risco?: string | null }
+  detalhe?: string | null; risco?: string | null; liberavel?: boolean;
+  /** rc.50 (item 13): o modelo fixo do cartão, montado no servidor (server/src/services/cartao-modelo.ts) */
+  modelo?: import('./cartao-tipo.ts').ModeloCartao;
+  /** rc.50 (item 14): o fluxo de aprovação com outras pessoas, quando o cartão tem um */
+  fluxo?: import('./cartao-tipo.ts').TrilhaFluxo }
 export interface ModelEntry { id: string; label: string; vendor: string; input: number | null; output: number | null; tier: 'grátis' | 'econômico' | 'intermediário' | 'ponta' | null; /** curta, do World (os modelos do Ergon AI) */ description?: string }
 export interface ModelCatalog { default: { provider: string | null; model: string | null; label: string }; providers: Array<{ id: string; name: string; billing: Billing; models: ModelEntry[] }> }
 export interface AiStatus {
@@ -376,7 +384,7 @@ export interface Routine {
   trigger: RoutineTrigger; schedule: string; nextRunAt: string | null; lastRunAt: string | null; running: boolean;
   /** na nuvem (Ergon World): este computador não roda a rotina até ela voltar */ remote?: boolean;
   last: { id: string; status: RoutineRunStatus; summary: string | null; finished_at: string | null; created_at: string; error: string | null } | null;
-  config: { sources: string[]; sourceLabels: string[]; condition: 'sempre' | 'novidades' | 'sinal'; instruction: string; extra: string; deliver: string[]; staleDays: number; params: ParamValues;
+  config: { sources: string[]; sourceLabels: string[]; condition: 'sempre' | 'novidades' | 'sinal'; instruction: string; extra: string; ajustes?: Array<{ id: string; texto: string; em: string }>; deliver: string[]; staleDays: number; params: ParamValues;
     /** as contas que a rotina lê, quando há mais de uma do mesmo aplicativo (vazio = todas) */ contas?: string[] };
   /** o que pede ao executar, o que acompanha e o que falta configurar */
   input: InputSpec | null; paramSpecs: ParamSpec[]; missing: string[]; outputs: string[]; proposes: 'tarefas' | 'lancamentos' | null;
@@ -402,6 +410,8 @@ export interface RoutineRunDetail extends RoutineRun {
   checks: { verdict: RoutineRun['verdict']; criteria: Array<{ id: string; label: string; ok: boolean; detail?: string }>; reads: RoutineSourceRead[]; warnings: string[]; panel: string; levels: EvidenceLevels | null } | null;
   /** o pedido desta execução (texto e arquivos) */
   params: string | null;
+  /** rc.51 (Livre ampliado): o que esta execução fez sozinha, sem cartão; Desfazer onde houver volta */
+  sozinha?: Array<{ em: string; texto: string; tipo: 'gestao' | 'conta'; desfazer: { id: string; estado: 'feito' | 'desfeito'; podeDesfazer: boolean } | null }>;
 }
 export interface RoutineSetupState {
   routine: Routine;
@@ -419,7 +429,7 @@ export type Need = 'info' | 'approval' | 'review' | 'retry';
 export interface RequestPayload { taskId: string; number: number; title: string; need: Need; agent: string; question: string | null; excerpt: string | null; review?: boolean; round?: number }
 export interface Decisions {
   /** task_id e task_number: ação numa conta pedida num card da equipe (o item leva ao card) */
-  proposals: Array<{ id: string; kind: Proposal['kind']; summary: string; payload?: string | null; detalhe?: string | null; risco?: string | null; created_at: string; conversation_id: string | null; agent_id: string | null; agent_name: string | null; purpose: string | null; task_id?: string | null; task_number?: number | null }>;
+  proposals: Array<{ id: string; kind: Proposal['kind']; summary: string; payload?: string | null; detalhe?: string | null; risco?: string | null; liberavel?: boolean; modelo?: import('./cartao-tipo.ts').ModeloCartao; fluxo?: import('./cartao-tipo.ts').TrilhaFluxo; created_at: string; conversation_id: string | null; agent_id: string | null; agent_name: string | null; purpose: string | null; task_id?: string | null; task_number?: number | null }>;
   waiting: Array<{ id: string; conversation_id: string | null; agent_id: string; agent_name: string; created_at: string }>;
   /** cards da equipe parados à espera de você */
   cards: Array<{ id: string; number: number; title: string; work_state: string; agent_id: string | null; agent_name: string | null; updated_at: string; need: Need; question: string | null; external: boolean; justification: string | null;

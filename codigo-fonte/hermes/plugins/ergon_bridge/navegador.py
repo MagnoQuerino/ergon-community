@@ -56,6 +56,11 @@ PRAZO_MIN_S, PRAZO_MAX_S = 5.0, 900.0
 TETO_S = float(os.environ.get("ERGON_NAVEGADOR_TETO_S", "1800"))
 PRESENCA_S = 20.0          # túnel aberto há menos que isto = alguém assistindo
 VIGIA_PASSO_S = float(os.environ.get("ERGON_NAVEGADOR_VIGIA_S", "3"))
+# rc.50 (item 9): o navegador pertence ao trabalho (a conversa ou o card), não ao turno: fica aberto entre um turno e
+# outro (mesma página, logado) até este tempo sem o agente usar, sem ninguém assistindo nem no controle. O Ergon pede
+# para parar de manter ("Encerrar"); aí o prazo de inatividade do próprio Hermes fecha.
+MANTER_S = float(os.environ.get("ERGON_NAVEGADOR_MANTER_S", "1800"))
+_usos: dict[str, float] = {}
 # quanto assumir espera as ferramentas do navegador que já estavam em curso (abaixo do prazo do pedido do Ergon, 30 s)
 EM_CURSO_S = float(os.environ.get("ERGON_NAVEGADOR_EM_CURSO_S", "10"))
 # uma marca de "em curso" mais velha que isto (ou de um processo que morreu) não conta: a ferramenta caiu sem depois()
@@ -528,6 +533,8 @@ def depois(tool_name: str, sessao: str, tarefa: str, tarefa_real: str = "", nome
     if not achada:
         return
     chave, s = achada
+    with _lock:
+        _usos[sessao] = time.time()
     reg = {"sessao": sessao, "tarefa": tarefa, "chave": chave, "nome": s["nome"], "dir": s["dir"], "pid": os.getpid(), "visto": time.time()}
     if porta(reg) is None:
         return
@@ -578,7 +585,9 @@ def _volta_do_vigia() -> None:
             _encerrar(reg)   # o Hermes fechou o navegador (fim do turno, parado demais) ou trocou de sessão
             continue
         com_pessoa = controle(s)["pessoa"]
-        if com_pessoa or _assistindo(s):
+        with _lock:
+            mantendo = time.time() - _usos.get(s, 0.0) < MANTER_S
+        if com_pessoa or _assistindo(s) or mantendo:
             ciclo._update_session_activity(chave)
             acompanhar_aba(reg)
         if com_pessoa:
@@ -592,6 +601,7 @@ def _encerrar(reg: dict[str, Any]) -> None:
     _apagar(_vis_path(s))
     with _lock:
         _avisadas.discard(s)
+        _usos.pop(s, None)
         _vistas.pop(s, None)
         _abas.pop(s, None)
     _contar("fim", reg)
@@ -663,6 +673,14 @@ def rota(handler: Any, method: str, path: str, q: dict[str, str], body: dict[str
         return handler._json(200, estado(ident))
     if path == "/ergon/v1/navegador/fluxo" and method == "GET":
         return tunel(handler, ident)
+    if path == "/ergon/v1/navegador/manter" and method == "PUT":
+        # "Encerrar" no Ergon: para de manter o navegador aberto entre os turnos (o Hermes fecha no prazo dele)
+        reg = registro(ident)
+        if not reg:
+            return handler._json(404, {"error": "não há navegador aberto neste trabalho agora"})
+        with _lock:
+            _usos[str(reg["sessao"])] = 0.0 if body.get("manter") is False else time.time()
+        return handler._json(200, {"ok": True})
     if path == "/ergon/v1/navegador/controle" and method == "PUT":
         v = body.get("pessoa")
         if not isinstance(v, bool):

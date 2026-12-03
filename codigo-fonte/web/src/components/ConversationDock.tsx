@@ -226,7 +226,12 @@ export function ConversationsDialog({ coordinator, scope, initial, onClose, onOp
   const found = useResource<SearchResult>(searching ? `/api/search/conversations?q=${encodeURIComponent(q.trim())}&kind=${filter}` : null, ['messages.changed', 'conversations.changed']);
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const on = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); searchRef.current?.focus(); } };
+    // rc.50 (item 8): o Ctrl+K é só da paleta; aqui a busca é "/" (fora de um campo de texto)
+    const on = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const campo = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      if (e.key === '/' && !campo && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); searchRef.current?.focus(); }
+    };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, []);

@@ -107,6 +107,10 @@ export async function setupOwner(h: ErgonApp, username = 'alexandre', password =
   if (r.status !== 200) throw new Error(`setup falhou: ${r.status} ${JSON.stringify(r.json)}`);
   const s = await sessionFrom(h, r.res.headers['set-cookie']);
   if (r.json?.recovery) firstPhrase.set(h, { s, recovery: r.json.recovery, confirmed: false });
+  // rc.50 (item 3): as baterias antigas verificam o nível de aprovações de antes (equilibrado); o livre, padrão das
+  // instalações novas, tem as próprias baterias, que o pedem (gravarNivel) — nivel-aprovacoes.test.ts e gestao-coordenador
+  h.db.run(`INSERT INTO workspace_settings (workspace_id, key, value, updated_at) VALUES (?, 'aprovacoes.nivel', 'equilibrado', ?)
+    ON CONFLICT (workspace_id, key) DO UPDATE SET value = excluded.value`, s.workspaceId, new Date().toISOString());
   return s;
 }
 

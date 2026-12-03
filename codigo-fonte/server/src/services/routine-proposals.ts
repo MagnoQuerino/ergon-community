@@ -7,6 +7,7 @@
  *   [[reapresentar-rotina id="apr_…"]]   (traz de volta uma recusada, sem refazer a análise)
  * Recusadas ficam guardadas (base de recusas): não voltam por conta própria.
  */
+import { AJUSTE_MAX, type MudancaAjustes } from './rotina-ajustes.ts';
 import type { Db } from '../db/db.ts';
 import { clip, fold } from '../lib/util.ts';
 import { CATALOG, SOURCES, isSource, templateByKey, type Condition, type Deliver, type SourceId, type Trigger } from './routine-catalog.ts';
@@ -30,7 +31,7 @@ export interface RoutineSpec {
 export type RoutineProposal =
   | { kind: 'routine'; origin: 'chat' | 'recommendation'; spec: RoutineSpec; pitch: string; reason: string; again?: boolean }
   | { kind: 'routine_edit'; routineId: string; routineName: string; changes: RoutineChanges; note: string };
-export interface RoutineChanges { name?: string; trigger?: Trigger; extra?: string; sources?: SourceId[]; condition?: Condition }
+export interface RoutineChanges { name?: string; trigger?: Trigger; extra?: string; ajustes?: MudancaAjustes; sources?: SourceId[]; condition?: Condition }
 
 export function workspaceTz(db: Db, workspaceId: string): string {
   const tz = getSetting(db, workspaceId, 'tz');
@@ -69,7 +70,7 @@ function specFrom(a: Record<string, string>, tz: string): RoutineSpec | null {
     condition: CONDITIONS.includes(cond) ? cond : d?.config.condition ?? 'sempre',
     // partindo de um modelo, o texto da proposta é um ajuste; numa rotina nova, é o próprio trabalho
     instruction: d ? d.config.instruction : instruction,
-    extra: d ? clip(a.ajuste || instruction, 600) : '',
+    extra: d ? clip(a.ajuste || instruction, AJUSTE_MAX) : '',
     deliver: deliverOf(a.entrega),
   };
 }
@@ -101,7 +102,11 @@ export function routineProposalsFrom(db: Db, workspaceId: string, text: string |
       const changes: RoutineChanges = {};
       if (a.nome) changes.name = clip(a.nome, 60);
       if (a.quando) changes.trigger = parseWhen(a.quando, tz);
-      if (a.ajuste || a.instrucao) changes.extra = clip(a.ajuste || a.instrucao, 600);
+      // rc.50: um ajuste novo entra na lista, sem apagar os anteriores; substituir="sim" troca a lista inteira
+      if (a.ajuste || a.instrucao) {
+        const t = clip(a.ajuste || a.instrucao, AJUSTE_MAX);
+        changes.ajustes = /^(sim|yes|true|1)$/i.test(a.substituir ?? '') ? { substituir: [t] } : { acrescentar: [t] };
+      }
       const s = sourcesOf(a.fontes); if (s.length) changes.sources = s;
       const c = fold(a.condicao ?? '') as Condition; if (CONDITIONS.includes(c)) changes.condition = c;
       if (!Object.keys(changes).length) continue;
@@ -125,7 +130,9 @@ export function describeRoutineProposal(db: Db, workspaceId: string, p: RoutineP
   if (p.kind === 'routine_edit') {
     const c = p.changes;
     const parts = [c.name && `nome "${c.name}"`, c.trigger && `quando: ${scheduleText(c.trigger)}`, c.sources && `olha: ${c.sources.map((s) => SOURCES[s].split(' (')[0].toLowerCase()).join('; ')}`,
-      c.condition && CONDITION_TEXT[c.condition], c.extra && `ajuste: ${c.extra}`].filter(Boolean);
+      c.condition && CONDITION_TEXT[c.condition], c.extra && `ajuste: ${c.extra}`,
+      c.ajustes?.acrescentar?.length && `novo ajuste: ${c.ajustes.acrescentar.join(' | ')}`,
+      c.ajustes?.substituir && `troca todos os ajustes por: ${c.ajustes.substituir.join(' | ')}`].filter(Boolean);
     return `Ajustar a rotina ${p.routineName} — ${parts.join(' · ')}`;
   }
   const s = p.spec; const tpl = s.template ? templateByKey(s.template) : undefined;
@@ -152,7 +159,7 @@ export function routineHowFor(): string {
     'Quando o usuário pedir uma rotina (ou mudar uma), mostre antes uma prévia curta: o que faz, quando, o que olha, quem executa e o que entrega. Depois escreva UMA linha de controle; nada vale até o usuário aplicar:',
     '[[propor-rotina nome="Nome curto" quando="seg a sex 08:00" agente="Nome do agente" fontes="id,id" condicao="sempre|novidades|sinal" entrega="conversa,arquivo" instrucao="o trabalho, em 2 a 5 frases"]]',
     `Para partir de um modelo pronto, acrescente modelo="chave" (e use instrucao só para o ajuste): ${CATALOG.map((t) => `${t.key} (${t.name})`).join(', ')}.`,
-    '[[ajustar-rotina rotina="Nome da rotina" quando="..." fontes="..." ajuste="o que muda no trabalho"]] (só o que mudar)',
+    '[[ajustar-rotina rotina="Nome da rotina" quando="..." fontes="..." ajuste="o que muda no trabalho"]] (só o que mudar; o ajuste ENTRA NA LISTA de ajustes da rotina, sem repetir os anteriores, até 4.000 caracteres; substituir="sim" troca a lista inteira)',
     `Fontes permitidas (a coleta é do Ergon; você não cria operações novas nem executa código): ${Object.entries(SOURCES).map(([k, v]) => `${k} = ${v}`).join('; ')}.`,
     'condicao: sempre; novidades = só usa o modelo se algo mudou; sinal = só quando a coleta acha algo que pede atenção (economiza créditos).',
     'O que depende de e-mail, WhatsApp, documentos ou web ainda não pode virar rotina: diga que chega nas próximas fases.',

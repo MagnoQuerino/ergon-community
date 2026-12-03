@@ -147,6 +147,11 @@ describe('ponte do motor', () => {
     assert.deepEqual(calls[0].body.data, { name: 'Da rotina', projects: ['p1'] });
     assert.equal((await req(h, 'POST', `/api/proposals/${cards[0].id}`, s, { decision: 'apply' })).status, 409, 'clique duplo não repete');
     assert.equal(calls.length, 1);
+    // rc.50: o turno ainda anda e pode buscar o resultado; terminou sem buscar, a continuação sai (uma só)
+    assert.ok(!h.db.get("SELECT 1 AS x FROM runs WHERE conversation_id = ? AND idempotency_key LIKE 'conexao-%'", conv), 'sem continuação enquanto o turno anda');
+    const remoto = h.db.get<{ hermes_run_id: string }>('SELECT hermes_run_id FROM runs WHERE id = ?', run)!.hermes_run_id;
+    motor.runs.set(remoto, { status: 'completed', output: 'Pedi a confirmação.', error: null, sessionId: `sessao-${remoto}`, usage: null, model: null } as never);
+    for (let i = 0; i < 3; i++) await h.executor.tick();
     assert.ok(h.db.get("SELECT 1 AS x FROM runs WHERE conversation_id = ? AND idempotency_key LIKE 'conexao-%'", conv), 'o agente continua com o resultado');
   });
 

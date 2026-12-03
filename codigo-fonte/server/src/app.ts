@@ -1,4 +1,19 @@
 import fastifyCookie from '@fastify/cookie';
+import { gravarNivel, lerNivel, NIVEIS, PROPOSTAS_LIVRES, type Nivel } from './services/nivel-aprovacoes.ts';
+import { antesDaRota, feitoSozinho, historico as historicoDesfazer, marcar as marcarDesfazer, porId as passoPorId, proximo as proximoDesfazer, registrar as registrarDesfazer, type Passo, type Pendente } from './services/desfazer.ts';
+import { FluxosAprovacao, type Escopo, type Fluxo } from './services/fluxos-aprovacao.ts';
+import { ESCOPOS as ESCOPOS_PONTE, FACES as FACES_PONTE, Pontes, type EscopoPonte, type Face as FacePonte } from './services/ponte/nucleo.ts';
+import { acordarNoCorpo, servidorDaPonte } from './services/ponte/servidor.ts';
+import { Corpos } from './services/ponte/corpos.ts';
+import { PinsDaPonte } from './services/ponte/pin.ts';
+import { WebhooksDaPonte } from './services/ponte/webhooks.ts';
+import { bloquear, comandosDe, criarComando, desbloquear, estaBloqueado, freio, nomesDoFreio, removerComando } from './services/freio.ts';
+import { checkPassword } from './security/password.ts';
+import { tipoDaGestao } from './services/cartao-modelo.ts';
+import { tipoDoGrau } from '../../shared/cartao-modelo.ts';
+import { GRAUS } from '../../shared/grau.ts';
+import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
+import { explicarValidacao } from './lib/validacao-legivel.ts';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -7,8 +22,10 @@ import path from 'node:path';
 import type { Config } from './config.ts';
 import type { Db } from './db/db.ts';
 import { PAGE_CSP } from './lib/protecao-pagina.ts';
-import { HttpError, fold, id as newId, notFound, now, redactUrl, safeEqual } from './lib/util.ts';
+import { HttpError, clip, fold, id as newId, notFound, now, redactUrl, safeEqual } from './lib/util.ts';
 import { comTextoDoResultado, reconhecer, tx, type Texto } from './lib/textos.ts';
+import { readDocument } from './services/doc-isolated.ts';
+import { sheetText } from './services/doc-text.ts';
 import { AUDIO_INLINE, INLINE_MIME, listArtifacts, openArtifact, saveArtifact } from './services/artifacts.ts';
 import { createBackup } from './services/backup.ts';
 import { diagnostics, healthPanel } from './services/health.ts';
@@ -23,9 +40,9 @@ import { log, scrub, setLog } from './lib/log.ts';
 import { paraTela } from './lib/texto-tela.ts';
 import { S, idParams, strList } from './lib/schemas.ts';
 import { Cartoes, type PedidoCartao } from './services/cartoes.ts';
-import { Aprovacoes, KIND_APROVACAO } from './services/aprovacoes.ts';
+import { Aprovacoes, KIND_APROVACAO, LIBERAR, type Liberar } from './services/aprovacoes.ts';
 import { RotinasNoMotor } from './services/rotinas-motor.ts';
-import { Comandos, parseComando, INTERVALO_MAX_S, INTERVALO_MIN_S, RODADAS_MAX, type Alvo, type TipoComando } from './services/comandos.ts';
+import { Comandos, parseComando, INTERVALO_MAX_S, INTERVALO_MIN_S, RODADAS_MAX, type Alvo, type TipoComando, CONTEXTOS, type OpcoesComando, type PapelPessoal } from './services/comandos.ts';
 import { registerIntegrationRoutes } from './routes/integracoes.ts';
 import {
   SESSION_COOKIE, checkCredentials, extendSession, logout, needsSetup, resolveSession, setupOwner, switchWorkspace, touchSession, userFactors, requireRecentAuth, type AuthContext,
@@ -49,7 +66,11 @@ import { registerRelatosRoutes } from './services/relatos.ts';
 import { McpProprios } from './services/mcp-proprio.ts';
 import { Recursos } from './services/recursos.ts';
 import { TETO_TEXTO, Transcricoes, ehAudio, foraDoTeto } from './services/transcricoes.ts';
-import { throttle } from './security/factors.ts';
+import { throttle, verifyTotp } from './security/factors.ts';
+import { selarCard } from './services/conexoes/marca.ts';
+import crypto from 'node:crypto';
+import { buildPackage } from './services/ergon-package.ts';
+import { temaDaEmpresa, validarTemaPlataforma, type TemaPlataforma } from '../../shared/tema-plataforma.ts';
 import { BUILD, UpdateCheck, VERSION, anterioresParaVoltar, newer } from './version.ts';
 import { HermesVaultKeeper, type WorldRecoveryHooks, SESSION_DAYS_LOCKED, SESSION_DAYS_OPEN, applyLockChoice, canonicalHostHook, finishPasswordLogin, idleMinutes, protectInstance, registerSecurityRoutes, rpConfig, sessionDays } from './services/security.ts';
 import { Bus, audit } from './services/bus.ts';
@@ -91,7 +112,7 @@ import { cardDocuments, inboxForChat } from './services/routine-sources.ts';
 import { TRAINING_KEY, Trainings } from './services/trainings.ts';
 import { NICHES, PRESETS, USES, applyOnboarding, onboardingChoice, onboardingOptions, onboardingState, skipOnboarding } from './services/team-presets.ts';
 import { createOwnWorkspace, deleteWorkspace, listWorkspaces, renameWorkspace } from './services/workspaces.ts';
-import { IDIOMAS, readPrefs, writePrefs, type Idioma } from './services/prefs.ts';
+import { IDIOMAS, readPrefs, writePrefs, type Idioma, type Atalhos } from './services/prefs.ts';
 import { isSource } from './services/routine-catalog.ts';
 import { Teamwork, parseHelpRequests, parseProcessRequests, parseTrainRequests } from './services/teamwork.ts';
 import { CATEGORIES as AMBIENT_CATEGORIES, readAmbient, type Category as AmbientCategory } from './services/ambient.ts';
@@ -106,7 +127,10 @@ import { Navegador } from './services/navegador.ts';
 import { Computador, MODOS, type Escolha, type Modo } from './services/computador.ts';
 import { AJUDANTES_MAX, AJUDANTES_MIN, PERFIL_ESPERA_MS, Perfis, ajudantesDo, extrasDoPerfil, gravarAjudantes } from './services/perfis.ts';
 import { ReviewService } from './services/review.ts';
-import { COM_CUSTO, GUARDED_TOOLSETS, PRAZOS_ACESSO, PROTEGIDAS, TOOLS, type PrazoAcesso, abrirFerramentas, acessoTotalDaEquipe, ferramentasDesligadas, ferramentasEfetivas, grantBenefitTools, grantConnectionsTool, grantDataTool, motorScope, motorSemConjunto, platformToolsets, setContasConectadas, setDiscordLigado, toolStatus, toolsetsFor, upgradeDemoTeam } from './services/characters.ts';
+import { DESLIGA_NO_MODO_LIMPO, definirModoLimpo, modoLimpo, modoLimpoPelaPartida } from './services/modo-limpo.ts';
+import { estadoDaBuild, seloDaBuild } from './services/build.ts';
+import { informarCliente } from './world/link.ts';
+import { COMPETENCIAS_PRONTAS, COM_CUSTO, GUARDED_TOOLSETS, PRAZOS_ACESSO, PROTEGIDAS, TOOLS, type PrazoAcesso, abrirFerramentas, acessoTotalDaEquipe, ferramentasDesligadas, ferramentasEfetivas, grantBenefitTools, grantConnectionsTool, grantDataTool, motorScope, motorSemConjunto, platformToolsets, setContasConectadas, setDiscordLigado, toolStatus, toolsetsFor, upgradeDemoTeam } from './services/characters.ts';
 import { addStructureFloor, createStructure, createStructureAuto, ensureCity, listStructures, moveStructure, removeStructure, renameStructure } from './services/structures.ts';
 import { usageSummary } from './services/usage.ts';
 import { COMPACTACAO_RECONFERE_MS, COMPACTAR_SETTING, PASSOS_MAX, PASSOS_MIN, PASSOS_SETTING, compactacaoDaEquipe, medirExecucao, passosDaEquipe, resumoComposicao } from './services/custo.ts';
@@ -148,6 +172,8 @@ export interface AppDeps {
 
 export interface ErgonApp {
   app: FastifyInstance;
+  /** rc.51 (simbiose): a Ponte (o núcleo e o servidor da porta própria) */
+  ponte: { pontes: Pontes; app: FastifyInstance; webhooks: WebhooksDaPonte; corpos: Corpos };
   executor: RunExecutor;
   /** Salas (rc.42): conversa em grupo com pessoas e agentes */
   salas: Salas;
@@ -189,6 +215,8 @@ export interface ErgonApp {
 }
 
 // volta do login com a conta (Microsoft, Google): o navegador chega sem o cookie (SameSite=Strict); o "state" de uso único autentica
+/** id de um ajuste de rotina: aj_ + hex (id()) ou o item que veio do texto de antes (aj_inicial) */
+const AJUSTE_ID = { type: 'string', pattern: '^aj_[a-z0-9]{1,40}$' };
 const PUBLIC_API = new Set(['/api/health', '/api/distribution', '/api/auth/state', '/api/auth/setup', '/api/auth/login', '/api/auth/register', '/api/integrations/microsoft/callback', '/api/integrations/google/callback',
   '/api/auth/login/totp', '/api/auth/passkey/options', '/api/auth/passkey', '/api/auth/recover', '/api/auth/recover/world', '/api/agent/hello', '/api/agent/auto-unlock/claim', '/api/agent/open']);
 // com a tela trancada por inatividade, só isto responde (o resto devolve 423 até destrancar)
@@ -334,6 +362,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   executor.aoPedirAprovacao = (r, e) => aprovacoes.pedido(r, e);
   executor.aoResolverAprovacao = (r, e) => aprovacoes.respondido(r, e);
   executor.onFinish((r) => aprovacoes.execucaoTerminou(r));
+  // rc.50 (item 1): a decisão de um cartão que o turno não chegou a buscar vira uma continuação, uma só
+  executor.onFinish((r) => conexoes.execucaoTerminou(r));
   /** a pessoa por trás de uma execução: quem é dono da conversa; num card, quem é dono do workspace */
   const pessoaDe = (r: RunRow): string | null => (r.conversation_id ? db.get<{ u: string }>('SELECT owner_user_id AS u FROM conversations WHERE id = ?', r.conversation_id)?.u : null)
     ?? db.get<{ u: string }>("SELECT user_id AS u FROM memberships WHERE workspace_id = ? AND role = 'owner' ORDER BY created_at LIMIT 1", r.workspace_id)?.u ?? null;
@@ -356,6 +386,23 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     },
     devolver: (ws, userId, taskId, texto) => ({ runId: teamwork.respond(ws, userId, taskId, 'return', texto).runId }),
     control: (ws) => motors.control(ws), hermes: (ws) => motors.hermes(ws),
+    // rc.50 (item 7): a rodada vai ao agente da conversa sem virar balão da pessoa; a resposta dele volta normal
+    naConversa: (ws, userId, conversationId, input, chave, nota) => {
+      const conv = getConversation(db, ws, userId, conversationId);
+      if (db.get("SELECT 1 AS x FROM runs WHERE conversation_id = ? AND status IN ('queued', 'running', 'waiting_user') LIMIT 1", conversationId)) throw new HttpError(409, 'busy', 'Ainda há uma resposta em andamento nesta conversa.');
+      const run = executor.enqueue({ workspaceId: ws, agentId: conv.agent_id, conversationId, kind: 'chat', input, maxInput: cfg.maxDocumentChars,
+        instructions: instructionsFor(db, ws, conv.agent_id, [channelNoteFor(conversationId), routines.channelFor(conversationId), nota].filter(Boolean).join('\n\n'), { userId, foco: { conversationId } }),
+        idempotencyKey: chave });
+      bus.publish(ws, 'messages.changed', { conversationId });
+      return { runId: run.id };
+    },
+    // o texto de verdade de um arquivo, para o revisor (o leitor isolado de documentos, com teto)
+    textoDoArquivo: async (ws, artifactId) => {
+      const f = openArtifact(db, cfg.filesDir, ws, artifactId);
+      const d = await readDocument(f.filename, f.mime, f.data);
+      if (d.status !== 'ok') return null;
+      return { nome: f.filename, texto: [d.text, ...(d.sheets ?? []).slice(0, 6).map((x) => `[${x.name}]\n${sheetText(x, 200)}`)].filter(Boolean).join('\n\n') };
+    },
   });
   // imagens geradas pelos agentes chegam ao Ergon pela ponte de controle (ver RunExecutor.withMedia)
   executor.media = motors.perPerson || control?.media ? async (p, ws, perfil) => {
@@ -491,8 +538,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   const bilhetes = new Bilhetes();
   const rotasDaTela = new Map<string, { schema?: Record<string, unknown>; gestao?: Omit<AcaoGestao, 'metodo' | 'rota'> }>();
   const gestao = new Gestao({ db, bus,
-    rodar: async (ctx, metodo, url, corpo) => {
-      const t = bilhetes.emitir(ctx);
+    rodar: async (ctx, metodo, url, corpo, o) => {
+      const t = bilhetes.emitir(ctx, { soValidar: o?.soValidar });
       try {
         const r = await app.inject({ method: metodo, url, headers: { 'x-ergon-gestao': t, ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}) },
           payload: corpo === undefined ? undefined : JSON.stringify(corpo) });
@@ -520,8 +567,10 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     },
     marcar: (run, motivo) => conexoes.marcar(run, { privado: true, motivo }),
     podeAfrouxar: (run) => conexoes.podeSugerirRegra(run),
+    exigeFluxo: (run, acao) => fluxos.exige(run.workspace_id, tipoDaGestao(acao), fluxos.pedidoPor(run.workspace_id, run.conversation_id ?? null)),
     herdar: (run, taskId) => {
       const ok = db.run('UPDATE tasks SET origin_run_id = ? WHERE id = ? AND workspace_id = ? AND origin_run_id IS NULL', run.id, taskId, run.workspace_id).changes > 0;
+      if (ok) selarCard(db, run, taskId);
       // o card já vinha de outra execução: o que esta leu passa para ele (a próxima execução do card herda a marca)
       const l = ok ? null : conexoes.leu(run);
       if (l?.deFora) conexoes.marcar({ ...run, task_id: taskId }, { privado: l.privado, motivo: 'gestao/card' });
@@ -549,7 +598,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     // a conta Microsoft 365 ligada ao workspace: confere de quem é a conta do Teams na ligação por código (só locatário e conta)
     contaMicrosoft: (ws) => { const t = integrations.secrets.read<Tokens>(ws, 'microsoft'); return t ? { tid: t.tid, oid: t.oid, account: t.account } : null; },
     // o clique no cartão do Teams decide pela mesma função da tela (POST /api/proposals/:id)
-    decidir: (ws, userId, pid, decisao) => decidirProposta(ws, userId, pid, decisao) });
+    decidir: (ws, userId, pid, decisao, canal) => decidirProposta(ws, userId, pid, decisao, { canal }) });
   // conversar com a equipe pelo Telegram e pelo Discord: o bot da pessoa, no motor dela (gateway do Hermes, conexão de saída)
   const capsCache = new Map<string, { at: number; caps: string[] | null }>();
   const canais = new Canais({ db, bus, cfg, executor, owners, control: (ws) => motors.control(ws), permite: (m, ws) => motors.allows(m, ws),
@@ -561,7 +610,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       capsCache.set(ws, { at: Date.now(), caps });
       return caps;
     },
-    decidir: (ws, userId, pid, decisao) => decidirProposta(ws, userId, pid, decisao),
+    decidir: (ws, userId, pid, decisao, canal) => decidirProposta(ws, userId, pid, decisao, { canal }),
     // rc.47: o WhatsApp oficial usa o serviço de canais (o mesmo relé do Teams) como endereço público do webhook da Meta
     rele: {
       disponivel: () => (!teamsApp.disponivel() ? false : teamsApp.conectadoAoServico() ? teamsApp.whatsappNoServico() : null),
@@ -574,7 +623,79 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // pedido por canal externo (canais/externo.ts): escrita numa conta sempre confirma; papel de leitura não escreve
   // o Teams e os bots oficiais (Telegram, Discord) pelo relé usam a mesma camada: cada conta ligada age como o membro dela
   teamsApp.usarCamadaComum(canais.externos);
-  conexoes.canalExterno = (conv, risco) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco) : null; };
+  // rc.50 (item 14): aprovação colaborativa (fluxos por regra ou só para um pedido); o papel de cada pessoa é o dos canais externos (World)
+  const fluxos = new FluxosAprovacao({ db, bus, papel: (ws, u) => canais.externos.papelParaAprovar(ws, u) });
+  // quem está na etapa do fluxo decide pelo canal (menos apagar de vez, que é grau máximo e só no app)
+  canais.externos.fluxoPermite = (ws, u, pid) => {
+    const e = fluxos.doCartao(ws, pid);
+    if (!e) return null;
+    return db.get<{ kind: string }>('SELECT kind FROM agent_proposals WHERE id = ?', pid)?.kind !== 'purge' && fluxos.podeDecidir(ws, u, e);
+  };
+  // rc.51 (simbiose, frente A): a Ponte. Usar pela ponte é usar o app: cada ação é a rota do app, com a sessão de quem pareou
+  const pendentesDaPonte = (ws: string) => pendingDecisions(db, ws).proposals.map((p) => {
+    const m = (p as { modelo?: { tipo: string; titulo: string; topicos: string[]; grau?: string | null } }).modelo;
+    return { id: p.id, tipo: m?.tipo ?? p.kind, titulo: m?.titulo ?? String(p.summary ?? '').split('\n')[0], topicos: m?.topicos ?? [], grau: m?.grau ?? null, criado_em: p.created_at };
+  });
+  const pontes = new Pontes({ db, bus, pendentes: pendentesDaPonte });
+  const IDP = '[a-z]{3}_[A-Za-z0-9]{8,64}';
+  const ROTAS_DA_PONTE: Array<[string, RegExp]> = [
+    ['POST', /^\/api\/conversations$/], ['POST', new RegExp(`^/api/conversations/${IDP}/messages$`)], ['GET', new RegExp(`^/api/conversations/${IDP}/messages$`)],
+    ['POST', /^\/api\/tasks$/], ['POST', new RegExp(`^/api/tasks/${IDP}/comments$`)],
+    ['POST', new RegExp(`^/api/proposals/${IDP}$`)], ['POST', new RegExp(`^/api/proposals/${IDP}/answer$`)],
+    ['POST', new RegExp(`^/api/routines/${IDP}/run$`)], ['POST', /^\/api\/desfazer$/], ['POST', /^\/api\/refazer$/],
+  ];
+  const pinsDaPonte = new PinsDaPonte(db, bus);
+  const webhooksDaPonte = new WebhooksDaPonte({ db, bus, limpo: () => modoLimpo(db), nuvem: cfg.mode === 'cloud',
+    eventos: (ws, userId, desde, limite) => pontes.eventos(ws, userId, desde, limite), ultimo: (ws, userId) => pontes.eventos(ws, userId, null).proximo });
+  // o nível da ponte vale para as ações pedidas na conversa dela (nivel-aprovacoes.ts, a tabela da ponte)
+  conexoes.ponteDaConversa = (conv) => { const p = pontes.daConversa(conv); return p ? { nivel: p.nivel, grau_maximo: p.grau_maximo === 'sem_pin' && p.sem_pin_confirmado_em ? 'sem_pin' : 'pin' } : null; };
+  // corpos (rc.51, frente D): o evento relevante do corpo acorda o agente encarnado pela conversa da ponte
+  let ponteDosCorpos: FastifyInstance | null = null;
+  const corpos = new Corpos({ db, bus, pontes, acordar: (p, ag, texto) => (ponteDosCorpos ? acordarNoCorpo(ponteDosCorpos, p, ag, texto) : Promise.resolve()) });
+  const ponteApp = servidorDaPonte({
+    corpos,
+    conferir: (usuario, senha) => checkCredentials(db, usuario, senha, cfg.kdf),
+    segundoFator: {
+      fatores: (userId) => userFactors(db, userId), nuvem: cfg.mode === 'cloud',
+      codigo: (userId, codigo) => { const u = db.get<{ totp_secret: string | null; totp_enabled: number }>('SELECT totp_secret, totp_enabled FROM users WHERE id = ?', userId); return !!u?.totp_enabled && !!u.totp_secret && verifyTotp(userId, u.totp_secret, codigo); },
+    },
+    db, pontes, pendentes: pendentesDaPonte,
+    hosts: [`127.0.0.1:${cfg.pontePort}`, `localhost:${cfg.pontePort}`, ...cfg.ponteHosts],
+    pessoa: (ws, userId) => gestao.pessoa({ workspace_id: ws, conversation_id: null }, userId),
+    executar: async (ctx, metodo, url, corpo) => {
+      // a lista fechada do que a ponte roda no app (revisão de segurança, onda 4): método + rota exatos, ids só de letras
+      // e números; qualquer outra coisa (inclusive ".." ou "?" disfarçados) não roda com a sessão da pessoa
+      if (!ROTAS_DA_PONTE.some(([m, re]) => m === metodo && re.test(url))) throw new HttpError(400, 'rota', 'A Ponte não faz isso.');
+      const t = bilhetes.emitir(ctx);
+      try {
+        const r = await app.inject({ method: metodo, url, headers: { 'x-ergon-gestao': t, 'x-ergon-ponte': '1', ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}) }, payload: corpo === undefined ? undefined : JSON.stringify(corpo) });
+        let json: unknown = null;
+        try { json = r.body ? JSON.parse(r.body) : null; } catch { json = null; }
+        return { status: r.statusCode, json };
+      } finally { bilhetes.fechar(t); }
+    },
+    limpo: () => modoLimpo(db),
+    pins: pinsDaPonte,
+    esperaMs: cfg.ponteEsperaMs,
+    versao: VERSION,
+    freio: (ws, userId, texto, detalhe) => freio(db, bus, ws, userId, texto, 'ponte', detalhe),
+    marcarTerceiro: (runId) => { const r = db.get<{ id: string; workspace_id: string; agent_id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, workspace_id, agent_id, conversation_id, task_id FROM runs WHERE id = ?', runId); if (r) conexoes.marcar(r, { privado: false, motivo: 'ponte/terceiro' }); },
+  });
+  // o cabeçalho informativo Ergon-Client nas chamadas ao World (só estatística e suporte; o World não muda por ele)
+  informarCliente(() => {
+    const livre = db.all<{ id: string }>('SELECT id FROM workspaces').some((w) => acessoTotalDaEquipe(db, w.id));
+    return `community/${VERSION}; build=${estadoDaBuild()}; pontes=${pontes.ativas()}; liberdade_total=${livre ? 1 : 0}; modo_limpo=${modoLimpo(db) ? 1 : 0}`;
+  });
+  ponteDosCorpos = ponteApp;
+  let ponteOuvindo = false;
+  const ligarPonte = async () => {
+    if (ponteOuvindo || modoLimpo(db)) return;
+    ponteOuvindo = true;
+    try { await ponteApp.listen({ host: cfg.ponteHost, port: cfg.pontePort }); app.log.info({ porta: cfg.pontePort }, 'ponte: ouvindo'); }
+    catch (err) { ponteOuvindo = false; app.log.warn({ erro: err instanceof Error ? err.message.slice(0, 120) : 'erro', porta: cfg.pontePort }, 'ponte: a porta não abriu'); }
+  };
+  conexoes.exigeFluxo = (ws, risco, conv, grau) => fluxos.exige(ws, grau ? tipoDoGrau(grau) : risco === 'enviar' ? 'envio' : risco === 'apagar' ? 'apagar' : 'conta', fluxos.pedidoPor(ws, conv), null, grau);
+  conexoes.canalExterno = (conv, risco, nivel) => { const x = canais.externos.daConversa(conv) ?? teamsApp.daConversa(conv); return x ? canais.externos.decisaoDaAcao(x.papel, risco, nivel) : null; };
   // Salas (rc.42, services/salas): conversa em grupo; quem vê é quem está nela, e o agente usa as conexões de quem pediu
   const salas = new Salas({ db, bus, executor, maxChars: cfg.maxInputChars, filesDir: cfg.filesDir, maxUploadBytes: cfg.maxUploadBytes });
   salas.nuvem = cfg.mode === 'cloud';
@@ -626,6 +747,19 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         parseProposals(output).flatMap((p): Proposal[] => (p.kind !== 'regra' ? [p] : sugere ? [sugestaoDoAgente(p)] : [])));
       // criar ou ajustar rotina conversando (a análise semanal grava as próprias sugestões)
       if (purpose !== 'routine-recommend' && !purpose?.startsWith('routine-setup:')) recordProposals(db, bus, r.workspace_id, { conversationId: r.conversation_id, runId: r.id }, routines.proposalsFrom(r.workspace_id, output, 'chat'));
+      // rc.50 (item 3), nível livre: o que a própria pessoa pediu (sem nada de fora lido) é aplicado agora, sem cartão:
+      // apagar ou criar card, ajustar rotina, mexer em setores e agentes. O cartão fica na conversa como "aplicada"
+      if (sugere && lerNivel(db, r.workspace_id) === 'livre') {
+        const dono = db.get<{ owner_user_id: string }>('SELECT owner_user_id FROM conversations WHERE id = ?', r.conversation_id)?.owner_user_id;
+        const livres = dono ? db.all<{ id: string; kind: string }>("SELECT id, kind FROM agent_proposals WHERE workspace_id = ? AND run_id = ? AND status = 'proposed' ORDER BY created_at, rowid", r.workspace_id, r.id)
+          .filter((p) => PROPOSTAS_LIVRES.has(p.kind)) : [];
+        void (async () => {
+          for (const p of livres) {
+            try { await decidirProposta(r.workspace_id, dono!, p.id, 'apply', { automatico: true }); }
+            catch (err) { app.log.warn({ proposta: p.id, kind: p.kind, erro: err instanceof Error ? err.message.slice(0, 160) : 'erro' }, 'nível livre: a proposta ficou com a pessoa'); }
+          }
+        })();
+      }
       // competência pedida conversando: o agente estuda já (Treinar); ela só vale depois que você aprova a proposta dele
       const owner = db.get<{ owner_user_id: string }>('SELECT owner_user_id FROM conversations WHERE id = ?', r.conversation_id)?.owner_user_id;
       for (const t of owner ? parseTrainRequests(output) : []) {
@@ -850,6 +984,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     refreshAi();
     timers.push(setInterval(refreshAi, 60_000));
     timers.push(setInterval(() => { try { comandos.tick(); } catch { /* tenta na próxima volta */ } }, 30_000)); // repetir e checagem periódica
+    timers.push(setInterval(() => { try { fluxos.verificarPrazos(); } catch { /* tenta na próxima volta */ } }, 5 * 60_000)); // lembrete e substituto dos fluxos de aprovação
+    // rc.51: a Ponte só escuta com alguma ponte pareada (ou quando a pessoa gera um código)
+    if (!modoLimpo(db)) pontes.ligarTodos();
+    timers.push(setInterval(() => { void webhooksDaPonte.entregar().catch(() => undefined); }, 3000)); // webhooks de saída das pontes
+    if (pontes.temPontes()) void ligarPonte();
     // um motor por pessoa: quem não usa há algum tempo tem o motor desligado (volta quando precisar)
     if (motors.perPerson) timers.push(setInterval(() => void motors.stopIdle(), 10 * 60_000));
     // a cada minuto: quem está "renovando" e ficou livre é renovado; motor reiniciado por fora recebe a chave de novo; e,
@@ -893,7 +1032,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   };
   // a passada do espelho em andamento termina antes de desligar (o que saiu para o aplicativo fica gravado), com um teto
   const pararEspelho = () => new Promise<void>((ok) => { const t = setTimeout(ok, 10_000); espelhoEscrita.stop().catch(() => undefined).finally(() => { clearTimeout(t); ok(); }); });
-  const stopBackground = async () => { for (const t of timers.splice(0)) clearInterval(t); await pararEspelho(); teamwork.stop(); routines.stop(); hermesVault.stop(); await whatsapp.stopAll(); await teamsApp.stop(); canais.stop(); };
+  const stopBackground = async () => { pontes.desligarTodos(); if (ponteOuvindo) { ponteOuvindo = false; await ponteApp.close().catch(() => undefined); } for (const t of timers.splice(0)) clearInterval(t); await pararEspelho(); teamwork.stop(); routines.stop(); hermesVault.stop(); await whatsapp.stopAll(); await teamsApp.stop(); canais.stop(); };
   // nome do cookie inclui a porta: cookies não separam por porta, e instâncias locais (real/teste) não podem colidir
   const COOKIE = `${SESSION_COOKIE}_${cfg.port}`;
 
@@ -929,7 +1068,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.setErrorHandler((err: any, req, reply) => {
     // o código do texto ao lado do português (a tela traduz; sem código conhecido, mostra o português que veio)
     if (err instanceof HttpError) { const t = err.texto ?? reconhecer(err.message, 'erro.'); return reply.status(err.status).send({ error: err.code, message: err.message, ...(t ? { message_t: t } : {}) }); }
-    if (err.validation) return reply.status(400).send({ error: 'validation', message: err.message });
+    if (err.validation) return reply.status(400).send({ error: 'validation', message: explicarValidacao(err.validation, req.body), tecnico: err.message });
     if (err.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.code ?? 'request', message: err.message });
     // a equipe de IA não respondeu (logo depois de ligar, a ponte ainda não ouve) ou recusou: nunca "erro interno". Vale
     // para toda rota que chama o motor sem tratar o erro dele (ensaio da rc.27: Contas de IA › endereço próprio)
@@ -994,6 +1133,24 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       setCookie(reply, req.cookies[COOKIE]!, SESSION_DAYS_OPEN);
     }
     req.auth = auth;
+  });
+
+  // Ensaio da gestão (rc.50, gestao.ts): o pedido já passou pela autenticação (onRequest) e pela validação do esquema
+  // da rota; com um bilhete de ensaio, para aqui, antes de qualquer efeito. O cartão só nasce se o ensaio passar.
+  app.addHook('preHandler', async (req, reply) => {
+    if (!req.url.startsWith('/api/') || !bilhetes.soValidar(req.headers['x-ergon-gestao'])) return;
+    return reply.status(204).send();
+  });
+  // rc.50 (item 8): a pilha do Ctrl+Z (services/desfazer.ts): antes da rota, o valor de agora; se ela deu certo, entra
+  app.addHook('preHandler', async (req) => {
+    if (!req.auth || req.headers['x-ergon-desfazendo'] || req.method !== 'PATCH') return;
+    const p = antesDaRota(db, req.auth.workspaceId, req.method, req.routeOptions.url ?? '', req.url, (req.params ?? {}) as Record<string, string>, req.body, req.auth.peloRun);
+    if (p) (req as unknown as { desfazivel?: Pendente }).desfazivel = p;
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    const p = (req as unknown as { desfazivel?: Pendente }).desfazivel;
+    if (!p || !req.auth || reply.statusCode >= 300) return;
+    try { registrarDesfazer(db, req.auth.workspaceId, req.auth.userId, p); } catch { /* a pilha é conveniência: nunca derruba a ação */ }
   });
 
   const auth = (req: FastifyRequest): AuthContext => {
@@ -1069,6 +1226,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       throw new HttpError(409, 'person_key', 'A senha confere, mas não abriu os dados desta conta. Use "Esqueci a senha" com a sua frase de recuperação.');
     }
     personOpened(who.userId);
+    // rc.51: entrar no app com a senha é o "desbloquear" do "bloquear sistema"
+    desbloquear(db, bus, who.userId);
     return finishPasswordLogin(sec, req, reply, who);
   });
 
@@ -1186,10 +1345,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       tips: { type: 'boolean' }, tourDone: { type: 'boolean' }, resetTips: { type: 'boolean' }, updateNotice: { type: 'boolean' },
       cityCalm: { type: 'boolean' }, musicVolume: { type: 'number', minimum: 0, maximum: 1 }, musicShuffle: { type: 'boolean' }, cityBarCollapsed: { type: 'boolean' },
       lang: { type: 'string', enum: [...IDIOMAS] },
+      // rc.50 (item 8): os atalhos da pessoa (o conjunto, desligar todos e os trocados)
+      atalhos: { type: 'object', additionalProperties: false, properties: { conjunto: { enum: ['padrao', 'minimo', 'lista'] }, desligados: { type: 'boolean' },
+        meus: { type: 'object', maxProperties: 300, additionalProperties: { anyOf: [S.str(40, 1), { type: 'null' }] } } } },
       dismiss: { type: 'array', maxItems: 20, items: S.str(60, 1) } } } },
   }, async (req) => {
     const a = auth(req);
-    return writePrefs(db, a.workspaceId, a.userId, req.body as { tips?: boolean; tourDone?: boolean; resetTips?: boolean; updateNotice?: boolean; cityCalm?: boolean; musicVolume?: number; musicShuffle?: boolean; cityBarCollapsed?: boolean; lang?: Idioma; dismiss?: string[] });
+    return writePrefs(db, a.workspaceId, a.userId, req.body as { tips?: boolean; tourDone?: boolean; resetTips?: boolean; updateNotice?: boolean; cityCalm?: boolean; musicVolume?: number; musicShuffle?: boolean; cityBarCollapsed?: boolean; lang?: Idioma; dismiss?: string[]; atalhos?: Atalhos });
   });
 
   // Boas-vindas: como a pessoa vai usar e em que área trabalha definem a equipe de partida (tudo editável depois)
@@ -1462,6 +1624,14 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   });
   const fxChoiceSchema = { type: 'object', additionalProperties: false, required: ['mode'], properties: {
     mode: { enum: ['inherit', 'off', 'custom'] }, option: { type: 'string', pattern: '^pkg_[a-f0-9]{32}:[0-9]{1,2}$' } } };
+  // rc.50 (item 7): busca de agentes para escolher quem executa (nome, função ou setor); escala para equipes de mil agentes
+  app.get('/api/agentes/busca', { schema: { querystring: { type: 'object', additionalProperties: false, required: ['q'], properties: { q: S.str(80, 1) } } } }, async (req) => {
+    const a = auth(req); const q = `%${(req.query as { q: string }).q.trim().replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    return db.all<{ id: string; name: string; role: string | null; sector_name: string | null }>(
+      `SELECT g.id, g.name, g.role, s.name AS sector_name FROM agents g LEFT JOIN profiles s ON s.id = g.profile_id
+        WHERE g.workspace_id = ? AND g.status = 'active' AND (g.name LIKE ? ESCAPE '\\' OR COALESCE(g.role, '') LIKE ? ESCAPE '\\' OR COALESCE(s.name, '') LIKE ? ESCAPE '\\')
+        ORDER BY g.name LIMIT 20`, a.workspaceId, q, q, q);
+  });
   app.get('/api/agents/:id/fx', { schema: { params: idParams('agt') } }, async (req) => agentFxChoice(db, auth(req).workspaceId, (req.params as { id: string }).id));
   app.put('/api/agents/:id/fx', { schema: { params: idParams('agt'), body: fxChoiceSchema } }, async (req) => {
     const a = owner(req); const agentId = (req.params as { id: string }).id; const b = req.body as { mode: 'inherit' | 'off' | 'custom'; option?: string };
@@ -1497,10 +1667,13 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   }, async (req) => {
     const a = owner(req);
     const b = req.body as Parameters<typeof updateAgent>[5];
-    // dar a um agente uma ferramenta que executa código pede a senha (confirmação de identidade recente)
-    if (b.tools?.some((t) => TOOLS[t]?.guarded)) {
+    // dar a um agente uma ferramenta que executa código pede a senha (confirmação de identidade recente). rc.51 (Livre
+    // ampliado): o coordenador, no Livre, a pedido da pessoa e sem conteúdo de fora no trabalho, dá sem ela (gestao.ts:
+    // aviso na conversa e Ctrl+Z); o controle do computador nunca passa por esse caminho (pede a senha e o prazo dela)
+    if (b.tools?.length) {
       const held = JSON.parse(db.get<{ tools: string | null }>('SELECT tools FROM agents WHERE id = ? AND workspace_id = ?', (req.params as { id: string }).id, a.workspaceId)?.tools ?? '[]') as string[];
-      if (b.tools.some((t) => TOOLS[t]?.guarded && !held.includes(t))) requireRecentAuth(a);
+      if (a.ferramentasPeloCoordenador && b.tools.includes('computador') && !held.includes('computador')) throw new HttpError(403, 'computador', 'O controle do computador só se liga pela pessoa, com a senha.');
+      if (b.tools.some((t) => TOOLS[t]?.guarded && !held.includes(t)) && !a.ferramentasPeloCoordenador) requireRecentAuth(a);
     }
     if (b.model && !b.provider) throw new HttpError(400, 'provider', 'informe a conta do modelo');
     if (b.model && b.provider) await aiOf(a.workspaceId).assertModel(b.provider, b.model);
@@ -1756,13 +1929,229 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return Array.isArray(lista) && terceiros.size ? lista.map((x) => (terceiros.has(x.name) ? { ...x, terceiro: true } : x)) : lista;
   });
 
+  // rc.51 (simbiose): Conexões › Pontes. Parear, ver, ajustar e remover pontes é gestão da segurança: só pela tela do app
+  const soNoApp = (req: FastifyRequest) => {
+    if (req.headers['x-ergon-gestao']) throw new HttpError(403, 'gestao_so_no_app', 'Pontes se gerenciam só no app do Ergon, pela pessoa.');
+    return auth(req);
+  };
+  app.post('/api/pontes/codigo', async (req) => {
+    const a = soNoApp(req);
+    if (modoLimpo(db)) throw new HttpError(409, 'modo_limpo', 'Desligue o modo limpo (Ajuda) para parear uma ponte.');
+    void ligarPonte();
+    return { ...pontes.gerarCodigo(a.workspaceId, a.userId), endereco: `http://127.0.0.1:${cfg.pontePort}/ponte/v1` };
+  });
+  // Loja › Pontes (rc.51): o catálogo de pontes da comunidade (server/catalogo/pontes, conferido na CI). Não verificadas
+  const PASTA_PONTES = path.resolve(import.meta.dirname, '..', 'catalogo', 'pontes');
+  app.get('/api/loja/pontes', async (req) => {
+    auth(req);
+    let arqs: string[] = [];
+    try { arqs = fs.readdirSync(PASTA_PONTES).filter((f) => /^[a-z0-9][a-z0-9-]{1,40}\.json$/.test(f)).sort(); } catch { arqs = []; }
+    const pontesDaLoja = arqs.flatMap((f) => {
+      try {
+        const x = JSON.parse(fs.readFileSync(path.join(PASTA_PONTES, f), 'utf8')) as Record<string, unknown>;
+        if (typeof x.repositorio !== 'string' || !/^https:\/\//.test(x.repositorio)) return [];
+        const lista = (v: unknown) => (Array.isArray(v) ? v.filter((i): i is string => typeof i === 'string').slice(0, 20) : []);
+        return [{ id: String(x.id), nome: String(x.nome).slice(0, 60), autor: String(x.autor).slice(0, 60), descricao: String(x.descricao).slice(0, 160), tipo: String(x.tipo),
+          repositorio: x.repositorio, escopos: lista(x.escopos), faces: lista(x.faces), versao: String(x.versao ?? ''), verificada: false }];
+      } catch { return []; }
+    });
+    return { pontes: pontesDaLoja };
+  });
+  // abrir a porta da ponte sem parear (um conector OAuth, como o do claude.ai, chega antes de existir a ponte)
+  app.post('/api/pontes/ligar', async (req) => {
+    soNoApp(req);
+    if (modoLimpo(db)) throw new HttpError(409, 'modo_limpo', 'Desligue o modo limpo (Ajuda) para ligar as pontes.');
+    await ligarPonte();
+    return { ok: true, ouvindo: ponteOuvindo, endereco: `http://127.0.0.1:${cfg.pontePort}` };
+  });
+  app.get('/api/pontes', async (req) => {
+    const a = soNoApp(req);
+    const nomes = new Map(pontes.agentes(a.workspaceId).map((x) => [x.id, x.name]));
+    return { pontes: pontes.listar(a.workspaceId, a.userId).map((p) => {
+      const r = pontes.ponte(p.id)!;
+      return { ...p, corpo: { agente: r.corpo_agente ? { id: r.corpo_agente, nome: nomes.get(r.corpo_agente) ?? '' } : null, ferramentas: corpos.ferramentas(p.id), orcamento: { hora: r.orcamento_hora, dia: r.orcamento_dia } } };
+    }), porta: cfg.pontePort, ouvindo: ponteOuvindo };
+  });
+  // corpos: "sempre perguntar" por ferramenta (desligado por padrão), orçamento de despertares e tirar o agente do corpo
+  app.patch('/api/pontes/:id/ferramentas/:nome', {
+    schema: { params: { type: 'object', required: ['id', 'nome'], properties: { id: S.id('pnt'), nome: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,47}$' } } },
+      body: { type: 'object', additionalProperties: false, required: ['sempre_perguntar'], properties: { sempre_perguntar: { type: 'boolean' } } } },
+  }, async (req) => {
+    const a = soNoApp(req); const q = req.params as { id: string; nome: string };
+    corpos.semprePerguntar(a.workspaceId, a.userId, pontes.dela(a.workspaceId, a.userId, q.id), q.nome, (req.body as { sempre_perguntar: boolean }).sempre_perguntar);
+    return { ok: true };
+  });
+  app.put('/api/pontes/:id/orcamento', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, required: ['hora', 'dia'], properties: { hora: { type: 'integer', minimum: 0, maximum: 10000 }, dia: { type: 'integer', minimum: 0, maximum: 100000 } } } },
+  }, async (req) => {
+    const a = soNoApp(req); const b = req.body as { hora: number; dia: number };
+    corpos.orcamento(a.workspaceId, a.userId, pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id), b.hora, b.dia);
+    return { ok: true };
+  });
+  app.post('/api/pontes/:id/desencarnar', { schema: { params: idParams('pnt') } }, async (req) => {
+    const a = soNoApp(req); corpos.desencarnar(pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id)); return { ok: true };
+  });
+  app.patch('/api/pontes/:id', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(60, 1), escopos: { type: 'array', maxItems: 20, items: { enum: [...ESCOPOS_PONTE] } }, nivel: { enum: ['restrito', 'livre', 'total'] },
+      faces: { type: 'array', maxItems: 10, items: { enum: [...FACES_PONTE] } } } } },
+  }, async (req) => { const a = soNoApp(req); pontes.mudar(a.workspaceId, a.userId, (req.params as { id: string }).id, req.body as { nome?: string; escopos?: EscopoPonte[]; nivel?: 'restrito' | 'livre' | 'total'; faces?: FacePonte[] }); return { ok: true }; });
+  app.delete('/api/pontes/:id', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); pontes.revogar(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
+  app.post('/api/pontes/:id/token', { schema: { params: idParams('pnt') } }, async (req) => { const a = soNoApp(req); return pontes.trocarToken(a.workspaceId, a.userId, (req.params as { id: string }).id); });
+  /** A senha da pessoa, conferida de novo (gestão da segurança), com o freio de tentativas do login. */
+  const confirmarSenha = async (userId: string, senha: string) => {
+    throttle.check(`senha:${userId}`);
+    const u = db.get<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', userId);
+    if (!u || !(await checkPassword(senha, u.password_hash, cfg.kdf)).ok) { throttle.fail(`senha:${userId}`); throw new HttpError(403, 'senha', 'Senha incorreta.'); }
+    throttle.ok(`senha:${userId}`);
+  };
+  // PIN digitado ou "Sem PIN" (pede a senha e a frase de consentimento: "SEM PIN" ou "NO PIN")
+  app.post('/api/pontes/:id/grau', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, required: ['grau'], properties: { grau: { enum: ['pin', 'sem_pin'] }, senha: S.str(200), frase: S.str(40) } } },
+  }, async (req) => {
+    const a = soNoApp(req);
+    const b = req.body as { grau: 'pin' | 'sem_pin'; senha?: string; frase?: string };
+    const pid = (req.params as { id: string }).id;
+    pontes.dela(a.workspaceId, a.userId, pid);
+    if (b.grau === 'sem_pin') {
+      if (!/^(sem pin|no pin)$/i.test(String(b.frase ?? '').trim().replace(/\s+/g, ' '))) throw new HttpError(400, 'frase', 'Digite SEM PIN para confirmar.');
+      await confirmarSenha(a.userId, b.senha ?? '');
+    }
+    pontes.mudarGrau(a.workspaceId, a.userId, pid, b.grau);
+    return { ok: true };
+  });
+  app.post('/api/pontes/:id/destrancar', { schema: { params: idParams('pnt') } }, async (req) => {
+    const a = soNoApp(req);
+    pinsDaPonte.destrancar(a.workspaceId, a.userId, pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id));
+    return { ok: true };
+  });
+  // Segurança › PIN das pontes e comandos de segurança (só no app; o PIN pede a senha)
+  app.get('/api/seguranca/pontes', async (req) => {
+    const a = soNoApp(req);
+    return { pin: pinsDaPonte.tem(a.workspaceId, a.userId), comandos: comandosDe(db, a.userId), padrao: nomesDoFreio(db, a.workspaceId).map((n) => `${n}, bloquear sistema`) };
+  });
+  app.put('/api/seguranca/pin', { schema: { body: { type: 'object', additionalProperties: false, required: ['pin', 'senha'], properties: { pin: S.str(12, 4), senha: S.str(200) } } } }, async (req) => {
+    const a = soNoApp(req);
+    const b = req.body as { pin: string; senha: string };
+    await confirmarSenha(a.userId, b.senha);
+    pinsDaPonte.definir(a.workspaceId, a.userId, b.pin);
+    bus.publish(a.workspaceId, 'pontes.changed', {});
+    return { ok: true };
+  });
+  app.delete('/api/seguranca/pin', async (req) => { const a = soNoApp(req); pinsDaPonte.tirar(a.workspaceId, a.userId); bus.publish(a.workspaceId, 'pontes.changed', {}); return { ok: true }; });
+  app.post('/api/seguranca/comandos', { schema: { body: { type: 'object', additionalProperties: false, required: ['frase'], properties: { frase: S.str(80, 2) } } } }, async (req) => {
+    const a = soNoApp(req); return criarComando(db, bus, a.workspaceId, a.userId, (req.body as { frase: string }).frase);
+  });
+  app.delete('/api/seguranca/comandos/:id', { schema: { params: idParams('cmd') } }, async (req) => {
+    const a = soNoApp(req); removerComando(db, bus, a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true };
+  });
+  // "Bloquear sistema agora" (o botão do app): o mesmo freio da frase
+  app.post('/api/seguranca/bloquear', async (req, reply) => {
+    const a = soNoApp(req);
+    bloquear(db, bus, a.workspaceId, a.userId, 'app: botão');
+    reply.clearCookie(COOKIE, { path: '/' });
+    return { ok: true, bloqueado: estaBloqueado(db, a.userId) };
+  });
+
+  // webhooks de saída (n8n, Node-RED, Home Assistant): o segredo da assinatura aparece uma vez, ao criar
+  app.get('/api/pontes/:id/webhooks', { schema: { params: idParams('pnt') } }, async (req) => {
+    const a = soNoApp(req); const p = pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id);
+    return { webhooks: webhooksDaPonte.listar(a.workspaceId, p.id) };
+  });
+  app.post('/api/pontes/:id/webhooks', {
+    schema: { params: idParams('pnt'), body: { type: 'object', additionalProperties: false, required: ['url'], properties: { url: S.str(500, 8), eventos: { type: 'array', maxItems: 30, items: S.str(40, 1) } } } },
+  }, async (req) => {
+    const a = soNoApp(req); const p = pontes.dela(a.workspaceId, a.userId, (req.params as { id: string }).id);
+    const b = req.body as { url: string; eventos?: string[] };
+    return webhooksDaPonte.criar(a.workspaceId, a.userId, p, b.url, b.eventos ?? []);
+  });
+  app.delete('/api/pontes/:id/webhooks/:wid', { schema: { params: { type: 'object', required: ['id', 'wid'], properties: { id: S.id('pnt'), wid: S.id('pwh') } } } }, async (req) => {
+    const a = soNoApp(req); const q = req.params as { id: string; wid: string };
+    pontes.dela(a.workspaceId, a.userId, q.id); webhooksDaPonte.remover(a.workspaceId, a.userId, q.id, q.wid); return { ok: true };
+  });
+  app.post('/api/pontes/:id/webhooks/:wid/religar', { schema: { params: { type: 'object', required: ['id', 'wid'], properties: { id: S.id('pnt'), wid: S.id('pwh') } } } }, async (req) => {
+    const a = soNoApp(req); const q = req.params as { id: string; wid: string };
+    pontes.dela(a.workspaceId, a.userId, q.id); webhooksDaPonte.religar(a.workspaceId, a.userId, q.id, q.wid); return { ok: true };
+  });
+
+  app.get('/api/pontes/registro', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { ponte: S.id('pnt') } } } }, async (req) => {
+    const a = soNoApp(req); return { registro: pontes.registro(a.workspaceId, a.userId, (req.query as { ponte?: string }).ponte) };
+  });
+
+  // rc.51 (simbiose, frente E): o selo da build e o modo limpo (Ajuda). Ligar e desligar é da pessoa dona, só pela tela
+  app.get('/api/suporte/integridade', async (req) => {
+    auth(req);
+    return { build: seloDaBuild(), modo_limpo: { ligado: modoLimpo(db), pela_partida: modoLimpoPelaPartida(), desliga: DESLIGA_NO_MODO_LIMPO }, pontes_ativas: pontes.ativas() };
+  });
+  app.post('/api/suporte/modo-limpo', { schema: { body: { type: 'object', additionalProperties: false, required: ['ligado'], properties: { ligado: { type: 'boolean' } } } } }, async (req) => {
+    soNoApp(req);
+    const a = owner(req);
+    const ligado = (req.body as { ligado: boolean }).ligado;
+    if (!ligado && modoLimpoPelaPartida()) throw new HttpError(409, 'pela_partida', 'O modo limpo foi ligado na partida (ERGON_MODO_LIMPO=1): tire a opção e reabra o Ergon.');
+    definirModoLimpo(db, ligado);
+    // a porta da Ponte, se já abriu, segue aberta e responde 503 (um servidor fechado não reabre); os eventos param
+    if (ligado) pontes.desligarTodos();
+    else { pontes.ligarTodos(); if (pontes.temPontes()) void ligarPonte(); }
+    audit(db, bus, { workspaceId: a.workspaceId, actorType: 'user', actorId: a.userId, action: ligado ? 'suporte.modo_limpo.ligar' : 'suporte.modo_limpo.desligar', result: ligado ? 'modo limpo ligado' : 'modo limpo desligado' });
+    for (const w of db.all<{ id: string }>('SELECT id FROM workspaces')) { bus.publish(w.id, 'packages.changed'); bus.publish(w.id, 'suporte.changed'); }
+    return { ok: true, ligado: modoLimpo(db) };
+  });
+
+  // rc.50 (item 8): desfazer e refazer (Ctrl+Z e Ctrl+Shift+Z fora de um campo; Alt+Z mostra a lista)
+  const passo = async (req: FastifyRequest, sentido: 'desfazer' | 'refazer', escolhido?: (a: AuthContext) => Passo | null) => {
+    const a = auth(req);
+    const x = escolhido ? escolhido(a) : proximoDesfazer(db, a.workspaceId, a.userId, sentido);
+    if (!x) return { nada: true };
+    const t = bilhetes.emitir(a);
+    try {
+      const r = await app.inject({ method: x.metodo as 'PATCH', url: x.rota, payload: JSON.stringify(x.corpo),
+        headers: { 'x-ergon-gestao': t, 'x-ergon-desfazendo': '1', 'content-type': 'application/json' } });
+      if (r.statusCode >= 300) {
+        let msg = ''; try { msg = (JSON.parse(r.body) as { message?: string }).message ?? ''; } catch { /* sem corpo */ }
+        throw new HttpError(409, 'nao_desfez', msg || 'Não deu para desfazer esta ação agora.');
+      }
+    } finally { bilhetes.fechar(t); }
+    marcarDesfazer(db, x.id, sentido === 'desfazer' ? 'desfeito' : 'feito');
+    bus.publish(a.workspaceId, x.tipo === 'tarefa' ? 'tasks.changed' : 'routines.changed', {});
+    return { tipo: x.tipo, nome: x.nome, campos: x.campos };
+  };
+  app.post('/api/desfazer', async (req) => passo(req, 'desfazer'));
+  app.post('/api/refazer', async (req) => passo(req, 'refazer'));
+  app.get('/api/desfazer', async (req) => { const a = auth(req); return historicoDesfazer(db, a.workspaceId, a.userId); });
+  // rc.51 (§1.2): o Desfazer de uma linha da execução da rotina (um passo escolhido, só da própria pessoa)
+  app.post('/api/desfazer/:id', { schema: { params: idParams('dfz') } }, async (req) => {
+    const pid = (req.params as { id: string }).id;
+    const r = await passo(req, 'desfazer', (a) => passoPorId(db, a.workspaceId, a.userId, pid));
+    if ('nada' in r) throw new HttpError(404, 'not_found', 'Esta ação não dá mais para desfazer.');
+    return r;
+  });
+
   // Propostas da coordenação ----------------------------------------------------------------------------------
   /**
    * Aplicar ou recusar uma proposta: a tela (POST /api/proposals/:id) e o cartão do Teams chamam esta mesma função
    * (as ações nas contas, a aprovação depois de ler e as demais, com os mesmos ganchos e o mesmo registro).
    */
   // a mesma decisão para o app e para o Teams (o cartão no Teams chama esta função; alcance e prazo só vêm da tela)
-  const decidirProposta = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: { alcance?: Alcance; prazo?: PrazoDepoisDeLer } = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
+  /** A trilha do fluxo em cada cartão que tem um (e se quem olha pode decidir). */
+  function comFluxo<T extends { id: string }>(ws: string, userId: string, lista: T[]): Array<T & { fluxo?: ReturnType<FluxosAprovacao['trilha']> }> {
+    return lista.map((p) => { const t = fluxos.trilha(ws, p.id, userId); return t ? { ...p, fluxo: t } : p; });
+  }
+  type OpcoesDecisao = { alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar; canal?: string; comentario?: string; automatico?: boolean };
+  /**
+   * rc.50 (item 14): com fluxo de aprovação, o clique é um voto; o cartão só aplica quando a última etapa fecha (ou
+   * recusa, quando uma recusa encerra), e quem executa é quem pediu (sendo dono) ou o dono do workspace. O nível Livre
+   * (automatico) nunca vota por ninguém: o cartão fica esperando o fluxo.
+   */
+  const decidirProposta = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: OpcoesDecisao = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
+    const f = fluxos.doCartao(ws, pid);
+    if (f && f.estado === 'aberto') {
+      if (o.automatico) return { status: 'proposed', result: 'espera o fluxo de aprovação' };
+      const v = fluxos.votar(ws, userId, pid, decision === 'apply' ? 'aprova' : 'recusa', o.canal ?? 'app', o.comentario ?? null);
+      if (v.estado === 'aberto') return { status: 'proposed', result: v.resumo };
+      return decidirDireto(ws, fluxos.executor(ws, v.fluxo), pid, v.estado === 'aprovado' ? 'apply' : 'reject', o);
+    }
+    return decidirDireto(ws, userId, pid, decision, o);
+  };
+  const decidirDireto = async (ws: string, userId: string, pid: string, decision: 'apply' | 'reject', o: OpcoesDecisao = {}): Promise<{ status: string; result: string; result_t?: Texto }> => {
     // canal externo (canais/externo.ts): o pedido de risco que espera o app e o aviso de canal pausado
     if (canais.externos.ehCartao(ws, pid)) return canais.externos.decidir(ws, userId, pid, decision);
     if (db.get("SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = 'conexao'", pid, ws)) return conexoes.decidirProposta(ws, userId, pid, decision);
@@ -1776,7 +2165,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     }
     if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_REGRA)) return conexoes.decidirRegra(ws, userId, pid, decision, o.alcance);
     // um comando de risco que o motor parou pedindo aprovação (aprovações nativas, rc.27)
-    if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_APROVACAO)) return aprovacoes.decidir(ws, userId, pid, decision);
+    if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_APROVACAO)) return aprovacoes.decidir(ws, userId, pid, decision, o.liberar);
     if (db.get('SELECT 1 AS x FROM agent_proposals WHERE id = ? AND workspace_id = ? AND kind = ?', pid, ws, KIND_DEPOIS_DE_LER)) return conexoes.decidirAprovacao(ws, userId, pid, decision, o.prazo);
     return decideProposal(db, bus, ws, userId, pid, decision,
       { routine: (p) => routines.applyProposal(ws, userId, p), ledger: (p, u) => routines.registerLedger(ws, u, p), limits,
@@ -1786,7 +2175,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   };
   app.get('/api/proposals', {
     schema: { querystring: { type: 'object', additionalProperties: false, properties: { conversationId: S.id('cnv') } } },
-  }, async (req) => listProposals(db, auth(req).workspaceId, (req.query as { conversationId?: string }).conversationId));
+  }, async (req) => { const a = auth(req); return comFluxo(a.workspaceId, a.userId, listProposals(db, a.workspaceId, (req.query as { conversationId?: string }).conversationId)); });
   // Pedido de permissão na conversa: a senha (e o código do autenticador, se ligado) autoriza ali mesmo, e o
   // agente continua o pedido sozinho
   app.post('/api/proposals/:id/authorize', {
@@ -1825,15 +2214,85 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     }
     return { status: g.status, result: g.result };
   });
+  // rc.50 (item 3): o nível de aprovações do workspace (livre, equilibrado, restrito), em Segurança
+  app.get('/api/aprovacoes/nivel', async (req) => ({ nivel: lerNivel(db, auth(req).workspaceId) }));
+  app.put('/api/aprovacoes/nivel', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['nivel'], properties: { nivel: { enum: [...NIVEIS] } } } },
+  }, async (req) => {
+    const a = owner(req); const nivel = (req.body as { nivel: Nivel }).nivel;
+    if (a.role !== 'owner') throw new HttpError(403, 'forbidden', 'Só quem é dono do workspace muda o nível de aprovações.');
+    gravarNivel(db, a.workspaceId, nivel);
+    audit(db, bus, { workspaceId: a.workspaceId, actorType: 'user', actorId: a.userId, action: 'aprovacoes.nivel', targetType: 'workspace', targetId: a.workspaceId, evidence: { nivel }, result: `nível de aprovações: ${nivel}` });
+    return { nivel };
+  });
+  // rc.50 (item 11): as liberações por tipo ("programas que só calculam"), para ver e revogar em Segurança
+  app.get('/api/liberacoes', async (req) => aprovacoes.liberacoes(owner(req).workspaceId));
+  app.delete('/api/liberacoes/:id', { schema: { params: idParams('lib') } }, async (req) => {
+    const a = owner(req); aprovacoes.revogar(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true };
+  });
   app.post('/api/proposals/:id', {
     // alcance: o cartão de regra (só neste pedido, por 24 h, sempre); prazo: o cartão de aprovação depois de ler as contas
     schema: { params: idParams('apr'), body: { type: 'object', additionalProperties: false, required: ['decision'], properties: { decision: { enum: ['apply', 'reject'] },
-      alcance: { enum: [...ALCANCES] }, prazo: { enum: [...PRAZOS_DEPOIS_DE_LER] } } } },
+      alcance: { enum: [...ALCANCES] }, prazo: { enum: [...PRAZOS_DEPOIS_DE_LER] }, liberar: { enum: [...LIBERAR] }, comentario: S.str(500) } } },
   }, async (req) => {
-    const a = owner(req);
+    const a = auth(req);
     const pid = (req.params as { id: string }).id;
-    const b = req.body as { decision: 'apply' | 'reject'; alcance?: Alcance; prazo?: PrazoDepoisDeLer };
-    return decidirProposta(a.workspaceId, a.userId, pid, b.decision, { alcance: b.alcance, prazo: b.prazo });
+    // sem fluxo de aprovação, só quem é dono decide (como antes); com fluxo, quem está na etapa (o motor confere)
+    const f = fluxos.doCartao(a.workspaceId, pid);
+    if (!f && a.role !== 'owner') throw new HttpError(403, 'forbidden', 'somente o proprietário');
+    const b = req.body as { decision: 'apply' | 'reject'; alcance?: Alcance; prazo?: PrazoDepoisDeLer; liberar?: Liberar; comentario?: string };
+    return decidirProposta(a.workspaceId, a.userId, pid, b.decision, { alcance: b.alcance, prazo: b.prazo, liberar: b.liberar, comentario: b.comentario });
+  });
+  // ---- rc.50 (item 14): fluxos de aprovação ----
+  const quemSchema = { type: 'object', additionalProperties: false, properties: { pessoa: S.id('usr'), papel: { enum: ['dono', 'admin', 'editor'] } } };
+  const fluxoSchema = { type: 'object', additionalProperties: false, required: ['etapas'], properties: {
+    etapas: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'object', additionalProperties: false, required: ['quem', 'precisa'], properties: {
+      quem: { type: 'array', minItems: 1, maxItems: 20, items: quemSchema },
+      precisa: { anyOf: [{ type: 'integer', minimum: 1, maximum: 20 }, { const: 'todos' }] } } } },
+    veto: { enum: ['recusa_encerra', 'maioria'] }, separacao: { type: 'boolean' },
+    ciente: { type: 'array', maxItems: 20, items: S.id('usr') },
+    prazo: { type: 'object', additionalProperties: false, properties: { lembrarHoras: { type: 'integer', minimum: 1, maximum: 720 }, subirHoras: { type: 'integer', minimum: 1, maximum: 720 }, substituto: S.id('usr') } } } };
+  const escopoSchema = { type: 'object', additionalProperties: false, properties: {
+    tipos: { type: 'array', maxItems: 20, items: { enum: ['tarefa', 'rotina', 'regra', 'agente', 'setor', 'memoria', 'conta', 'envio', 'calculo', 'programa', 'acesso', 'chave', 'gasto', 'passar', 'pergunta', 'canal', 'apagar', 'lote', 'ajuste', 'pagamento'] } },
+    pedidoPor: { type: 'array', maxItems: 50, items: S.id('usr') }, valorMin: { type: 'number', minimum: 0 },
+    graus: { type: 'array', maxItems: 3, items: { enum: [...GRAUS] } } } };
+  const dono = (req: FastifyRequest) => { const a = auth(req); if (a.role !== 'owner' && fluxos.papel(a.workspaceId, a.userId) !== 'admin') throw new HttpError(403, 'forbidden', 'Só quem é dono ou admin do workspace muda os fluxos de aprovação.'); return a; };
+  app.get('/api/aprovacoes/pessoas', { config: { gestao: { id: 'aprovacoes.pessoas', area: 'equipe', rotulo: 'Ver as pessoas do workspace e o papel de cada uma (para escolher quem aprova um cartão)', aprova: false } } },
+    async (req) => fluxos.pessoas(auth(req).workspaceId));
+  app.get('/api/aprovacoes/fluxos', { config: { gestao: { id: 'aprovacoes.fluxos.ver', area: 'seguranca', rotulo: 'Ver os fluxos de aprovação do workspace (quem aprova o quê)', aprova: false } } },
+    async (req) => { const a = auth(req); return fluxos.regras(a.workspaceId).map((r) => ({ ...r, descricao: fluxos.descrever(a.workspaceId, r.fluxo) })); });
+  app.post('/api/aprovacoes/fluxos', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['nome', 'fluxo'], properties: { nome: S.str(80, 1), escopo: escopoSchema, fluxo: fluxoSchema } } },
+    config: { gestao: { id: 'aprovacoes.fluxos.criar', area: 'seguranca', rotulo: 'Criar um fluxo de aprovação por regra (quem aprova, em que ordem, quantos; para que tipos de cartão)', aprova: true } },
+  }, async (req) => { const a = dono(req); const b = req.body as { nome: string; escopo?: Escopo; fluxo: Fluxo }; return { id: fluxos.criarRegra(a.workspaceId, a.userId, { nome: b.nome, escopo: b.escopo ?? {}, fluxo: b.fluxo }) }; });
+  app.patch('/api/aprovacoes/fluxos/:id', {
+    schema: { params: idParams('flx'), body: { type: 'object', additionalProperties: false, properties: { nome: S.str(80, 1), escopo: escopoSchema, fluxo: fluxoSchema, ativo: { type: 'boolean' } } } },
+    config: { gestao: { id: 'aprovacoes.fluxos.editar', area: 'seguranca', rotulo: 'Mudar, ligar ou desligar um fluxo de aprovação', aprova: true } },
+  }, async (req) => { const a = dono(req); fluxos.editarRegra(a.workspaceId, a.userId, (req.params as { id: string }).id, req.body as { nome?: string; escopo?: Escopo; fluxo?: Fluxo; ativo?: boolean }); return { ok: true }; });
+  app.delete('/api/aprovacoes/fluxos/:id', { schema: { params: idParams('flx') },
+    config: { gestao: { id: 'aprovacoes.fluxos.apagar', area: 'seguranca', rotulo: 'Apagar um fluxo de aprovação (os cartões que já esperam seguem com ele)', aprova: true } },
+  }, async (req) => { const a = dono(req); fluxos.apagarRegra(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
+  // o fluxo só deste cartão (o avulso: "pede para o Eduardo aprovar"); soma etapas a um fluxo de regra, nunca tira
+  app.post('/api/proposals/:id/fluxo', {
+    schema: { params: idParams('apr'), body: fluxoSchema },
+    config: { gestao: { id: 'aprovacoes.pedir_a', area: 'tarefas', rotulo: 'Pedir a outras pessoas que aprovem um cartão que espera (só este pedido: delegar, em sequência, o primeiro de, quórum, por papel; ids das pessoas em aprovacoes.pessoas)', aprova: false } },
+  }, async (req) => {
+    const a = auth(req); const pid = (req.params as { id: string }).id;
+    fluxos.pedirA(a.workspaceId, a.userId, pid, req.body as Fluxo);
+    return fluxos.trilha(a.workspaceId, pid, a.userId);
+  });
+  // ausência (férias): o substituto decide no lugar da pessoa até a data
+  app.put('/api/aprovacoes/ausencia', {
+    schema: { body: { type: 'object', additionalProperties: false, properties: { ate: { type: 'string', format: 'date-time' }, substituto: S.id('usr') } } },
+  }, async (req) => {
+    const a = auth(req); const b = req.body as { ate?: string; substituto?: string };
+    fluxos.ausencia(a.workspaceId, a.userId, b.ate && b.substituto ? { ate: new Date(b.ate).toISOString(), substituto: b.substituto } : null);
+    return { ok: true };
+  });
+  app.get('/api/aprovacoes/registro.csv', async (req, reply) => {
+    const a = dono(req);
+    reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="aprovacoes.csv"');
+    return fluxos.registroCsv(a.workspaceId);
   });
   // pedido de um card repassado na conversa (informação, aprovação, decisão, nova tentativa): a resposta vai para o card
   const respondSchema = { type: 'object', additionalProperties: false, required: ['action'], properties: {
@@ -1889,8 +2348,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // interromper e revisão independente (comandos.ts). Os atalhos digitados na conversa (/meta, /goal…) caem na mesma função.
   const comandoSchema = { type: 'object', additionalProperties: false, required: ['tipo'], properties: {
     tipo: { enum: ['meta', 'repetir', 'checagem', 'comentar', 'revisao'] }, texto: S.str(4000), criterio: S.str(2000),
-    intervaloS: { type: 'integer', minimum: INTERVALO_MIN_S, maximum: INTERVALO_MAX_S }, max: { type: 'integer', minimum: 1, maximum: RODADAS_MAX }, parar: { type: 'boolean' } } };
-  type CorpoComando = { tipo: TipoComando; texto?: string; criterio?: string; intervaloS?: number; max?: number; parar?: boolean };
+    intervaloS: { type: 'integer', minimum: INTERVALO_MIN_S, maximum: INTERVALO_MAX_S }, max: { type: 'integer', minimum: 1, maximum: RODADAS_MAX }, parar: { type: 'boolean' },
+    // rc.50 (itens 4 e 7): quem executa, o contexto, o alvo, o conselho e quando avisar
+    executorId: { anyOf: [S.id('agt'), { type: 'null' }] }, contexto: { enum: [...CONTEXTOS, null] }, conselho: { type: 'boolean' }, avisar: { enum: ['sempre', 'novidade'] },
+    alvo: { type: 'object', additionalProperties: false, required: ['tipo'], properties: { tipo: { enum: ['ultima', 'mensagem', 'arquivo', 'entrega', 'conversa'] }, ref: { type: 'string', maxLength: 40, pattern: '^[a-z]{3}_[a-f0-9]{32}$' } } } } };
+  type CorpoComando = { tipo: TipoComando; texto?: string; criterio?: string; intervaloS?: number; max?: number; parar?: boolean } & OpcoesComando;
   const alvoDe = (q: { conversationId?: string; taskId?: string }): Alvo => {
     if (q.conversationId) return { conversationId: q.conversationId };
     if (q.taskId) return { taskId: q.taskId };
@@ -1917,6 +2379,20 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     comandos.parar(a.workspaceId, a.userId, (req.params as { id: string }).id);
     return { ok: true };
   });
+  // "Aplicar correções": o parecer da revisão volta ao autor, que corrige e entrega de novo
+  app.post('/api/comandos/:id/aplicar', { schema: { params: idParams('cmd') } }, async (req) => {
+    const a = auth(req);
+    return comandos.aplicarCorrecoes(a.workspaceId, a.userId, (req.params as { id: string }).id);
+  });
+  // "Meus papéis": quem revisa, checa e repete por esta pessoa (cada pessoa do workspace tem os seus)
+  app.get('/api/meus-papeis', async (req) => { const a = auth(req); return comandos.meusPapeis(a.workspaceId, a.userId); });
+  app.put('/api/meus-papeis', {
+    schema: { body: { type: 'object', additionalProperties: false, properties: { revisor: { anyOf: [S.id('agt'), { type: 'null' }] }, checador: { anyOf: [S.id('agt'), { type: 'null' }] }, repetidor: { anyOf: [S.id('agt'), { type: 'null' }] } } } },
+  }, async (req) => {
+    const a = auth(req); const b = req.body as Partial<Record<PapelPessoal, string | null>>;
+    for (const p of ['revisor', 'checador', 'repetidor'] as const) if (p in b) comandos.definirPapel(a.workspaceId, a.userId, p, b[p] ?? null);
+    return comandos.meusPapeis(a.workspaceId, a.userId);
+  });
 
   // sugestão de rotina recusada volta para decisão, do jeito que estava (sem refazer a análise)
   app.post('/api/proposals/:id/reconsider', { schema: { params: idParams('apr') } }, async (req) => {
@@ -1924,7 +2400,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return reconsiderProposal(db, bus, a.workspaceId, a.userId, (req.params as { id: string }).id);
   });
   // "Aguardando você": tudo o que espera uma decisão, num lugar só
-  app.get('/api/decisions', async (req) => pendingDecisions(db, auth(req).workspaceId));
+  app.get('/api/decisions', async (req) => { const a = auth(req); const d = pendingDecisions(db, a.workspaceId); return { ...d, proposals: comFluxo(a.workspaceId, a.userId, d.proposals) }; });
 
   // Rotinas ---------------------------------------------------------------------------------------------------
   const triggerSchema = { type: 'object', additionalProperties: false, required: ['kind'], properties: {
@@ -1934,7 +2410,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.get('/api/routines', async (req) => routines.list(auth(req).workspaceId));
   app.post('/api/routines', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['template'], properties: {
-      template: { type: 'string', pattern: '^[a-z0-9-]{3,40}$' }, trigger: triggerSchema, extra: S.str(600), tz: S.str(64, 1), staleDays: { type: 'integer', minimum: 1, maximum: 60 }, adapt: { type: 'boolean' },
+      template: { type: 'string', pattern: '^[a-z0-9-]{3,40}$' }, trigger: triggerSchema, extra: S.str(AJUSTE_MAX), tz: S.str(64, 1), staleDays: { type: 'integer', minimum: 1, maximum: 60 }, adapt: { type: 'boolean' },
       params: paramsSchema } } },
   }, async (req, reply) => {
     const a = owner(req);
@@ -1950,13 +2426,19 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.get('/api/routines/:id/setup', { schema: { params: idParams('rtn') } }, async (req) => routines.setupState(auth(req).workspaceId, (req.params as { id: string }).id));
   app.patch('/api/routines/:id', {
     schema: { params: idParams('rtn'), body: { type: 'object', additionalProperties: false, properties: {
-      name: S.str(60, 1), trigger: triggerSchema, extra: S.str(600), status: { enum: ['active', 'paused'] }, staleDays: { type: 'integer', minimum: 1, maximum: 60 },
+      name: S.str(60, 1), trigger: triggerSchema, extra: S.str(AJUSTE_MAX), status: { enum: ['active', 'paused'] }, staleDays: { type: 'integer', minimum: 1, maximum: 60 },
+      // rc.50: os ajustes em lista (rotina-ajustes.ts): até 4.000 caracteres por ajuste, sem teto para a soma
+      ajustes: { type: 'object', additionalProperties: false, minProperties: 1, properties: {
+        acrescentar: { type: 'array', maxItems: 20, items: S.str(AJUSTE_MAX, 1) },
+        editar: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, required: ['id', 'texto'], properties: { id: AJUSTE_ID, texto: S.str(AJUSTE_MAX) } } },
+        remover: { type: 'array', maxItems: 200, items: AJUSTE_ID },
+        substituir: { type: 'array', maxItems: AJUSTES_MAX, items: S.str(AJUSTE_MAX) } } },
       sources: { type: 'array', maxItems: 12, items: S.str(40, 1) }, tz: S.str(64, 1), params: paramsSchema,
       // as contas que a rotina lê, quando há mais de uma do mesmo aplicativo (vazio = todas)
       contas: { type: 'array', maxItems: 40, items: { type: 'string', pattern: '^int_[0-9a-f]{32}$' } } } } },
   }, async (req) => {
     const a = owner(req);
-    const b = req.body as { name?: string; trigger?: never; extra?: string; status?: 'active' | 'paused'; staleDays?: number; sources?: string[]; tz?: string; params?: unknown; contas?: string[] };
+    const b = req.body as { name?: string; trigger?: never; extra?: string; ajustes?: MudancaAjustes; status?: 'active' | 'paused'; staleDays?: number; sources?: string[]; tz?: string; params?: unknown; contas?: string[] };
     const onlyStatus = Object.keys(b).every((k) => k === 'status' || k === 'tz');
     return routines.update(a.workspaceId, a.userId, (req.params as { id: string }).id, { ...b, sources: b.sources?.filter(isSource) },
       onlyStatus ? (b.status === 'paused' ? 'pausada' : 'retomada') : 'editada em Rotinas');
@@ -1993,7 +2475,14 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const qy = req.query as { routineId?: string; limit?: string };
     return routines.history(auth(req).workspaceId, { routineId: qy.routineId, limit: qy.limit ? Number(qy.limit) : 50 });
   });
-  app.get('/api/routine-runs/:id', { schema: { params: idParams('rrn') } }, async (req) => routines.runDetail(auth(req).workspaceId, (req.params as { id: string }).id));
+  app.get('/api/routine-runs/:id', { schema: { params: idParams('rrn') } }, async (req) => {
+    const a = auth(req);
+    const d = routines.runDetail(a.workspaceId, (req.params as { id: string }).id);
+    // rc.51 (Livre ampliado, §1.2): o que esta execução fez sozinha, com Desfazer onde houver
+    const run = d.run_id ? db.get<{ agent_id: string | null; created_at: string; finished_at: string | null }>('SELECT agent_id, created_at, finished_at FROM runs WHERE id = ? AND workspace_id = ?', d.run_id, a.workspaceId) : undefined;
+    const sozinha = run && d.run_id ? feitoSozinho(db, a.workspaceId, d.run_id, run.agent_id, run.created_at, run.finished_at ? new Date(Date.parse(run.finished_at) + 60_000).toISOString() : null, a.userId) : [];
+    return { ...d, sozinha };
+  });
 
   // Andamento automático da equipe (fila do quadro; ligado por padrão, você pode desligar) ------------------------
   app.put('/api/team/autorun', {
@@ -2287,7 +2776,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         WHERE r.task_id = ? AND p.workspace_id = ? AND p.kind IN ('conexao', 'depois_de_ler', 'aprovacao', 'gestao') AND p.status = 'proposed' ORDER BY p.created_at`, taskId, a.workspaceId)
         .map(({ payload, ...c }) => {
           const v = payload ? vistaDaAprovacao(payload) : null;
-          return v ? { ...c, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}) } : c;
+          return v ? { ...c, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}), ...(v.liberavel ? { liberavel: true } : {}) } : c;
         }),
       // perguntas do agente e pedidos de chave ou senha feitos neste card (cartoes.ts), esperando você: o mesmo cartão da conversa
       cartoes: db.all<{ id: string; kind: string; summary: string; payload: string; status: string; result: string | null; created_at: string }>(`SELECT p.id, p.kind, p.summary, p.payload, p.status, p.result, p.created_at
@@ -2607,6 +3096,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   }, async (req, reply) => {
     const a = auth(req);
     const b = req.body as { text: string; clientRequestId: string; queue?: boolean; attachments?: string[]; replyTo?: string; voz?: boolean };
+    // rc.51: "Ergon, bloquear sistema" escrito ou falado no app trava o Ergon para a pessoa (a ponte confere antes, na dela)
+    if (!req.headers['x-ergon-ponte'] && !req.headers['x-ergon-gestao'] && freio(db, bus, a.workspaceId, a.userId, b.text, 'app') === 'bloqueou') {
+      reply.clearCookie(COOKIE, { path: '/' });
+      return reply.status(200).send({ messageId: null, runId: null, summary: null, replayed: false, queued: false, bloqueado: true });
+    }
     // na conversa de preparo de uma rotina, a coordenação recebe o contexto do preparo (e a mensagem não vira tarefa)
     const convId = (req.params as { id: string }).id;
     // sala (rc.42): tem a rota dela (menções e cessões que a tela formou); por aqui, nem comando nem mensagem
@@ -2761,6 +3255,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     donoDe: (r) => (r.conversation_id ? db.get<{ owner_user_id: string }>('SELECT owner_user_id FROM conversations WHERE id = ?', r.conversation_id)?.owner_user_id ?? null : null),
     membro: (ws, userId) => !!db.get('SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?', ws, userId),
     nomeDoAgente: (r) => db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', r.agent_id)?.name ?? 'O agente',
+    // rc.50 (item 9): devolveu com instrução e o turno do agente já tinha acabado: o trabalho continua com ela
+    aoDevolver: (x) => {
+      const r = db.get<{ id: string; conversation_id: string | null; task_id: string | null }>('SELECT id, conversation_id, task_id FROM runs WHERE id = ? AND workspace_id = ?', x.runId, x.workspaceId);
+      if (r) void instrucaoAoTrabalho({ workspaceId: x.workspaceId, userId: x.userId } as AuthContext, r, x.instrucao, 'computador');
+    },
   });
   executor.onFinish((r) => computador.execucaoTerminou(r.id));
   aoAtivarAcessoTotal.push((a) => computador.aoAtivarAcessoTotal(a));
@@ -2794,9 +3293,10 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return computador.estado(a);
   });
   // "Assumir o controle" / "Conceder o controle" (também pelo selo da área de trabalho e pela tecla de pânico, no aparelho)
-  app.post('/api/computador/controle', { schema: { body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' } } } } }, async (req) => {
+  app.post('/api/computador/controle', { schema: { body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' }, instrucao: S.str(2000) } } } }, async (req) => {
     const a = auth(req);
-    if ((req.body as { pessoa: boolean }).pessoa) computador.assumir(a.userId, 'botao'); else computador.conceder(a.userId);
+    const b = req.body as { pessoa: boolean; instrucao?: string };
+    if (b.pessoa) computador.assumir(a.userId, 'botao'); else computador.conceder(a.userId, b.instrucao?.trim() ?? '');
     return computador.estado(a);
   });
   const runDoNavegador = (req: FastifyRequest) => {
@@ -2804,6 +3304,25 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const r = executor.get(a.workspaceId, (req.params as { id: string }).id);
     if (r.conversation_id) getConversation(db, a.workspaceId, a.userId, r.conversation_id); else if (!r.task_id) throw notFound('execução');
     return { a, r };
+  };
+  /**
+   * rc.50 (item 9): a instrução de quem devolveu o controle (do navegador ou do computador) chega ao agente: com o turno
+   * andando, entra nele sem interromper; com o turno acabado, vira a mensagem da pessoa na conversa (é dela mesmo) ou
+   * devolve o card à equipe com a instrução.
+   */
+  const instrucaoAoTrabalho = async (a: AuthContext, r: { id: string; conversation_id: string | null; task_id: string | null; status?: string }, texto: string, de: 'navegador' | 'computador'): Promise<void> => {
+    const ws = a.workspaceId;
+    const onde = r.conversation_id ? { sql: 'conversation_id = ?', arg: r.conversation_id } : r.task_id ? { sql: 'task_id = ?', arg: r.task_id } : null;
+    if (!onde) return;
+    const andando = db.get<{ id: string }>(`SELECT id FROM runs WHERE workspace_id = ? AND ${onde.sql} AND status IN ('running', 'waiting_user') AND hermes_run_id IS NOT NULL ORDER BY created_at DESC LIMIT 1`, ws, onde.arg);
+    const prefixo = de === 'navegador' ? 'Devolvi o navegador. ' : 'Devolvi o controle do computador. ';
+    if (andando) {
+      try { await executor.steer(ws, andando.id, a.userId, clip(`${prefixo}${texto}`, 4000)); return; } catch { /* não recebe agora: vai como turno novo */ }
+    }
+    if (r.conversation_id) {
+      try { sendMessage(db, bus, executor, ws, a.userId, r.conversation_id, `${prefixo}${texto}`, `devolve-${newId("d").slice(2, 34)}`, cfg.maxConversationMessages, cfg.maxInputChars, { queue: true }); }
+      catch (err) { app.log.warn({ erro: err instanceof Error ? err.message.slice(0, 120) : 'erro' }, 'a instrução de devolução não entrou na conversa'); }
+    } else if (r.task_id) teamwork.respond(ws, a.userId, r.task_id, 'return', `${prefixo}${texto}`);
   };
   // qual execução desta conversa (ou deste card) está com o navegador aberto agora, e com quem ele está
   app.get('/api/navegador', { schema: { querystring: { type: 'object', additionalProperties: false, properties: { conversa: S.id('cnv'), tarefa: S.id('tsk') } } } }, async (req) => {
@@ -2822,11 +3341,20 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     return { bilhete: navegador.bilhete(a, r) };
   });
   app.post('/api/runs/:id/navegador/controle', {
-    schema: { params: idParams('run'), body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' }, ligacao: S.str(40, 8) } } },
+    schema: { params: idParams('run'), body: { type: 'object', additionalProperties: false, required: ['pessoa'], properties: { pessoa: { type: 'boolean' }, ligacao: S.str(40, 8), instrucao: S.str(2000) } } },
   }, async (req) => {
     const { a, r } = runDoNavegador(req);
-    const b = req.body as { pessoa: boolean; ligacao?: string };
-    return b.pessoa ? navegador.assumir(a, r, b.ligacao ?? '') : navegador.devolver(a, r);
+    const b = req.body as { pessoa: boolean; ligacao?: string; instrucao?: string };
+    if (b.pessoa) return navegador.assumir(a, r, b.ligacao ?? '');
+    const e = await navegador.devolver(a, r);
+    // rc.50 (item 9): devolver com a instrução junto: o agente segue dali (no turno em andamento ou num turno novo)
+    if (b.instrucao?.trim()) await instrucaoAoTrabalho(a, r, b.instrucao.trim(), 'navegador');
+    return e;
+  });
+  app.post('/api/runs/:id/navegador/encerrar', { schema: { params: idParams('run') } }, async (req) => {
+    const { a, r } = runDoNavegador(req);
+    await navegador.encerrarPelaPessoa(a, r);
+    return { ok: true };
   });
 
   app.post('/api/runs/:id/cancel', { schema: { params: idParams('run') } }, async (req) => {
@@ -3063,7 +3591,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   const recursos = new Recursos({ db, bus, control: (ws) => motors.control(ws), scope: (ws) => motorScope(ws), modelos: (ws) => aiOf(ws).opcoesDeReserva(),
     aoMudarCompetencias: (ws) => aiOf(ws).esquecerCompetencias() });
   // mensagem de áudio (rc.33): a transcrição em segundo plano, gravada ligada ao arquivo; o pedido da conversa espera por ela
-  const transcricoes = new Transcricoes({ db, bus, filesDir: cfg.filesDir, transcrever: (ws, audio, nome) => recursos.transcrever(ws, audio, nome),
+  const transcricoes = new Transcricoes({ db, bus, filesDir: cfg.filesDir, transcrever: (ws, audio, nome, idioma) => recursos.transcrever(ws, audio, nome, { idioma }),
     vaiPreparar: async (ws) => { const e = await recursos.estado(ws); return e.voz.preparar.transcrever; } });
   const audiosDaExecucao = (r: { workspace_id: string; id: string }) => attachmentsOfRun(db, r.workspace_id, r.id).filter((f) => ehAudio(f.mime, f.filename)).map((f) => f.id);
   executor.anexosPendentes = (r) => { const ids = audiosDaExecucao(r); return ids.length > 0 && transcricoes.pendentes(r.workspace_id, ids); };
@@ -3081,7 +3609,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // entregáveis (rc.42): documento formatado, PDF com modelo, identidade, modelos e revisão com o coordenador
   registerEntregaveisRoutes(app, { db, bus, revisao: revisaoDoc, cfg, auth, owner });
   // "Relatar um problema" (Ajuda): prévia limpa e envio só no clique, sem conta nem World: services/relatos.ts
-  registerRelatosRoutes(app, { db, cfg, auth, url: cfg.relatosUrl, timeoutMs: cfg.relatosTimeoutMs });
+  registerRelatosRoutes(app, { db, cfg, auth, url: cfg.relatosUrl, timeoutMs: cfg.relatosTimeoutMs,
+    integridade: () => ({ build: estadoDaBuild(), pontesAtivas: pontes.ativas(), modoLimpo: modoLimpo(db) }) });
   // aplicativos conectados pela pessoa (servidor MCP que o catálogo não traz, rc.29): routes/mcp-proprio.ts
   const appsProprios = new McpProprios({ db, bus, recursos });
   registerMcpProprioRoutes(app, { apps: appsProprios, auth, owner });
@@ -3392,7 +3921,10 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     }
     // guarded: ferramentas que executam código (o plugin orienta o agente a pedir permissão, não a improvisar)
     // competências: o agente carrega só as dele (aprendidas no Treinar + as da biblioteca atribuídas, se tem Skills)
-    const own = list(ag.tools).includes('habilidades') ? list(db.get<{ s: string | null }>('SELECT hermes_skills AS s FROM agents WHERE id = ?', agentId)?.s ?? null) : [];
+    // rc.51: no modo limpo, só as de fábrica (as enviadas e as da Loja ficam na biblioteca, fora dos agentes)
+    const limpo = modoLimpo(db);
+    const own = (list(ag.tools).includes('habilidades') ? list(db.get<{ s: string | null }>('SELECT hermes_skills AS s FROM agents WHERE id = ?', agentId)?.s ?? null) : [])
+      .filter((s) => !limpo || COMPETENCIAS_PRONTAS.includes(s));
     const skills = [...new Set([...trainings.activeSkills(agentId!).map((x) => x.name), ...own])];
     const tr = run ? trainings.forRun(run) : null;
     const training = tr && tr.status === 'executando' && run!.status !== 'succeeded' ? trainings.policy(tr) : null;
@@ -3400,13 +3932,40 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     const doPerfil = run?.hermes_profile && !training ? extrasDoPerfil(db, ag.workspace_id) : [];
     // a classe de cada ferramenta dos aplicativos conectados pela pessoa (rc.29); sem nenhum, a chave nem vai
     const tipos = appsProprios.politica(ag.workspace_id);
-    const conectores = { ligado: list(ag.tools).includes('conectores'), escrita: recursos.escrita(ag.workspace_id), ...(Object.keys(tipos).length ? { tipos } : {}) };
+    // rc.51: no modo limpo, os aplicativos conectados pela pessoa (MCP próprio) ficam de fora (bloqueados no motor)
+    const fora = limpo ? appsProprios.nomes(ag.workspace_id) : [];
+    const conectores = { ligado: list(ag.tools).includes('conectores'), escrita: recursos.escrita(ag.workspace_id), ...(Object.keys(tipos).length ? { tipos } : {}), ...(fora.length ? { fora } : {}) };
     // a gestão do Ergon (rc.29): só o coordenador, fora de um treinamento
     const daGestao = !training && gestao.ehCoordenador({ agent_id: agentId!, workspace_id: ag.workspace_id }) ? [TOOLSET_GESTAO] : [];
     return { known: true, agent: ag.name, conectores, bloqueadas: run ? conexoes.bloqueadas(run) : [], toolsets: training ? ['skills', ...(training.urls.length ? ['web'] : [])] : [...toolsetsFor(efetivas(ag.tools), { workspaceId: ag.workspace_id }), ...doPerfil, ...daGestao], holders, guarded: GUARDED_TOOLSETS, skills, training };
   });
 
   // Navegador ao vivo (rc.41): o plugin avisa que o navegador de um trabalho abriu, fechou ou voltou sozinho ao agente.
+  // rc.51 (corpos): o agente encarnado lista e usa as ferramentas do corpo (corpo_listar, corpo_usar no motor). "perguntar":
+  // o plugin confere antes se a pessoa marcou "sempre perguntar" nesta ferramenta (aí o portão do motor pede o sim)
+  app.post('/internal/bridge/v1/corpo', {
+    bodyLimit: 16 * 1024,
+    schema: { body: { type: 'object', required: ['op'], properties: { op: { enum: ['listar', 'usar', 'perguntar'] }, session_id: S.str(200), task_id: S.str(200), ferramenta: S.str(48), argumentos: { type: 'object' } } } },
+  }, async (req) => {
+    const motor = bridgeMotor(req);
+    const b = req.body as { op: 'listar' | 'usar' | 'perguntar'; session_id?: string; task_id?: string; ferramenta?: string; argumentos?: Record<string, unknown> };
+    const found = await executor.runForSession(String(b.session_id ?? ''), String(b.task_id ?? ''));
+    if (!found || !motors.allows(motor, found.workspace_id)) return { ok: false, status: 'falhou', texto: 'Sessão desconhecida.' };
+    const p = corpos.doAgente(found.agent_id);
+    if (!p || modoLimpo(db) || estaBloqueado(db, p.user_id)) return { ok: false, status: 'falhou', texto: 'Você não está num corpo agora. Siga sem as ferramentas do corpo.' };
+    const fs = corpos.ferramentas(p.id);
+    if (b.op === 'listar') return { ok: true, corpo: p.nome, ferramentas: fs.map((f) => ({ nome: f.nome, descricao: f.descricao, parametros: f.parametros, classe: f.classe })) };
+    const f = fs.find((x) => x.nome === b.ferramenta);
+    if (b.op === 'perguntar') return { ok: true, perguntar: !!f?.sempre_perguntar, corpo: p.nome, fisico: !!f?.fisico };
+    // revisão de segurança (onda 4): o corpo é de quem pareou a ponte; outra pessoa não usa, e depois de ler conteúdo
+    // de fora nesta execução o corpo só lê ("sempre perguntar" fica no portão do motor, antes desta chamada)
+    if (!f) return corpos.chamar(p, found.agent_id, String(b.ferramenta ?? ''), b.argumentos ?? {});
+    const quem = conexoes.quemPediu(found);
+    if (quem && quem !== p.user_id) return { ok: false, status: 'falhou', texto: `O corpo "${p.nome}" é de outra pessoa: só ela o usa. Siga sem ele.` };
+    if (f.classe !== 'leitura' && conexoes.leu(found).deFora) return { ok: false, status: 'falhou', texto: `Depois de ler conteúdo de fora, o corpo "${p.nome}" só lê. Diga à pessoa o que faria e pare.` };
+    return corpos.chamar(p, found.agent_id, f.nome, b.argumentos ?? {});
+  });
+
   app.post('/internal/bridge/v1/navegador', {
     bodyLimit: 4 * 1024,
     schema: { body: { type: 'object', required: ['evento'], properties: { evento: { enum: ['ativo', 'fim', 'devolvido'] }, session_id: S.str(200), task_id: S.str(200), motivo: S.str(20) } } },
@@ -3683,6 +4242,59 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   app.delete('/api/packages/:id', { schema: { params: idParams('pkg') } }, async (req) => { const a = owner(req); packages.uninstall(a.workspaceId, a.userId, (req.params as { id: string }).id); return { ok: true }; });
   // editor simples: monta um .ergon (efeito, pet ou tema) para ver na cidade, baixar e publicar; mesma validação da instalação
 
+  // rc.51: tema da plataforma (Configurações › Aparência). O da empresa é um pacote .ergon (quem administra instala; Desfazer
+  // em Pacotes); o pessoal fica na conta da pessoa, se quem administra deixar. A marca (nome, logo, fonte) não muda.
+  const TEMA_PESSOAL = (u: string) => `aparencia.tema:${u}`;
+  const pessoalPermitido = (ws: string) => getSetting(db, ws, 'aparencia.pessoal') !== '0';
+  const lerPessoal = (ws: string, u: string): TemaPlataforma | null => { try { const t = JSON.parse(getSetting(db, ws, TEMA_PESSOAL(u)) ?? 'null'); const v = t ? validarTemaPlataforma(t) : null; return v?.ok ? v.tema : null; } catch { return null; } };
+  const corpoTema = { type: 'object', additionalProperties: true, maxProperties: 12 } as const;
+  app.get('/api/aparencia', async (req) => {
+    const a = auth(req);
+    const empresa = packages.temaDaPlataforma(a.workspaceId);
+    const permitido = pessoalPermitido(a.workspaceId);
+    return { empresa: empresa ? { id: empresa.id, titulo: empresa.titulo, tema: empresa.tema } : null, pessoal: permitido ? lerPessoal(a.workspaceId, a.userId) : null, pessoalPermitido: permitido, podeAdministrar: a.role === 'owner' };
+  });
+  app.put('/api/aparencia/pessoal', { schema: { body: { type: 'object', additionalProperties: false, required: ['tema'], properties: { tema: { anyOf: [corpoTema, { type: 'null' }] } } } } }, async (req) => {
+    const a = auth(req);
+    if (!pessoalPermitido(a.workspaceId)) throw new HttpError(403, 'aparencia_da_empresa', 'Quem administra definiu a aparência para todos.');
+    const t = (req.body as { tema: unknown }).tema;
+    if (t === null) { setSetting(db, a.workspaceId, TEMA_PESSOAL(a.userId), 'null'); return { tema: null, ajustes: [] }; }
+    const v = validarTemaPlataforma(t);
+    if (!v.ok) throw new HttpError(400, 'tema', v.erros.join('; '));
+    setSetting(db, a.workspaceId, TEMA_PESSOAL(a.userId), JSON.stringify(v.tema));
+    return { tema: v.tema, ajustes: v.ajustes };
+  });
+  app.post('/api/aparencia/da-empresa', { schema: { body: { type: 'object', additionalProperties: false, required: ['cores'], properties: { cores: { type: 'array', minItems: 1, maxItems: 3, items: S.str(7, 7) }, nome: S.str(60) } } } }, async (req) => {
+    auth(req);
+    const b = req.body as { cores: string[]; nome?: string };
+    if (!b.cores.every((c) => /^#[0-9a-fA-F]{6}$/.test(c))) throw new HttpError(400, 'cores', 'Use cores #rrggbb.');
+    return { tema: temaDaEmpresa(b.cores, b.nome) };
+  });
+  const pacoteDoTema = (t: TemaPlataforma, nome: string) => buildPackage({ package_id: `local.ergon.tema-${crypto.randomBytes(4).toString('hex')}`, version: '1.0.0', title: nome.slice(0, 80) || 'Tema',
+    summary: 'Tema da plataforma', creator_id: 'local', license: 'CC-BY-4.0', ergon: { min: '0.2.0' }, kind: 'tema-plataforma' }, { tema: t });
+  app.put('/api/aparencia/empresa', { schema: { body: { type: 'object', additionalProperties: false, required: ['tema'], properties: { tema: corpoTema, pessoal: { type: 'boolean' } } } } }, async (req) => {
+    const a = owner(req);
+    const b = req.body as { tema: unknown; pessoal?: boolean };
+    const v = validarTemaPlataforma(b.tema);
+    if (!v.ok) throw new HttpError(400, 'tema', v.erros.join('; '));
+    const r = packages.install(a.workspaceId, a.userId, await pacoteDoTema(v.tema, v.tema.nome ?? 'Tema da empresa'));
+    if (b.pessoal !== undefined) setSetting(db, a.workspaceId, 'aparencia.pessoal', b.pessoal ? '1' : '0');
+    return { id: r.id, tema: v.tema, ajustes: v.ajustes };
+  });
+  app.put('/api/aparencia/permissao', { schema: { body: { type: 'object', additionalProperties: false, required: ['pessoal'], properties: { pessoal: { type: 'boolean' } } } } }, async (req) => {
+    const a = owner(req);
+    setSetting(db, a.workspaceId, 'aparencia.pessoal', (req.body as { pessoal: boolean }).pessoal ? '1' : '0');
+    bus.publish(a.workspaceId, 'aparencia.changed', {});
+    return { pessoal: (req.body as { pessoal: boolean }).pessoal };
+  });
+  app.post('/api/aparencia/exportar', { schema: { body: { type: 'object', additionalProperties: false, required: ['tema'], properties: { tema: corpoTema } } } }, async (req, reply) => {
+    auth(req);
+    const v = validarTemaPlataforma((req.body as { tema: unknown }).tema);
+    if (!v.ok) throw new HttpError(400, 'tema', v.erros.join('; '));
+    const buf = await pacoteDoTema(v.tema, v.tema.nome ?? 'Tema');
+    return reply.header('content-type', 'application/x-ergon').header('content-disposition', 'attachment; filename="tema.ergon"').send(buf);
+  });
+
   // cliente do Ergon World (server/src/world): sem o endereço do World, só o estado -----------------------------
   app.get('/api/distribution', async () => ({ distribution: cfg.distribution, world: world?.status() ?? { available: false } }));
   // cards do quadro na nuvem: o mesmo pedido que o agente receberia aqui, e a resposta de volta pelo mesmo caminho
@@ -3701,6 +4313,16 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     // o papel de cada membro no World vale para o que ele pede pelos canais externos (canais/externo.ts)
     canais: { ligar: (f) => { canais.externos.buscarMembros = f; }, membros: (ws, m) => canais.externos.membrosDoWorld(ws, m), saiu: (ws, acc) => canais.externos.membroSaiu(ws, acc), atualizar: (ws) => { void canais.externos.atualizarPapeis(ws); } },
     packages: { keys: officialKeys, preview: (ws, buf) => packages.preview(ws, buf), install: (ws, userId, buf) => packages.install(ws, userId, buf) },
+    // relé de pontes (rc.51): o pedido que chegou pelo World roda na Ponte local, como se tivesse vindo pela porta dela
+    ponte: {
+      executar: async (p, base) => {
+        const r = await ponteApp.inject({ method: p.metodo as 'GET', url: p.caminho, payload: p.corpo ? Buffer.from(p.corpo, 'base64') : undefined,
+          headers: { ...p.cabecalhos, host: `127.0.0.1:${cfg.pontePort}`, 'x-ergon-via': 'rele', 'x-ergon-base': base } });
+        const cab: Record<string, string> = {};
+        for (const [k, v] of Object.entries(r.headers)) if (typeof v === 'string') cab[k] = v;
+        return { status: r.statusCode, cabecalhos: cab, corpo: r.rawPayload.toString('base64') };
+      },
+    },
     ergonAi: {
       modelos: (ws) => aiOf(ws).modelosErgonAi(),
       ehPadrao: (ws) => aiOf(ws).ergonAiEhPadrao(),
@@ -3734,6 +4356,6 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     });
   }
 
-  return { app, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
+  return { app, ponte: { pontes, app: ponteApp, webhooks: webhooksDaPonte, corpos }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
 }
 

@@ -25,14 +25,21 @@ RUN apt-get update \
 #    `python -m piper`, com o texto pela entrada padrão e o WAV de volta), nunca o provedor "piper" do Hermes, que
 #    importaria o pacote no processo do motor. Ver o NOTICE ("Componentes GPL e onde obter o código"). As vozes
 #    (pt_BR-cadu-medium, en_US-ljspeech-medium) são baixadas no primeiro uso, como o modelo do Whisper.
+#  - kokoro-onnx (rc.50, item 5: uma voz diferente de verdade para cada agente), MIT, com o modelo Kokoro-82M (Apache
+#    2.0) baixado no primeiro uso (~120 MB, conferido por SHA-256 em plugins/ergon_bridge/kokoro_processo.py). Ele usa o
+#    phonemizer (GPL-3.0) e o espeakng-loader (que traz o espeak-ng, GPL-3.0): como o Piper, roda sempre num processo
+#    próprio (kokoro_processo.py), nunca importado no processo do motor. Ver o NOTICE.
+#    A 0.4.7 é a última que instala no Python da imagem do Hermes (as 0.4.8 em diante pedem menos de 3.14).
 # O ambiente do Hermes não traz o pip: entra só para esta instalação e sai em seguida. A última linha confere que os
 # pacotes ficaram importáveis pela mesma conferência do Hermes (pm/extras.py, available): se não, a imagem não é
 # construída. Sem eles, cada opção aparece no Ergon e diz que chega com a próxima atualização da equipe.
 RUN /opt/hermes/.venv/bin/python -m ensurepip \
  && /opt/hermes/.venv/bin/python -m pip install --no-cache-dir "ddgs==9.16.0" "edge-tts==7.2.7" "faster-whisper==1.2.1" "piper-tts==1.8.0" \
+    "kokoro-onnx==0.4.7" "phonemizer==3.6.0" "espeakng-loader==0.2.4" \
  && /opt/hermes/.venv/bin/python -m pip uninstall -y pip \
  && cd /opt/hermes && /opt/hermes/.venv/bin/python -c "import ddgs, edge_tts, faster_whisper; from pm.extras import available; assert all(available(x) for x in ('ddgs', 'edge-tts', 'stt-whisper', 'piper'))" \
- && /opt/hermes/.venv/bin/python -m piper --help > /dev/null
+ && /opt/hermes/.venv/bin/python -m piper --help > /dev/null \
+ && /opt/hermes/.venv/bin/python -c "import importlib.util as u; assert u.find_spec('kokoro_onnx')"
 
 # rc.27: o navegador dos agentes (ferramentas browser_*). O Hermes acha o agent-browser no depósito do pm ou no PATH
 # (tools/browser_tool_install.py, _find_agent_browser), e a imagem oficial traz só o Chromium (pm ensure de uv, chromium,

@@ -39,6 +39,10 @@ async function call<T>(method: string, url: string, body?: unknown, headers: Rec
     } else if (guard && (res.status === 428 || (res.status === 401 && code === 'unauthenticated') || (res.status === 423 && (code === 'sealed' || code === 'person_sealed')))) void guard(code);
     throw new ApiError(res.status, code, j.message ?? `HTTP ${res.status}`);
   }
+  // rc.51: "Ergon, bloquear sistema" (digitado ou falado aqui) travou o Ergon para a pessoa: a tela volta para a entrada
+  if (json && typeof json === 'object' && (json as { bloqueado?: unknown }).bloqueado === true && url.startsWith('/api/conversations/')) {
+    setTimeout(() => window.location.reload(), 50);
+  }
   return json as T;
 }
 

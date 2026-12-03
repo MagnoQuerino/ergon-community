@@ -76,6 +76,7 @@ const documentos = {
   // Pacotes: os tipos
   'pacotes.tipo.skin': 'Skin da cidade',
   'pacotes.tipo.cityTheme': 'Tema da cidade',
+  'pacotes.tipo.temaPlataforma': 'Tema da plataforma',
   'pacotes.tipo.fx': 'Efeito',
   'pacotes.tipo.pet': 'Pet',
   'pacotes.tipo.characterLook': 'Aparência',
@@ -86,6 +87,7 @@ const documentos = {
   'pacotes.cat.todos': 'Todos',
   'pacotes.cat.skins': 'Skins',
   'pacotes.cat.temas': 'Temas',
+  'pacotes.cat.temasPlataforma': 'Temas da plataforma',
   'pacotes.cat.efeitos': 'Efeitos',
   'pacotes.cat.pets': 'Pets',
   'pacotes.cat.equipes': 'Equipes',
@@ -93,6 +95,7 @@ const documentos = {
   // o que cada categoria é
   'pacotes.sobre.skin': 'A cidade inteira com outra cara: cores, prédios, roupas, nomes das construções e os personagens que vestem a sua equipe. Só aparência.',
   'pacotes.sobre.cityTheme': 'Só as cores da cidade (chão, céu, detalhes), de dia ou de noite.',
+  'pacotes.sobre.temaPlataforma': 'As cores, a fonte e a densidade do Ergon inteiro. O nome e a logo não mudam.',
   'pacotes.sobre.fx': 'Efeitos visuais em agentes: aura, brilho, círculo ou rastro de fogo.',
   'pacotes.sobre.pet': 'Um bichinho que acompanha o agente pela cidade.',
   'pacotes.sobre.teamBlueprint': 'Uma equipe pronta para uma área: setores, funções e o jeito de trabalhar de cada agente. Instalar acrescenta esses agentes e setores ao seu workspace, com as ferramentas que você já tem e as rotinas pausadas; o que você já tem fica, e desfazer tira tudo o que entrou.',

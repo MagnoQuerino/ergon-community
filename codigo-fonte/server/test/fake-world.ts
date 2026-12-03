@@ -92,6 +92,12 @@ export class FakeWorld {
   idTokens = new Map<string, { accountId: string; exp: number }>();
   devices = new Map<string, Device>();
   workspaces = new Map<string, Workspace>();
+  /** rc.51: relé de pontes (world/src/ponte-rele.ts): o que a "ponte" pediu e o que o Ergon respondeu */
+  releFila: Array<{ id: string; metodo: string; caminho: string; cabecalhos: Record<string, string>; corpo: string | null }> = [];
+  releRespostas: Array<{ id: string; status: number; cabecalhos?: Record<string, string>; corpo?: string | null }> = [];
+  releLigado: string | null = null;
+  /** rc.51: chamados de suporte (world/src/chamados.ts) */
+  chamados = new Map<string, { id: string; ws: string; account: string; assunto: string; estado: string; diagnostico: unknown; mensagens: Array<{ id: string; autor: string; texto: string; em: string }> }>();
   bindings: Array<{ accountId: string; localPersonId: string }> = [];
   // "Rodar na nuvem" (world/src/handoffs.ts): dono de cada cartão (a geração é o fencing token), transferências, Jobs
   owners = new Map<string, Owner>();
@@ -213,6 +219,10 @@ export class FakeWorld {
   /** Uma linha no registro do workspace (o World grava em audit_log; aqui, só o que a rota de atividade devolve). */
   registrar(ws: string, action: string, actor: string | null, target: string | null = null, detail: Record<string, string> = {}): void {
     (this.workspaces.get(ws)!.activity ??= []).push({ id: `act_${hex(6)}`, at: new Date().toISOString(), action, actor, target, detail });
+  }
+  private chamadoDe(id: string) {
+    const c = this.chamados.get(id)!;
+    return { chamado: { id: c.id, workspaceId: c.ws, assunto: c.assunto, estado: c.estado, prioridade: 2, criadoEm: c.mensagens[0].em, atualizadoEm: c.mensagens.at(-1)!.em, resolvidoEm: null }, mensagens: c.mensagens };
   }
   /** Plano cortesia (painel interno do World): ativo, sem assinatura; o crédito entra no extrato como 'cortesia'. */
   cortesia(ws: string, plan = 'world_pro', creditos = '500.000000'): void {
@@ -537,6 +547,39 @@ export class FakeWorld {
       }
     }
     if (key === 'GET /v1/wallet') { const w = mine(u.searchParams.get('workspace')); if (!w) return { fail: [404, 'not_found'] }; return { json: { available: w.balance ?? (w.plan ? '1000.000000' : '0.000000'), reserved: '0.000000', lots: [] } }; }
+    // rc.51: relé de pontes (o tempo de espera é curto aqui)
+    if (key === 'POST /v1/ponte-rele') {
+      const w = mine(b.workspaceId); if (!w || !w.plan) return { fail: [403, 'rele_sem_plano'] };
+      this.releLigado = this.releLigado ?? `rel_${'a'.repeat(22)}`;
+      return { json: { releId: this.releLigado, endereco: `https://ponte.exemplo/ponte/${this.releLigado}` } };
+    }
+    if (key === 'POST /v1/ponte-rele/desligar') { this.releLigado = null; return { json: { ok: true } }; }
+    if (key === 'POST /v1/ponte-rele/esperar') {
+      if (!this.releLigado || b.releId !== this.releLigado) return { fail: [404, 'rele'] };
+      for (const r of (b.respostas ?? [])) this.releRespostas.push(r);
+      return { json: { pedidos: this.releFila.splice(0) } };
+    }
+    // rc.51: chamados de suporte (só com plano; só os da própria conta)
+    if (key === 'POST /v1/suporte/chamados') {
+      const w = mine(b.workspaceId); if (!w) return { fail: [403, 'suporte_sem_plano'] };
+      if (!w.plan) return { fail: [403, 'suporte_sem_plano'] };
+      const id = `C-${'ABCDEFGHJK'[this.chamados.size % 10]}AAAAA`;
+      this.chamados.set(id, { id, ws: w.id, account: dev!.accountId, assunto: b.assunto, estado: 'aguardando_equipe', diagnostico: b.diagnostico ?? null, mensagens: [{ id: '1', autor: 'cliente', texto: b.texto, em: new Date().toISOString() }] });
+      return { status: 201, json: this.chamadoDe(id) };
+    }
+    if (key === 'GET /v1/suporte/chamados') {
+      if (!dev) return { fail: [401, 'unauthenticated'] };
+      return { json: { chamados: [...this.chamados.values()].filter((c) => c.account === dev.accountId && (!u.searchParams.get('workspace') || c.ws === u.searchParams.get('workspace'))).map((c) => this.chamadoDe(c.id).chamado) } };
+    }
+    {
+      const m = /^(GET|POST) \/v1\/suporte\/chamados\/(C-[A-Z2-9]{6})(\/mensagens|\/fechar)?$/.exec(key);
+      if (m) {
+        const c = this.chamados.get(m[2]); if (!c || !dev || c.account !== dev.accountId) return { fail: [404, 'chamado'] };
+        if (m[3] === '/mensagens') { if (c.estado === 'fechado') return { fail: [409, 'chamado_fechado'] }; c.mensagens.push({ id: String(c.mensagens.length + 1), autor: 'cliente', texto: b.texto, em: new Date().toISOString() }); c.estado = 'aguardando_equipe'; }
+        if (m[3] === '/fechar') c.estado = 'fechado';
+        return { json: this.chamadoDe(c.id) };
+      }
+    }
     // os Jobs do mês no workspace (aditivo pedido ao World): quantos, quantos terminaram bem, falharam e foram recuperados
     if (key === 'GET /v1/jobs/stats') {
       const w = mine(u.searchParams.get('workspace')); if (!w) return { fail: [404, 'sync_workspace'] };

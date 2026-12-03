@@ -174,7 +174,7 @@ export const ACOES_ESCRITORIO_GOOGLE: Acao[] = [
       const j = await ctx.http(`${DRIVE}/files/${seg(precisa(a, 'id', 300))}?supportsAllDrives=true&fields=${CAMPOS}`, { method: 'PATCH', kind: 'write', body: { trashed: true } });
       return { texto: `${d(j.name)} foi para a Lixeira (dá para recuperar).` };
     } },
-  { id: 'arquivos.apagar_de_vez', risco: 'apagar', protegida: 'apagar de vez não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"', escopos: TUDO,
+  { id: 'arquivos.apagar_de_vez', risco: 'apagar', grau: 'apagar_de_vez', protegida: 'apagar de vez não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"', escopos: TUDO,
     descricao: 'apaga um arquivo do Drive DE VEZ, sem passar pela Lixeira. Só quando a pessoa pediu com todas as letras', rotulo: 'apaga um arquivo de vez, sem lixeira (sempre pede a sua aprovação)', params: { id: P_ID },
     resumo: (a) => `APAGAR DE VEZ, sem Lixeira, o item ${s(a, 'id')} do Drive`,
     async preparar(ctx, a) { const m = await meta(ctx, precisa(a, 'id', 300)); return { detalhe: `${m.mimeType === PASTA ? 'Pasta (com tudo dentro)' : 'Arquivo'}: ${d(m.name)}` }; },

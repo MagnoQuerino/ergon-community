@@ -34,7 +34,7 @@ after(() => { receptor.closeAllConnections(); receptor.close(); });
 
 const PEDIDO = { categoria: 'erro', titulo: 'A conversa não abre', descricao: 'Cliquei no agente e a janela ficou em branco.' };
 const ctx = { versao: '1.2.3', distribuicao: 'community' as const, instalacao: '0b9a3c1e-2f4d-4a6b-8c7d-9e0f1a2b3c4d',
-  diagnostico: () => ({ versaoMotor: '1.2.3', motorAtivo: 'hermes', idioma: 'pt-BR', memoriaMb: 8192, arquitetura: 'x64' }) };
+  diagnostico: () => ({ versaoMotor: '1.2.3', motorAtivo: 'hermes', idioma: 'pt-BR', memoriaMb: 8192, arquitetura: 'x64', build: 'modificada' as const, pontesAtivas: 2, modoLimpo: false }) };
 
 describe('relatos: limpeza e esquema', () => {
   test('segredos (as regras de scripts/scan-segredos.mjs), e-mails e pastas pessoais viram [removido]', () => {

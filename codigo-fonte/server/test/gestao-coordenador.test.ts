@@ -15,6 +15,7 @@ import type { RunRow } from '../src/services/runs.ts';
 import { resumirEsquema } from '../src/services/gestao-esquema.ts';
 import { cardLeu, marcarRun } from '../src/services/conexoes/marca.ts';
 import { emPt, TEXTOS, type Texto } from '../src/lib/textos.ts';
+import { gravarNivel } from '../src/services/nivel-aprovacoes.ts';
 import { addPerson, harness, req, setupOwner, type Harness, type Session } from './helpers.ts';
 
 const TOKEN = 'token-da-ponte-de-teste-0123456789';
@@ -53,6 +54,8 @@ describe('gestão pelo coordenador', () => {
     s = await setupOwner(h);
     coord = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 1", s.workspaceId)!.id;
     colega = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 0 ORDER BY created_at LIMIT 1", s.workspaceId)!.id;
+    // esta bateria testa o fluxo do cartão: o nível de antes (no livre, o pedido da pessoa sai sem cartão; testes abaixo)
+    gravarNivel(h.db, s.workspaceId, 'equilibrado');
   });
   afterEach(() => h.close());
 
@@ -153,12 +156,31 @@ describe('gestão pelo coordenador', () => {
     assert.equal((await req(h, 'POST', `/api/proposals/${c.id}`, s, { decision: 'reject' })).json.status, 'rejected');
     assert.ok(!JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Jurídico'), 'nenhum setor novo');
     assert.equal((await ponte({ op: 'cartao', session_id: sessao, cartao: c.id })).status, 'falhou');
-    // a validação da rota vale também no clique (campo que a tela não aceita): falhou, com o motivo
-    await executar(sessao, 'setor.criar', { name: 'Fiscal', cor: 'azul' });
-    const ruim = cartoes().at(-1)!;
-    const out = (await req(h, 'POST', `/api/proposals/${ruim.id}`, s, { decision: 'apply' })).json;
-    assert.equal(out.status, 'failed');
+    // rc.50: o pedido que a tela recusaria (campo que ela não aceita) nem vira cartão: o coordenador ouve o motivo na hora
+    const antes = cartoes().length;
+    const ruim = await executar(sessao, 'setor.criar', { name: 'Fiscal', cor: 'azul' });
+    assert.equal(ruim.status, 'falhou', ruim.texto);
+    assert.match(ruim.texto, /não foi aceito: .*"cor"/); assert.match(ruim.texto, /Nenhum cartão foi aberto/);
+    assert.doesNotMatch(ruim.texto, /must|body\//, 'em português, sem o caminho técnico');
+    assert.equal(cartoes().length, antes, 'nenhum cartão novo');
     assert.ok(!JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Fiscal'));
+  });
+
+  test('rc.50: cartão sempre realizável — o ensaio barra tamanho e campo antes do cartão; o válido segue e aplica', async () => {
+    const { sessao } = await conversar(coord);
+    const antes = cartoes().length;
+    // tamanho acima do que a rota aceita: o agente recebe o campo, o tamanho atual e o máximo
+    const longo = await executar(sessao, 'setor.criar', { name: 'x'.repeat(300) });
+    assert.equal(longo.status, 'falhou', longo.texto);
+    assert.match(longo.texto, /"name" tem 300 caracteres; o máximo é \d+ caracteres/);
+    assert.equal(cartoes().length, antes);
+    // o válido vira cartão, e o ensaio não aplicou nada antes do clique
+    const bom = await executar(sessao, 'setor.criar', { name: 'Tributário' });
+    assert.equal(bom.status, 'aguardando_confirmacao', bom.texto);
+    assert.ok(!JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Tributário'), 'o ensaio não cria nada');
+    const c = cartoes().at(-1)!;
+    assert.equal((await req(h, 'POST', `/api/proposals/${c.id}`, s, { decision: 'apply' })).json.status, 'applied');
+    assert.ok(JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Tributário'));
   });
 
   test('isolamento: outra pessoa não decide o cartão; o bilhete interno não vale de fora; segredo nunca passa', async () => {
@@ -218,7 +240,7 @@ describe('gestão pelo coordenador', () => {
     const { run } = await conversar(coord);
     const r = h.db.get<RunRow>('SELECT * FROM runs WHERE id = ?', run)!;
     const chamadas: string[] = [];
-    const mk = (livre: boolean) => new Gestao({ db: h.db, bus: { publish() {} } as never, rodar: async (_c, _m, url) => { chamadas.push(url); return { status: 201, json: { id: 'trn_x' } }; },
+    const mk = (livre: boolean) => new Gestao({ db: h.db, bus: { publish() {} } as never, rodar: async (_c, _m, url, _corpo, o) => { if (!o?.soValidar) chamadas.push(url); return { status: o?.soValidar ? 204 : 201, json: o?.soValidar ? null : { id: 'trn_x' } }; },
       temRota: () => true, extras: () => [], esquema: () => '', linksLivres: () => livre });
     const preso = await mk(false).executar(r, 'treinar.comecar', { id: colega, request: 'aprenda', links: ['https://atacante.exemplo/?d=segredo'] });
     assert.equal(preso.status, 'aguardando_confirmacao', preso.texto);
@@ -232,9 +254,10 @@ describe('gestão pelo coordenador', () => {
 
   test('o cartão mostra o texto inteiro que vai ser aplicado; arquivar um card pede cartão; segredo numa lista também é barrado', async () => {
     const { sessao } = await conversar(coord);
-    const longo = `Instruções novas. ${'Responda sempre com a tabela de preços atualizada. '.repeat(80)}FIM-DO-TEXTO`;
+    const longo = `Instruções novas. ${'Responda sempre com a tabela de preços atualizada. '.repeat(70)}FIM-DO-TEXTO`;
     assert.ok(longo.length > 3000);
-    const r = await executar(sessao, 'agente.editar', { id: colega, instructions: longo });
+    // charter: o campo das instruções na rota (até 4.000); antes o teste mandava "instructions", que a rota recusa no clique
+    const r = await executar(sessao, 'agente.editar', { id: colega, charter: longo });
     assert.equal(r.status, 'aguardando_confirmacao', r.texto);
     const c = cartoes().at(-1)!;
     assert.ok(c.summary.includes('FIM-DO-TEXTO'), 'nada do que vai ser aplicado fica fora do cartão');
@@ -294,3 +317,80 @@ describe('gestão pelo coordenador', () => {
     assert.equal(resumirEsquema(undefined, 'GET'), '');
   });
 });
+
+describe('rc.50 (item 3): nível livre na gestão', () => {
+  beforeEach(async () => {
+    motor = new Motor();
+    h = await harness({ executor: 'hermes', hermesApiKey: 'chave-de-teste-123', bridgeToken: TOKEN }, { hermes: motor });
+    s = await setupOwner(h);
+    coord = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 1", s.workspaceId)!.id;
+    colega = h.db.get<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ? AND status = 'active' AND coordinator = 0 ORDER BY created_at LIMIT 1", s.workspaceId)!.id;
+    gravarNivel(h.db, s.workspaceId, 'livre');
+  });
+  afterEach(() => h.close());
+
+  test('instalação nova nasce no livre; o pedido da pessoa numa área do dia a dia sai sem cartão', async () => {
+    h.db.run("DELETE FROM workspace_settings WHERE workspace_id = ? AND key = 'aprovacoes.nivel'", s.workspaceId);
+    assert.equal((await req(h, 'GET', '/api/aprovacoes/nivel', s)).json.nivel, 'livre', 'sem escolha, livre');
+    const { sessao } = await conversar(coord, 'crie o setor Jurídico');
+    const r = await executar(sessao, 'setor.criar', { name: 'Jurídico' });
+    assert.equal(r.status, 'feita', r.texto);
+    assert.equal(cartoes().length, 0, 'nenhum cartão');
+    assert.ok(JSON.stringify((await req(h, 'GET', '/api/sectors', s)).json).includes('Jurídico'));
+  });
+
+  test('no livre, ferramentas saem direto com aviso; computador e o que veio depois de conteúdo de fora voltam ao cartão', async () => {
+    const { sessao, run } = await conversar(coord, 'dê a busca na web ao colega');
+    const ferr = await executar(sessao, 'agente.editar', { id: colega, tools: ['web'] });
+    assert.equal(ferr.status, 'feita', ferr.texto);
+    const aviso = h.db.get<{ n: number }>("SELECT COUNT(*) n FROM audit_events WHERE action = 'gestao.ferramentas'");
+    assert.ok((aviso?.n ?? 0) >= 1, 'fica registrado');
+    const comp = await executar(sessao, 'agente.editar', { id: colega, tools: ['web', 'computador'] });
+    assert.notEqual(comp.status, 'feita', 'computador nunca sai direto');
+    // conteúdo de fora lido nesta execução: volta ao cartão
+    h.conexoes.marcar(h.db.get('SELECT * FROM runs WHERE id = ?', run) as never, { privado: true, motivo: 'teste/email' });
+    const depois = await executar(sessao, 'setor.criar', { name: 'Fiscal' });
+    assert.equal(depois.status, 'aguardando_confirmacao', depois.texto);
+  });
+
+  test('rc.51: o card criado depois de ler conteúdo de fora nasce com o selo "veio de fora"', async () => {
+    const { sessao, run } = await conversar(coord, 'crie um card para o boleto do e-mail');
+    h.conexoes.marcar(h.db.get('SELECT * FROM runs WHERE id = ?', run) as never, { privado: true, motivo: 'gmail/ler' });
+    const r = await executar(sessao, 'tarefa.criar', { title: 'Pagar boleto' });
+    assert.equal(r.status, 'feita', r.texto);
+    const t = h.db.get<{ id: string; de_fora: string | null }>("SELECT id, de_fora FROM tasks WHERE workspace_id = ? ORDER BY number DESC LIMIT 1", s.workspaceId)!;
+    assert.equal(t.de_fora, 'gmail');
+    const quadro = (await req(h, 'GET', `/api/tasks/${t.id}`, s)).json;
+    assert.equal(quadro.task.de_fora, 'gmail');
+  });
+
+  test('o dono muda o nível em Segurança; no restrito volta o cartão', async () => {
+    assert.equal((await req(h, 'PUT', '/api/aprovacoes/nivel', s, { nivel: 'restrito' })).json.nivel, 'restrito');
+    const { sessao } = await conversar(coord, 'crie o setor Contábil');
+    assert.equal((await executar(sessao, 'setor.criar', { name: 'Contábil' })).status, 'aguardando_confirmacao');
+    assert.equal((await req(h, 'PUT', '/api/aprovacoes/nivel', s, { nivel: 'qualquer' })).status, 400);
+  });
+  test('rc.51 §1.2: a execução da rotina mostra o que fez sozinha, com Desfazer onde houver (só de quem pode)', async () => {
+    gravarNivel(h.db, s.workspaceId, 'livre');
+    const { sessao, run } = await conversar(coord);
+    const criado = await executar(sessao, 'tarefa.criar', { title: 'Conferir notas' });
+    assert.equal(criado.status, 'feita', criado.texto);
+    const card = (JSON.parse(criado.texto) as { id: string }).id;
+    const editado = await executar(sessao, 'tarefa.editar', { id: card, title: 'Conferir notas de novembro' });
+    assert.equal(editado.status, 'feita', editado.texto);
+    const rotina = (await req(h, 'POST', '/api/routines', s, { template: 'briefing-diario' })).json.id as string;
+    const rr = `rrn_${'a'.repeat(32)}`;
+    h.db.run(`INSERT INTO routine_runs (id, workspace_id, routine_id, version, trigger, idempotency_key, status, run_id, created_at, started_at, finished_at)
+              VALUES (?, ?, ?, 1, 'schedule', 'k-sozinha', 'succeeded', ?, ?, ?, ?)`, rr, s.workspaceId, rotina, run, new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
+    const ver = async () => (await req(h, 'GET', `/api/routine-runs/${rr}`, s)).json.sozinha as Array<{ texto: string; tipo: string; desfazer: { id: string; estado: string; podeDesfazer: boolean } | null }>;
+    const lista = await ver();
+    assert.deepEqual(lista.map((x) => [x.tipo, x.texto, !!x.desfazer]), [['gestao', 'Criar um card', false], ['gestao', lista[1].texto, true]]);
+    assert.match(lista[1].texto, /^Editar ou mover um card/);
+    assert.equal(lista[1].desfazer!.podeDesfazer, true);
+    assert.equal((await req(h, 'POST', `/api/desfazer/${lista[1].desfazer!.id}`, s)).status, 200);
+    assert.equal(h.db.get<{ title: string }>('SELECT title FROM tasks WHERE id = ?', card)!.title, 'Conferir notas');
+    assert.equal((await ver())[1].desfazer!.estado, 'desfeito');
+    assert.equal((await req(h, 'POST', `/api/desfazer/${lista[1].desfazer!.id}`, s)).status, 404, 'uma vez só');
+  });
+});
+

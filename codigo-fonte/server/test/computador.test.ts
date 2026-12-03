@@ -247,7 +247,7 @@ describe('computador: rotas', () => {
     await req(h, 'PUT', '/api/conexoes/liberar-tudo', s, { on: true });
     const p = doMotor({ acao: 'type', args: { text: 'S3nh@Forte!2026' }, session_id: sessao });
     let e: any; for (let i = 0; i < 100 && !(e = await estado()).pedidos.length; i++) await dorme(10);
-    assert.deepEqual(e.pedidos[0], { id: e.pedidos[0].id, tipo: 'confirmar', recurso: 'computador', agente: e.pedidos[0].agente, resumo: 'digitar uma senha ou chave', protegida: 'segredo' });
+    assert.deepEqual(e.pedidos[0], { id: e.pedidos[0].id, tipo: 'confirmar', recurso: 'computador', agente: e.pedidos[0].agente, resumo: 'digitar uma senha ou chave', protegida: 'segredo', grau: 'senha' });
     assert.ok(!JSON.stringify(e).includes('S3nh@'), 'a tela não mostra a senha');
     await req(h, 'POST', `/api/computador/pedidos/${e.pedidos[0].id}`, s, { escolha: 'recusar' });
     assert.equal((await p).json.code, 'recusou_acao');
@@ -296,6 +296,32 @@ describe('computador: rotas', () => {
     const reg = h.db.all<{ action: string }>("SELECT action FROM audit_events WHERE action IN ('computador.assumiu', 'computador.concedeu')").map((x) => x.action);
     assert.ok(reg.includes('computador.assumiu') && reg.includes('computador.concedeu'));
     d.ws.close();
+  });
+
+  test('rc.50 (item 9): com a pessoa no controle o agente espera (não desiste); Devolver com instrução, cinco vezes seguidas', async () => {
+    const { sessao } = await conversa();
+    const d = await ligarDesk(porta, { cookie: s.cookie, origin: ORIGIN }) as Desk;
+    await ate(() => d.msgs.some((m) => m.t === 'ola'));
+    await req(h, 'PUT', '/api/computador/modo', s, { modo: 'total' });
+    for (let i = 1; i <= 5; i++) {
+      await req(h, 'POST', '/api/computador/controle', s, { pessoa: true });
+      const esperando = doMotor({ acao: 'click', args: { coordinate: [3, 4] }, session_id: sessao });
+      await dorme(100);
+      assert.equal((await req(h, 'POST', '/api/computador/controle', s, { pessoa: false, instrucao: `passo ${i}: agora salve o arquivo` })).status, 200);
+      const r = (await esperando).json;
+      assert.equal(r.code, 'devolvido', `volta ${i}: ${JSON.stringify(r)}`);
+      assert.match(r.error, new RegExp(`passo ${i}: agora salve o arquivo`));
+    }
+    d.ws.close();
+  });
+
+  test('rc.50 (item 9): abrir um programa pelo nome falado (Bloco de Notas → notepad no Windows)', async () => {
+    const { programaNoSistema } = await import('../src/services/computador.ts');
+    assert.equal(programaNoSistema('Bloco de Notas', 'windows'), 'notepad');
+    assert.equal(programaNoSistema('bloco de notas', 'linux'), 'gnome-text-editor');
+    assert.equal(programaNoSistema('Calculadora', 'macos'), 'Calculator');
+    assert.equal(programaNoSistema('notepad.exe', 'windows'), 'notepad');
+    assert.equal(programaNoSistema('gimp', 'linux'), 'gimp', 'nome que não está na lista vai como veio');
   });
 
   test('quem administra bloqueia para o workspace; quem não administra não bloqueia', async () => {

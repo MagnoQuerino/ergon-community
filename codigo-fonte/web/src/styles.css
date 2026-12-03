@@ -50,6 +50,7 @@
   --navy-bg: var(--inversa); --navy-2-bg: var(--inversa-2);
   --ok: var(--sucesso-texto); --ok-bg: var(--sucesso-suave); --warn: var(--atencao-texto); --warn-bg: var(--atencao-suave); --err: var(--perigo-texto); --err-bg: var(--perigo-suave);
   --cb-line: rgba(255, 255, 255, .55);
+  --tema-tamanho: 15px; --tema-densidade: 1; --tema-largura: 1280px; /* o tema da plataforma muda (rc.51) */
   --radius: 10px; --shadow: 0 1px 2px rgba(29, 42, 51, .06), 0 4px 14px rgba(29, 42, 51, .06);
   --font: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
@@ -62,7 +63,7 @@ html[data-escrita="devanagari"] { --font: "Segoe UI", system-ui, -apple-system, 
 html[data-escrita="devanagari"] body { line-height: 1.6; }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); }
+body { background: var(--bg); color: var(--ink); font: var(--tema-tamanho, 15px)/1.5 var(--font); }
 /* Rolagem no estilo do Ergon: barra fina nas cores da casa (nada da barra padrão do sistema); o elástico do fim é o
    lib/elastic.ts */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--navy) 24%, transparent) transparent; }
@@ -162,7 +163,7 @@ button.chip { cursor: pointer; }
 .main { grid-area: main; min-height: 0; overflow: auto; position: relative; }
 
 /* páginas */
-.page { padding: 18px 22px 40px; max-width: 1280px; }
+.page { padding: calc(18px * var(--tema-densidade, 1)) calc(22px * var(--tema-densidade, 1)) 40px; max-width: var(--tema-largura, 1280px); }
 .page__head h2 { margin: 0 0 4px; font-size: 22px; }
 .page__head { margin-bottom: 14px; }
 .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
@@ -318,6 +319,9 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--navy); }
 .work .row { gap: 8px; margin: 6px 0; }
 .work__result { margin-top: 8px; font-size: 13px; }
 .work__result p { margin: 4px 0; }
+.rt-sozinha ul { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.rt-sozinha li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.rt-sozinha__desfeito { text-decoration: line-through; color: var(--muted); }
 .rt-checks { margin: 8px 0; font-size: 13px; }
 .rt-checks p { margin: 4px 0; }
 .crit { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 3px; font-size: 12.5px; }
@@ -664,6 +668,17 @@ ul.plain { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; gap:
 .rt-item__last { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; font-size: 13px; }
 .rt-empty { text-align: center; padding: 26px; }
 .rt-versions { list-style: none; padding: 0; margin: 0; font-size: 13px; display: grid; gap: 4px; }
+/* rc.50: os ajustes da rotina em lista (cada um até 4.000 caracteres) */
+.nivel-aprov { display: grid; gap: 8px; }
+.nivel-aprov__op { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.nivel-aprov__op.is-on { border-color: var(--marca-borda-forte); background: var(--marca-suave-2); }
+.nivel-aprov__op > span { display: grid; gap: 2px; }
+.nivel-aprov__op input { margin-top: 3px; }
+.rt-ajustes { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 12px; margin: 0; display: grid; gap: 10px; }
+.rt-ajustes legend { padding: 0 4px; font-size: 13px; color: var(--muted); }
+.rt-ajuste { display: grid; gap: 4px; }
+.rt-ajuste textarea { width: 100%; resize: vertical; }
+.rt-ajuste__pe { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .rt-versions li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .rt-runs { display: grid; gap: 6px; margin-top: 8px; }
 .rt-run { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
@@ -697,6 +712,8 @@ ul.plain { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; gap:
    (letra fixa, rolagem, no máximo umas 12 linhas) */
 .aprov { display: block; min-width: 0; white-space: normal; }
 .aprov__risco { margin-right: 6px; vertical-align: 1px; }
+.aprov__liberar { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.aprov__liberar select { font: inherit; font-size: 13px; min-height: 32px; border: 1px solid var(--borda-campo); border-radius: 8px; background: var(--campo); color: var(--ink); padding: 2px 6px; }
 .aprov__detalhes { margin-top: 6px; }
 .aprov__detalhes > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); width: fit-content; }
 .aprov__detalhes[open] > summary { color: var(--ink); margin-bottom: 4px; }
@@ -4051,3 +4068,119 @@ details.sinc__rec summary { display: inline-flex; align-items: center; gap: 6px;
 @media (max-width: 560px) { .subabas { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } }
 /* celular: as abas de Configurações numa faixa só, que corre de lado (no lugar de quatro linhas de abas) */
 @media (max-width: 600px) { .cfg-abas { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } .cfg-abas > .tab { flex: none; } }
+
+/* rc.50 (item 13): o cartão de aprovação com modelo fixo (components/CartaoModelo.tsx). A cor vem da família do tipo */
+.cmod--info { --cm-s: var(--info-suave); --cm-t: var(--info-texto); --cm-b: var(--info-borda); }
+.cmod--agua { --cm-s: var(--agua-suave); --cm-t: var(--agua-texto); --cm-b: var(--agua-borda); }
+.cmod--sucesso { --cm-s: var(--sucesso-suave); --cm-t: var(--sucesso-texto); --cm-b: var(--sucesso-borda); }
+.cmod--marca { --cm-s: var(--marca-suave); --cm-t: var(--marca-texto); --cm-b: var(--marca-borda); }
+.cmod--dourado { --cm-s: var(--dourado-suave); --cm-t: var(--dourado-texto); --cm-b: var(--dourado-borda); }
+.cmod--urgente { --cm-s: var(--urgente-suave); --cm-t: var(--urgente-texto); --cm-b: var(--urgente-borda); }
+.cmod--neutro { --cm-s: var(--neutro-suave); --cm-t: var(--neutro-texto); --cm-b: var(--neutro-borda); }
+.cmod--atencao { --cm-s: var(--atencao-suave); --cm-t: var(--atencao-texto); --cm-b: var(--atencao-borda); }
+.cmod--perigo { --cm-s: var(--perigo-suave); --cm-t: var(--perigo-texto); --cm-b: var(--perigo-borda); }
+
+.cmod { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--cm-t); border-radius: 14px; padding: 12px 14px; display: grid; gap: 10px; max-width: 640px; }
+.cmod__cab { display: flex; gap: 12px; align-items: flex-start; }
+.cmod__selo { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--cm-s); color: var(--cm-t); border: 1px solid var(--cm-b); }
+.cmod--decidido .cmod__selo { width: 32px; height: 32px; border-radius: 9px; }
+.cmod__txt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.cmod__tipo { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--cm-t); }
+.cmod__titulo { font-size: 16px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.cmod--decidido .cmod__titulo { font-size: 14.5px; font-weight: 600; }
+.cmod__meta { font-size: 12.5px; color: var(--muted); }
+.cmod__topicos { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; line-height: 1.4; }
+.cmod__topicos li::marker { color: var(--cm-t); }
+.cmod__selos { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmod__s { font-size: 12.5px; font-weight: 600; }
+.cmod__s--ok { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+.cmod__s--info { background: var(--info-suave); color: var(--info-texto); border-color: var(--info-borda); }
+.cmod__s--aviso { background: var(--atencao-suave); color: var(--atencao-texto); border-color: var(--atencao-borda); }
+.cmod__s--perigo { background: var(--perigo-suave); color: var(--perigo-texto); border-color: var(--perigo-borda); }
+.cmod__det summary { cursor: pointer; font-size: 13px; color: var(--teal); width: fit-content; }
+.cmod__det-corpo { margin-top: 8px; font-size: 13.5px; }
+.cmod__texto { white-space: pre-wrap; margin: 0; overflow-wrap: anywhere; }
+.cmod__espera { margin: 0; font-size: 13.5px; color: var(--muted); }
+.cmod__pedir { justify-self: start; }
+/* rc.50 (item 14): a trilha do fluxo de aprovação */
+.fluxo { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--neutro-suave); border: 1px solid var(--neutro-borda); font-size: 13.5px; }
+.fluxo__cab { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.fluxo__origem { font-size: 12px; font-weight: 600; color: var(--neutro-texto); }
+.fluxo__etapas { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fluxo__etapa { display: flex; gap: 4px; padding: 2px; border-radius: 999px; }
+.fluxo__etapa + .fluxo__etapa::before { content: '→'; color: var(--muted); padding: 0 2px 0 0; align-self: center; }
+.fluxo__etapa--atual { outline: 2px solid var(--info-borda); }
+.fluxo__rosto { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.fluxo__rosto--ok { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+.fluxo__rosto--nao { background: var(--perigo-suave); color: var(--perigo-texto); border-color: var(--perigo-borda); }
+.fluxo__coment, .fluxo__ciente { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.fluxo-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.fluxo-form__pessoas { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fluxo-form__pessoas legend, .fluxo-form__logica span { font-size: 13px; font-weight: 600; }
+.fluxo-form__pessoa { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.fluxo-form__logica { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fluxo-form__logica input[type='number'] { width: 64px; }
+.fluxo-form__acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* rc.50 (itens 4 e 7): a marca do comando na mensagem, o veredito e os campos novos do painel de comandos */
+.cmd-marca { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+.cmd-ver { font-size: 12px; font-weight: 600; }
+.cmd-ver--ok { background: var(--sucesso-suave); color: var(--sucesso-texto); border-color: var(--sucesso-borda); }
+.cmd-ver--aviso { background: var(--atencao-suave); color: var(--atencao-texto); border-color: var(--atencao-borda); }
+.cmd-ver--perigo { background: var(--perigo-suave); color: var(--perigo-texto); border-color: var(--perigo-borda); }
+.cmd-bar__mais { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cmd-exec { display: grid; gap: 4px; }
+.cmd-exec__lista { list-style: none; margin: 0; padding: 4px 0; display: grid; gap: 2px; max-height: 220px; overflow-y: auto; }
+.cmd-exec__atual { display: flex; gap: 8px; align-items: baseline; }
+.cmd-bar__parecer { margin-top: 4px; }
+.cmd-bar__parecer-txt { white-space: pre-wrap; margin: 6px 0; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.conta__papel { display: grid; gap: 4px; margin: 8px 0; }
+
+/* rc.50 (item 8): atalhos (Configurações › Atalhos), a folha (?) e a linha do desfazer */
+.atalhos__topo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+.atalhos__topo .input { flex: 1 1 200px; }
+.atalhos__grupo h4 { margin: 12px 0 4px; }
+.atalhos__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.atalhos__item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line-suave); }
+.atalhos__acoes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.atalhos__item > p { grid-column: 1 / -1; margin: 0; }
+.atalhos__pe { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.atalhos__importado { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
+kbd { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 3px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--panel); color: var(--ink); white-space: nowrap; }
+.folha-atalhos__fundo { position: fixed; inset: 0; background: var(--veu); display: grid; place-items: center; z-index: 90; padding: 16px; }
+.folha-atalhos { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 16px; width: min(720px, 100%); max-height: 85vh; overflow-y: auto; display: grid; gap: 10px; }
+.folha-atalhos__cab { display: flex; justify-content: space-between; align-items: center; }
+.folha-atalhos__corpo { columns: 2 260px; column-gap: 24px; }
+.folha-atalhos__corpo > div { break-inside: avoid; margin-bottom: 10px; }
+.folha-atalhos__corpo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.folha-atalhos__corpo li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.desfeito { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 95; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--panel); font-size: 14px; max-width: calc(100vw - 32px); }
+.desfeito .linkish { color: inherit; text-decoration: underline; }
+
+/* rc.50 (item 9): a instrução ao devolver o navegador */
+.navv__instrucao { flex: 1 1 180px; min-width: 0; font-size: 13.5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+
+/* rc.51 (simbiose): Conexões › Pontes */
+.ponte-codigo { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; max-width: 420px; }
+.ponte-codigo__valor kbd { font-size: 24px; letter-spacing: .12em; padding: 6px 12px; }
+.ponte-lista { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.ponte-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
+.ponte-item__cab { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.ponte-escopos { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ponte-token { overflow-wrap: anywhere; font-size: 12.5px; }
+/* rc.51 (simbiose §3): Ajuda › Esta instalação — o selo da build e o modo limpo */
+.integridade { display: grid; gap: 18px; }
+.integridade__bloco ul { margin: 4px 0 8px; padding-left: 20px; }
+.selo-build { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; margin: 4px 0; }
+.selo-build--oficial { color: var(--ok); background: var(--ok-bg); }
+.selo-build--modificada { color: var(--warn); background: var(--warn-bg); }
+.selo-build--sem_verificacao { color: var(--ink); border: 1px solid var(--line); }
+/* rc.51 (simbiose, onda 2): ajustes de cada ponte e o freio */
+.ponte-ajustes { margin: 6px 0; }
+.ponte-ajustes > summary { cursor: pointer; }
+.ponte-sem-pin { display: grid; gap: 6px; max-width: 420px; margin: 6px 0; }
+.ponte-webhooks { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
+.ponte-freio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.freio h4 { margin: 14px 0 4px; }
+.ponte-num { width: 6em; }
+.loja-pontes { display: grid; gap: 8px; }

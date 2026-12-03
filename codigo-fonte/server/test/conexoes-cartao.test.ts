@@ -102,12 +102,12 @@ const executar = (sessao: string, acao: string, parametros: Record<string, unkno
 const cartoes = () => h.db.all<{ id: string; summary: string; status: string; result: string | null }>("SELECT id, summary, status, result FROM agent_proposals WHERE kind = 'conexao' ORDER BY created_at");
 const decidir = (id: string, decision: 'apply' | 'reject') => req(h, 'POST', `/api/proposals/${id}`, s, { decision });
 /** Um cartão pedido por uma rotina na conversa: o pedido não partiu da pessoa. */
-async function cartaoDeRotina(titulo: string, extra: Record<string, unknown> = {}): Promise<{ id: string; conv: string; sessao: string }> {
+async function cartaoDeRotina(titulo: string, extra: Record<string, unknown> = {}): Promise<{ id: string; conv: string; sessao: string; run: string }> {
   const { sessao, run, conv } = await conversar('qualquer coisa');
   h.db.run("UPDATE runs SET idempotency_key = ? WHERE id = ?", `routine-${crypto.randomUUID()}`, run);
   const r = (await executar(sessao, 'tarefa.criar', { titulo, quadro: 'Vendas', ...extra })).json;
   assert.equal(r.status, 'aguardando_confirmacao');
-  return { id: cartoes().at(-1)!.id, conv, sessao };
+  return { id: cartoes().at(-1)!.id, conv, sessao, run };
 }
 
 describe('cartão de confirmação: o card da fila recebe a decisão', () => {
@@ -273,6 +273,8 @@ describe('cartão de confirmação: o que a pessoa vê e o que o clique confere'
     assert.match(sum, /Concluir a tarefa "Revisar" em Vendas$/, 'o pedido como o agente fez, não os ids');
     assert.doesNotMatch(sum, /"t1"|em p1/);
     assert.deepEqual(JSON.parse(h.db.get<{ args: string }>('SELECT args FROM conexao_acoes')!.args), { quadro: 'p1', tarefa: 't1' }, 'o clique vai pelos ids');
+    // rc.50: o turno termina esperando a pessoa; a decisão que chega depois vira a continuação
+    await terminar(run, 'Pedi a confirmação da pessoa; quando ela decidir, sigo.');
     const r = (await decidir(cartoes()[0].id, 'apply')).json;
     assert.equal(r.status, 'applied'); assert.equal(calls.length, 1);
     assert.equal(r.result, 'Feito — Quadro: Vendas · Tarefa: Revisar contrato');
@@ -280,11 +282,15 @@ describe('cartão de confirmação: o que a pessoa vê e o que o clique confere'
     const cont = h.db.get<{ input: string }>("SELECT input FROM runs WHERE idempotency_key LIKE 'conexao-%'")!;
     assert.match(cont.input, /Tarefa de id t1 concluída no quadro de id p1/, 'o agente recebe o texto com os ids');
     // sem dizer o quadro (a conta tem um só): o cartão também não ganha o id dele
-    assert.equal((await executar(sessao, 'tarefa.mover', { tarefa: 'Revisar', coluna: 'fazen' })).json.status, 'aguardando_confirmacao');
+    // (o turno de antes terminou; o pedido seguinte vem de outro trabalho em andamento)
+    const outra = await conversar('mova a revisão');
+    h.db.run("UPDATE runs SET idempotency_key = ? WHERE id = ?", `routine-${crypto.randomUUID()}`, outra.run);
+    assert.equal((await executar(outra.sessao, 'tarefa.mover', { tarefa: 'Revisar', coluna: 'fazen' })).json.status, 'aguardando_confirmacao');
     assert.match(cartoes()[1].summary, /\nMover a tarefa "Revisar" para "fazen"$/);
     assert.match(cartoes()[1].summary, /Coluna de destino: Fazendo/);
     // criar não fixa alvo: o resultado é o do serviço, sem o "(id: ...)"
     const criar = await cartaoDeRotina('Nova do cartão');
+    await terminar(criar.run, 'Pedi a confirmação.');
     const c = (await decidir(criar.id, 'apply')).json;
     assert.equal(c.status, 'applied');
     assert.match(c.result, /^Tarefa criada em Vendas: título "Nova do cartão"/); assert.doesNotMatch(c.result, /\bid\b/);
@@ -311,8 +317,9 @@ describe('cartão de confirmação: a continuação', () => {
   test('a continuação herda a origem da ação: pedido da pessoa segue como dela, o da rotina segue de fora', async () => {
     // a pessoa quis confirmar esta ação: o cartão vem do pedido dela
     await req(h, 'PUT', '/api/conexoes/asana/permissoes', s, { permissoes: { tipos: {}, acoes: { 'tarefa.criar': 'confirmar' } } });
-    const { sessao, conv } = await conversar('cria no Asana e depois conclui');
+    const { sessao, conv, run } = await conversar('cria no Asana e depois conclui');
     assert.equal((await executar(sessao, 'tarefa.criar', { titulo: 'Dela', quadro: 'Vendas' })).json.status, 'aguardando_confirmacao');
+    await terminar(run, 'Pedi a confirmação da pessoa.');
     assert.equal((await decidir(cartoes()[0].id, 'apply')).json.status, 'applied');
     const cont = h.db.get<any>("SELECT * FROM runs WHERE conversation_id = ? AND idempotency_key LIKE 'conexao-%'", conv);
     assert.ok(cont, 'o agente continua');
@@ -320,13 +327,37 @@ describe('cartão de confirmação: a continuação', () => {
     assert.equal(h.db.get<{ status: string }>('SELECT status FROM conexao_acoes WHERE id = ?', cont.idempotency_key.slice('conexao-'.length))!.status, 'feita', 'a linha da ação fica, com o resultado');
     await req(h, 'PUT', '/api/conexoes/asana/permissoes', s, { permissoes: { tipos: {}, acoes: {} } });
     const rot = await cartaoDeRotina('Da rotina');
+    await terminar(rot.run, 'Pedi a confirmação.');
     await decidir(rot.id, 'apply');
     const cont2 = h.db.get<any>("SELECT * FROM runs WHERE conversation_id = ? AND idempotency_key LIKE 'conexao-%'", rot.conv);
     assert.equal(h.conexoes.origem(cont2), 'fora');
   });
 
+  test('rc.50: uma decisão, uma retomada — o turno que ainda anda busca o resultado e nenhuma continuação sai', async () => {
+    const { sessao, conv, run } = await conversar('cria no Asana');
+    await req(h, 'PUT', '/api/conexoes/asana/permissoes', s, { permissoes: { tipos: {}, acoes: { 'tarefa.criar': 'confirmar' } } });
+    assert.equal((await executar(sessao, 'tarefa.criar', { titulo: 'Uma vez', quadro: 'Vendas' })).json.status, 'aguardando_confirmacao');
+    const k = cartoes().at(-1)!;
+    assert.equal((await decidir(k.id, 'apply')).json.status, 'applied');
+    const conts = () => h.db.all("SELECT id FROM runs WHERE conversation_id = ? AND idempotency_key LIKE 'conexao-%'", conv).length;
+    assert.equal(conts(), 0, 'o turno ainda anda: a entrega fica pendente');
+    // a ferramenta busca o resultado (o portão soltou): o turno leva a decisão
+    const r = (await ponte({ op: 'cartao', session_id: sessao, cartao: k.id })).json;
+    assert.equal(r.status, 'feita'); assert.match(r.texto, /A pessoa confirmou e foi feito/);
+    await terminar(run, 'Feito: a tarefa foi criada.');
+    assert.equal(conts(), 0, 'nenhuma continuação: uma resposta só');
+    // e o contrário: a decisão que o turno não buscou vira a continuação quando ele termina (uma só)
+    const b = await conversar('cria outra');
+    assert.equal((await executar(b.sessao, 'tarefa.criar', { titulo: 'Outra', quadro: 'Vendas' })).json.status, 'aguardando_confirmacao');
+    await decidir(cartoes().at(-1)!.id, 'apply');
+    await terminar(b.run, 'Pedi a confirmação.');
+    assert.equal(h.db.all("SELECT id FROM runs WHERE conversation_id = ? AND idempotency_key LIKE 'conexao-%'", b.conv).length, 1);
+    await req(h, 'PUT', '/api/conexoes/asana/permissoes', s, { permissoes: { tipos: {}, acoes: {} } });
+  });
+
   test('sem como continuar agora (limite do dia): a ação valeu, o cartão fecha e a conversa recebe o aviso', async () => {
-    const { id, conv } = await cartaoDeRotina('No limite');
+    const { id, conv, run } = await cartaoDeRotina('No limite');
+    await terminar(run, 'Pedi a confirmação.');
     h.cfg.dailyRunLimit = 1;
     const r = await decidir(id, 'apply');
     assert.equal(r.status, 200); assert.equal(r.json.status, 'applied'); assert.equal(calls.length, 1);

@@ -1,10 +1,13 @@
 import { AceiteDpdp } from './components/AvisoDpdp.tsx';
 import { AceiteDosTermos } from './components/TermosDeUso.tsx';
 import { AvisoDevolvido } from './components/AvisoDevolvido.tsx';
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { api, setCsrf, setGuard } from './lib/api.ts';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { ACOES, mapaDe, ouvirAtalhos, PREF_PADRAO, registrarAtalho } from './lib/atalhos.ts';
+import { FolhaDeAtalhos } from './views/AtalhosPanel.tsx';
+import { api, errMsg, setCsrf, setGuard } from './lib/api.ts';
 import { startActivity } from './lib/activity.ts';
 import { THEME_ICON, THEME_NEXT, rotuloDoTema, setThemeMode, useTheme } from './lib/theme.ts';
+import { ligarTemaDaPlataforma } from './lib/tema-plataforma.ts';
 import { fmtCompacto, fmtDataHora, fmtHora, fmtMoeda, fmtNumero, tn, useIdioma, useT } from './i18n/index.ts';
 import { clearResourceCache, prefetchResources, startLive, useLiveStatus, useResource } from './lib/live.ts';
 import type { AppState, AuthState, Me, Usage, VersionInfo, View } from './lib/types.ts';
@@ -131,6 +134,9 @@ export function App() {
     return () => setGuard(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // rc.51: o tema da plataforma (da empresa ou da pessoa) entra depois da entrada
+  useEffect(() => { if (auth.state === 'in') ligarTemaDaPlataforma(); }, [auth.state]);
+
   // tela trancada não guarda os dados das telas na memória da interface
   useEffect(() => { if (locked) clearResourceCache(); }, [locked]);
   const logout = async () => {
@@ -251,14 +257,30 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
   const nav = comGovernanca(gov);
   // busca rápida: Ctrl+K (Cmd+K no Mac) de qualquer lugar, ou a lupa do cabeçalho
   const [palette, setPalette] = useState(false);
+  // rc.50 (item 8): os atalhos (lib/atalhos.ts): um ouvinte só; as ações globais ficam em acoesRef (preenchido abaixo)
+  const prefsAtalhos = usePrefs().atalhos;
+  const mapaAtalhos = useRef(mapaDe(prefsAtalhos ?? PREF_PADRAO));
+  mapaAtalhos.current = useMemo(() => mapaDe(prefsAtalhos ?? PREF_PADRAO), [prefsAtalhos]);
+  const acoesRef = useRef<Record<string, () => void>>({});
+  const [folha, setFolha] = useState(false);
   useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((v) => !v); }
-    };
-    addEventListener('keydown', on);
-    return () => removeEventListener('keydown', on);
+    const tira = ACOES.filter((a) => a.escopo === 'global').map((a) => registrarAtalho(a.id, () => acoesRef.current[a.id]?.()));
+    const para = ouvirAtalhos(() => mapaAtalhos.current);
+    return () => { para(); tira.forEach((f) => f()); };
   }, []);
+  // voltar e avançar entre as áreas (Alt+← e Alt+→, e os botões laterais do mouse)
+  const historico = useRef<{ pilha: View[]; i: number; andando: boolean }>({ pilha: [], i: -1, andando: false });
   const [selected, setSelected] = useState<string | null>(null);
+  // rc.50 (item 8): Ctrl+Z fora de um campo desfaz a última ação do Ergon (services/desfazer.ts); a linha diz o que voltou
+  const [desfeito, setDesfeito] = useState<{ texto: string; sentido: 'desfazer' | 'refazer'; mudou: boolean } | null>(null);
+  useEffect(() => { if (!desfeito) return; const x = setTimeout(() => setDesfeito(null), 7000); return () => clearTimeout(x); }, [desfeito]);
+  const desfazer = async (sentido: 'desfazer' | 'refazer') => {
+    try {
+      const r = await api.post<{ nada?: boolean; tipo?: 'tarefa' | 'rotina'; nome?: string }>(`/api/${sentido}`);
+      setDesfeito({ sentido, mudou: !r.nada, texto: r.nada ? t(sentido === 'desfazer' ? 'geral.desfazer.nada' : 'geral.desfazer.nadaRefazer')
+        : t(sentido === 'desfazer' ? 'geral.desfazer.feito' : 'geral.desfazer.refeito', { alvo: r.nome ?? '' }) });
+    } catch (e) { setDesfeito({ sentido, mudou: false, texto: errMsg(e) }); }
+  };
   // card aberto por cima de qualquer tela (de "aguardando você", de uma conversa) e o diálogo das conversas
   const [card, setCard] = useState<string | null>(null);
   // de onde o card abriu: de "Aguardando você", a lista fica embaixo (escondida) e o card ganha "Voltar" — uma pilha
@@ -285,6 +307,17 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
     return () => removeEventListener('hashchange', onHash);
   }, []);
   useEffect(() => { if (location.hash.slice(1).split('?')[0] !== view) history.replaceState(null, '', `#${view}`); }, [view]);
+  useEffect(() => {
+    const h = historico.current;
+    if (h.andando) { h.andando = false; return; }
+    if (h.pilha[h.i] === view) return;
+    h.pilha = [...h.pilha.slice(0, h.i + 1), view].slice(-50); h.i = h.pilha.length - 1;
+  }, [view]);
+  useEffect(() => {
+    const on = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); acoesRef.current['nav.voltar']?.(); } else if (e.button === 4) { e.preventDefault(); acoesRef.current['nav.avancar']?.(); } };
+    addEventListener('mouseup', on);
+    return () => removeEventListener('mouseup', on);
+  }, []);
   // a janela mais aberta (a do Coordenador: "Pedir a…") já com o perfil buscado por baixo
   const coordId = st.data?.team.coordinator?.id ?? null;
   useEffect(() => { if (coordId) prefetchResources([`/api/agents/${coordId}`, `/api/team/agents/${coordId}`]); }, [coordId]);
@@ -317,6 +350,19 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
   ];
   // trocar de área limpa o endereço antes (o card aberto numa área não reabre na outra: o painel não fecha mais antes do clique)
   const go = (v: View) => { setFocus(false); setCard(null); if (location.hash.slice(1) !== v) history.replaceState(null, '', `#${v}`); setView(v); };
+  const andar = (d: -1 | 1) => { const h = historico.current; const i = h.i + d; if (i < 0 || i >= h.pilha.length) return; h.i = i; h.andando = true; go(h.pilha[i]); };
+  // as ações globais dos atalhos (o ouvinte chama pelo id)
+  acoesRef.current = {
+    'nav.voltar': () => andar(-1), 'nav.avancar': () => andar(1),
+    'nav.cidade': () => go('ambiente'), 'nav.tarefas': () => go('tarefas'), 'nav.fluxos': () => go('equipe'), 'nav.rotinas': () => go('rotinas'),
+    'nav.documentos': () => go('documentos'), 'nav.conexoes': () => go('conexoes'), 'nav.agentes': () => go('agentes'), 'nav.configuracoes': () => go('configuracao'),
+    'nav.ajuda': () => go('ajuda'), 'nav.aguardando': () => { setCard(null); setDecisions(true); }, 'nav.folha': () => setFolha((v) => !v),
+    'paleta': () => setPalette((v) => !v),
+    'conversa.coordenador': () => { if (coordinator) openAgent(coordinator.id); },
+    'tela.foco': () => setFocus((v) => !v), 'tela.recolher': () => setNavCompact((v) => !v),
+    'tela.tema': () => setThemeMode(theme.theme === 'noite' ? 'dia' : 'noite'),
+    'desfazer': () => void desfazer('desfazer'), 'refazer': () => void desfazer('refazer'),
+  };
   // a busca leva a um card (quadro certo, card aberto no endereço), a uma rotina ou a um recente
   const goHash = (href: string) => { setFocus(false); location.hash = href; };
   // o quadro do recente (Fluxos da equipe ou Tarefas) a busca tira do endereço, no idioma da hora
@@ -526,6 +572,13 @@ function Shell({ me, onLogout, onIdle, onMeChanged, onOverlay }: { me: Me; onLog
         )} />
       )}
       <Suspense fallback={null}>
+      {desfeito && (
+        <div className="desfeito" role="status">
+          <span>{desfeito.texto}</span>
+          {desfeito.mudou && <button type="button" className="linkish" onClick={() => void desfazer(desfeito.sentido === 'desfazer' ? 'refazer' : 'desfazer')}>{t(desfeito.sentido === 'desfazer' ? 'geral.desfazer.refazer' : 'geral.desfazer.desfazer')}</button>}
+        </div>
+      )}
+      {folha && <FolhaDeAtalhos onClose={() => setFolha(false)} onConfigurar={() => { setFolha(false); goHash('#configuracao?atalhos'); }} />}
       {palette && (
         <CommandPalette base={paletteBase} onAgent={(a) => openAgent(a.id, 'conversa', null, null, a)} onCard={openCard} onRoutine={openRoutine} onRecent={openRecent} onClose={() => setPalette(false)} />
       )}

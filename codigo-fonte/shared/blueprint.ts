@@ -93,12 +93,27 @@ const jsonValue = (depth: number): Check => (v, p, e) => {
   for (const k of ks.slice(0, 40)) { if (!/^[a-zA-Z][a-zA-Z0-9_.-]{0,39}$/.test(k)) e.push(`${p}.${k}: nome de campo inválido`); else jsonValue(depth - 1)((v as Record<string, unknown>)[k], `${p}.${k}`, e); }
 };
 /** Os campos da configuração de uma rotina que viajam (routine-catalog.ts RoutineConfig, menos as contas deste aparelho). */
-const ROUTINE_CONFIG_KEYS = ['agent', 'support', 'sources', 'condition', 'instruction', 'extra', 'deliver', 'windowHours', 'staleDays', 'horizonDays', 'maxPerDay', 'params'];
+// rc.50: os ajustes em lista (server/src/services/rotina-ajustes.ts) viajam também; o teto da configuração subiu junto
+// (cada ajuste até 4.000 caracteres e a soma sem teto de produto: o limite aqui é só o do pacote da sincronia)
+const ROUTINE_CONFIG_KEYS = ['agent', 'support', 'sources', 'condition', 'instruction', 'extra', 'ajustes', 'deliver', 'windowHours', 'staleDays', 'horizonDays', 'maxPerDay', 'params'];
+const AJUSTE_MAX = 4000;
 const routineConfig: Check = (v, p, e) => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return void e.push(`${p}: objeto esperado`);
   for (const k of Object.keys(v)) if (!ROUTINE_CONFIG_KEYS.includes(k)) e.push(`${p}.${k}: campo não permitido`);
-  if (JSON.stringify(v).length > 20_000) e.push(`${p}: configuração grande demais`);
-  jsonValue(4)(v, p, e);
+  if (JSON.stringify(v).length > 600_000) e.push(`${p}: configuração grande demais`);
+  const aj = (v as { ajustes?: unknown }).ajustes;
+  if (aj !== undefined) {
+    if (!Array.isArray(aj) || aj.length > 200) e.push(`${p}.ajustes: lista de até 200 ajustes`);
+    else aj.forEach((x, i) => {
+      const a = x as { id?: unknown; texto?: unknown; em?: unknown };
+      if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !/^aj_[a-z0-9]{1,40}$/.test(a.id) || typeof a.texto !== 'string' || a.texto.length > AJUSTE_MAX || (a.em !== undefined && typeof a.em !== 'string'))
+        e.push(`${p}.ajustes[${i}]: ajuste inválido`);
+    });
+  }
+  // o texto ao modelo (montado da lista) passa dos 4.000 da regra geral: confere à parte
+  const { ajustes: _a, extra, ...resto } = v as Record<string, unknown>;
+  if (extra !== undefined && typeof extra !== 'string') e.push(`${p}.extra: texto esperado`);
+  jsonValue(4)(resto, p, e);
 };
 const REF = /^[a-z]{3}_[A-Za-z0-9_-]{6,60}$/;
 const SYNC_SCHEMA = obj({

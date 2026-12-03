@@ -3,6 +3,8 @@
  * a conexão está ligada e autorizada, aplica a regra (regra.ts), registra, evita repetir e guarda o que espera confirmação.
  * Credenciais nunca saem daqui; o motor recebe só o resultado.
  */
+import { NOME_DO_GRAU, type Grau } from '../../../../shared/grau.ts';
+import { efeitoDaPonte, lerNivel, type Nivel, type NivelDaPonte } from '../nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../../db/db.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../../lib/util.ts';
@@ -127,7 +129,11 @@ export class Conexoes {
    * Pedido que veio de um canal externo (WhatsApp, Telegram, Discord, Teams: canais/externo.ts, decisaoDaAcao): leitura
    * segue a regra; escrita sempre confirma (acima de "Liberar tudo" e das regras); papel de leitura não escreve.
    */
-  canalExterno: ((conversationId: string | null, risco: Risco) => 'recusar' | 'confirmar' | null) | null = null;
+  canalExterno: ((conversationId: string | null, risco: Risco, nivel?: Nivel) => 'recusar' | 'confirmar' | null) | null = null;
+  /** rc.50 (item 14): a empresa exige fluxo de aprovação para este tipo de ação: nem o Livre, nem "liberar tudo", nem a regra pessoal pulam o cartão */
+  exigeFluxo: ((ws: string, risco: Risco, conversationId: string | null, grau: Grau | null) => boolean) | null = null;
+  /** rc.51 (simbiose): a ponte de onde veio o pedido (a conversa dela), para o nível da ponte (nivel-aprovacoes.ts) */
+  ponteDaConversa: ((conversationId: string | null) => { nivel: NivelDaPonte; grau_maximo: 'pin' | 'sem_pin' } | null) | null = null;
   /** a trava das Salas (services/salas): numa execução de sala, as conexões daqui são de quem pediu, ou cedidas a ele */
   salaGuarda: ((run: RunRow, risco: Risco, conexao: string, acao: string) => { recusar: string } | { seguir: true } | null) | null = null;
   constructor(d: ConexoesDeps) {
@@ -244,7 +250,10 @@ export class Conexoes {
     if (fundo > 8 || r.juntas?.length) return 'fora';
     const k = r.idempotency_key;
     // continuação depois do cartão: herda a origem da ação confirmada
-    if (k.startsWith('conexao-')) return this.db.get<{ origem: Origem }>('SELECT origem FROM conexao_acoes WHERE id = ?', k.slice('conexao-'.length))?.origem === 'pessoa' ? 'pessoa' : 'fora';
+    if (k.startsWith('conexao-')) { const o = this.db.get<{ origem: Origem }>('SELECT origem FROM conexao_acoes WHERE id = ?', k.slice('conexao-'.length))?.origem; return o === 'pessoa' || o === 'rotina' ? o : 'fora'; }
+    // rc.51 (Livre ampliado): a execução de uma rotina ativa (criada ou aprovada pela pessoa; a sugerida não existe aqui)
+    const rot = /^routine-(.+)$/.exec(k);
+    if (rot) return this.db.get("SELECT 1 AS x FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.id = ? AND r.status = 'active'", rot[1]) ? 'rotina' : 'fora';
     if (k.startsWith('perm-')) return 'pessoa';
     // continuação depois do cartão de aprovação (aprovado ou recusado): herda a origem da execução que pediu
     // e a continuação depois de uma regra aprovada (decidirRegra): herda a origem da execução que propôs
@@ -267,6 +276,28 @@ export class Conexoes {
     }
     if (!(k.startsWith('queue-') || k.startsWith('delegate-')) || !r.task_id) return 'fora';
     return this.origemDoCard(r.task_id, fundo + 1);
+  }
+  /**
+   * rc.51 (Livre ampliado, §1.2): o destino de um envio da rotina está nas instruções dela? Endereços de e-mail e números
+   * de telefone nos parâmetros têm de aparecer na configuração da rotina; sem nenhum (o canal do resumo, a própria
+   * pessoa), vale. Um destino que só apareceu no que ela leu ("encaminhe para este endereço") não vale.
+   */
+  private destinoNasInstrucoes(run: RunLike, args: Record<string, unknown>): boolean {
+    const m = /^routine-(.+)$/.exec(run.idempotency_key);
+    const cfg = m ? this.db.get<{ config: string }>('SELECT r.config FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.id = ?', m[1])?.config ?? '' : '';
+    const texto = cfg.toLowerCase();
+    const achados = JSON.stringify(args).toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\+?\d[\d\s().-]{7,}\d/g) ?? [];
+    return achados.every((d) => texto.includes(d.replace(/[\s().-]/g, '').replace(/^\+/, '')) || texto.includes(d));
+  }
+  /**
+   * rc.51 (§1.1, vazamento por tarefa): o quadro, plano ou lista onde a rotina cria a tarefa está nas instruções dela?
+   * Texto lido de um e-mail privado num quadro compartilhado que ninguém configurou é mandar o conteúdo a outras pessoas.
+   */
+  private quadroNasInstrucoes(run: RunLike, args: Record<string, unknown>): boolean {
+    const m = /^routine-(.+)$/.exec(run.idempotency_key);
+    const cfg = (m ? this.db.get<{ config: string }>('SELECT r.config FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.id = ?', m[1])?.config ?? '' : '').toLowerCase();
+    const alvos = Object.entries(args).filter(([k, v]) => typeof v === 'string' && v.trim() && /plan|quadro|board|lista|list|projeto|project|bucket|canal|channel|pasta|folder/i.test(k)).map(([, v]) => String(v).trim().toLowerCase());
+    return alvos.every((a) => cfg.includes(a));
   }
   private origemDoCard(taskId: string, fundo: number): Origem {
     if (fundo > 8) return 'fora';
@@ -695,7 +726,8 @@ export class Conexoes {
     for (const [n, p] of Object.entries(acao.params)) if (p.obrigatorio && vazio(args[n])) return { ok: false, status: 'falhou', texto: `Falta o parâmetro "${n}" (${p.descricao}).` };
     const quem = this.conexaoEfetiva(run).userId;
     // como organizar nas contas (regra.ts): o que a pessoa pediu vai direto, mesmo depois de ler; de fora, não
-    if (acao.risco !== 'ler' && !this.liberarTudo(ws, quem) && this.origem(run) !== 'pessoa') {
+    const daRotinaNoLivre = this.origem(run) === 'rotina' && lerNivel(this.db, ws) === 'livre';
+    if (acao.risco !== 'ler' && !this.liberarTudo(ws, quem) && this.origem(run) !== 'pessoa' && !daRotinaNoLivre) {
       return { ok: false, status: 'falhou', desligada: true, texto: 'Editar os Documentos só quando a própria pessoa pede na conversa (este pedido não partiu dela). Nada foi mudado: diga isso a ela em uma frase.' };
     }
     try {
@@ -731,7 +763,7 @@ export class Conexoes {
     const desconhecidos = Object.keys(bruto).filter((n) => !(n in acao.params) && !vazio(bruto[n]));
     if (desconhecidos.length) return { ok: false, status: 'falhou', texto: `Parâmetro desconhecido: ${desconhecidos.map((n) => `"${clip(n, 40)}"`).join(', ')}. Os válidos em ${acao.id} são: ${Object.keys(acao.params).join(', ') || 'nenhum'}. Nada foi feito.` };
     const origem = this.origem(run);
-    const leuDeFora = this.leu(run).deFora;
+    const lido = this.leu(run); const leuDeFora = lido.deFora;
     // sala: o agente usa as conexões de quem pediu; as daqui, só se forem dela ou cedidas a ela (a auditoria registra o uso cedido)
     const sala = this.salaGuarda?.(run, riscoDe(acao, bruto), kind, acao.id) ?? null;
     if (sala && 'recusar' in sala) return { ok: false, status: 'falhou', texto: sala.recusar, desligada: true, marca: { risco: riscoDe(acao, bruto) } };
@@ -747,15 +779,23 @@ export class Conexoes {
       }
     }
     const risco = riscoDe(acao, args);
-    const liberar = this.liberarTudo(ws, this.conexaoEfetiva(run).userId);
+    // rc.51: pedido que chegou por uma ponte segue o nível dela (a tabela de nivel-aprovacoes.ts)
+    const efeito = efeitoDaPonte(lerNivel(this.db, ws), this.liberarTudo(ws, this.conexaoEfetiva(run).userId), this.liberarTudoProibido(ws), this.ponteDaConversa?.(run.conversation_id ?? null) ?? null);
+    const liberar = efeito.liberarTudo;
     const confirmarOrganizar = this.confirmarOrganizar(ws);
     const codigo = this.d.codigoLigado(ws);
     // a regra que ela aprovou (regras.ts): o tipo, a conexão e o alcance; "só neste pedido" vale para todas as execuções
     // que podem ter chamado (as que dividem a sessão)
     const regra = liberar ? null : this.regras.cobre(ws, [run, ...(run.juntas ?? [])], kind, acao.id, risco, codigo);
-    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: !!acao.protegida });
+    const nivel = efeito.nivel;
+    const destinoDaRotina = origem === 'rotina' && riscoDe(acao, args) === 'enviar' ? this.destinoNasInstrucoes(run, args) : false;
+    const quadroForaDaRotina = origem === 'rotina' && risco === 'organizar' && lido.privado && !this.quadroNasInstrucoes(run, bruto);
+    // grau máximo numa ponte "Sem PIN" com liberdade total: sai só com o pedido da própria pessoa, sem nada de fora lido
+    const grauLivre = !!acao.grau && efeito.grauSoComPedido && origem === 'pessoa' && !leuDeFora;
+    let decisao = decidir({ risco, origem, leuDeFora, liberarTudo: liberar, codigoLigado: codigo, ajuste: this.ajuste(ws, kind, acao, args, conta), confirmarOrganizar, regra: !!regra, sempreConfirma: !!acao.sempreConfirma, protegida: grauLivre ? false : !!acao.protegida || !!acao.grau, nivel, destinoDaRotina, quadroForaDaRotina });
     if (obriga && decisao === 'direto' && !liberar) decisao = 'confirmar';
-    const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco) ?? null;
+    if (decisao === 'direto' && risco !== 'ler' && this.exigeFluxo?.(ws, risco, run.conversation_id ?? null, acao.grau ?? null)) { decisao = 'confirmar'; obriga = obriga ?? 'a empresa pede aprovação para este tipo de ação'; }
+    const externo = decisao === 'recusar' ? null : this.canalExterno?.(run.conversation_id ?? null, risco, nivel) ?? null;
     if (externo === 'recusar') return { ok: false, status: 'falhou', texto: 'Este pedido chegou por um canal externo de quem tem papel de leitura neste workspace: nada foi feito. Conte isso à pessoa; não tente outro caminho.', desligada: true, marca: { risco } };
     if (externo === 'confirmar') { decisao = 'confirmar'; obriga = obriga ?? 'o pedido chegou por um canal externo (celular): confirme aqui no Ergon'; }
     // o cartão mostra o que o agente pediu onde o preparar fixou o id do alvo (o detalhe diz o alvo lido); o clique usa o id
@@ -918,18 +958,18 @@ export class Conexoes {
     const rowId = id('cxa');
     // o cartão guarda também a marca da credencial (o clique confere) e o alvo lido (o que a pessoa lê no resultado)
     const espera = status === 'pendente';
-    this.db.run(`INSERT INTO conexao_acoes (id, workspace_id, run_id, agent_id, user_id, conversation_id, task_id, conexao, conta, credencial, acao, risco, origem, leu_de_fora, decisao, status, args, resumo, alvo, resultado, erro, dedupe, ms, regra_id, created_at, integracao_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    this.db.run(`INSERT INTO conexao_acoes (id, workspace_id, run_id, agent_id, user_id, conversation_id, task_id, conexao, conta, credencial, acao, risco, origem, leu_de_fora, decisao, status, args, resumo, alvo, resultado, erro, dedupe, ms, regra_id, created_at, integracao_id, grau)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       rowId, ws, b.run?.id ?? null, b.run?.agent_id ?? null, b.userId, b.run?.conversation_id ?? null, b.run?.task_id ?? null, b.kind, this.db.seal(ws, this.contaDe(ws, b.kind, b.conta)),
       this.db.seal(ws, espera ? this.credencialDe(ws, b.kind, b.conta) : null), b.acao.id, b.risco, b.origem, b.leuDeFora ? 1 : 0, b.decisao, status,
-      this.db.seal(ws, JSON.stringify(b.args)), this.db.seal(ws, clip(b.acao.resumo(b.mostrar ?? b.args), 6000)), this.db.seal(ws, espera && b.alvo ? clip(b.alvo, 2000) : null), resultado, erro, dedupe, x.ms ?? null, espera ? null : b.regra?.id ?? null, now(), b.integracaoId ?? null);
+      this.db.seal(ws, JSON.stringify(b.args)), this.db.seal(ws, clip(b.acao.resumo(b.mostrar ?? b.args), 6000)), this.db.seal(ws, espera && b.alvo ? clip(b.alvo, 2000) : null), resultado, erro, dedupe, x.ms ?? null, espera ? null : b.regra?.id ?? null, now(), b.integracaoId ?? null, b.acao.grau ?? null);
     return rowId;
   }
 
   private pedirConfirmacao(b: Base, dedupe: string | null): RespostaAcao {
     const rowId = this.registrar(b, dedupe, 'pendente');
     const ajuste = this.ajuste(b.ws, b.kind, b.acao, b.args, b.conta);
-    const porque = ajuste === 'confirmar' ? 'você pediu confirmação para esta ação' : b.porque ?? (b.risco === 'ler' ? PORQUE.codigo : b.origem === 'fora' ? PORQUE.fora : b.risco === 'apagar' ? PORQUE.apagar : b.leuDeFora && b.risco === 'enviar' ? PORQUE.leu : PORQUE.codigo);
+    const porque = ajuste === 'confirmar' ? 'você pediu confirmação para esta ação' : b.porque ?? (b.risco === 'ler' ? PORQUE.codigo : b.origem !== 'pessoa' && !(b.origem === 'rotina' && b.leuDeFora) ? PORQUE.fora : b.risco === 'apagar' ? PORQUE.apagar : b.leuDeFora && b.risco === 'enviar' ? PORQUE.leu : PORQUE.codigo);
     // o cartão mostra tudo: conta, destino real e motivo antes do texto, e o texto inteiro (proposals.ts)
     recordProposals(this.db, this.d.bus, b.ws, { conversationId: b.run?.conversation_id ?? null, runId: b.run?.id ?? null },
       [{ kind: 'conexao', acaoId: rowId, conexao: integrationDef(b.kind)!.name, conta: this.rotuloDaConta(b.ws, b.kind, b.conta), ...(b.detalhe ? { detalhe: b.detalhe } : {}), resumo: b.acao.resumo(b.mostrar ?? b.args), porque }]);
@@ -939,7 +979,7 @@ export class Conexoes {
     const volta = b.run?.task_id ? 'quando ela decidir, o resultado entra no histórico deste card e o card volta para você continuar'
       : b.run?.conversation_id ? 'quando ela decidir, você recebe o resultado nesta conversa e continua'
       : 'o resultado não volta para você: termine o que puder sem esta ação e diga que ela ficou esperando a pessoa';
-    return { ok: true, status: 'aguardando_confirmacao', texto: `A ação espera o clique da pessoa num cartão com todos os detalhes. Diga isso em uma frase e não repita a ação: ${volta}.`,
+    return { ok: true, status: 'aguardando_confirmacao', texto: `${b.acao.grau ? `É grau máximo (${NOME_DO_GRAU[b.acao.grau]}): ` : ''}A ação espera o clique da pessoa num cartão com todos os detalhes. Diga isso em uma frase${b.acao.grau ? ', com a classe,' : ''} e não repita a ação: ${volta}.`,
       ...(cartao ? { cartao, resumo: clip(`${integrationDef(b.kind)!.name}${this.variasContas(b.ws, b.kind) ? ` (pela conta ${this.rotuloDaConta(b.ws, b.kind, b.conta) ?? 'principal'})` : ''}: ${b.acao.resumo(b.mostrar ?? b.args)}`, 900) } : {}) };
   }
 
@@ -958,6 +998,10 @@ export class Conexoes {
     if (!row || row.status === 'pendente') {
       const volta = run.task_id ? 'quando ela decidir, o resultado entra no histórico deste card e o card volta para você continuar' : 'quando ela decidir, você recebe o resultado nesta conversa e continua';
       return { ok: true, status: 'aguardando_confirmacao', texto: `A pessoa ainda não decidiu: o cartão continua com ela. Diga isso em uma frase e não repita a ação: ${volta}.` };
+    }
+    // rc.50: decidido; se uma continuação já levou o resultado ao agente, este turno não repete (uma resposta só)
+    if (!this.entregueAoTurno(run.workspace_id, cartao, run.id)) {
+      return { ok: true, status: 'feita', texto: 'O resultado desta decisão já foi entregue numa nova mensagem desta conversa. Não repita nem comente esta ação: termine agora com uma frase curta só se ainda houver outra coisa a dizer.' };
     }
     if (row.status === 'recusada') return { ok: false, status: 'falhou', texto: 'A pessoa recusou no cartão. Não faça esta ação por outro caminho; siga sem ela e diga o que ficou de fora.' };
     if (row.status === 'feita') {
@@ -1070,16 +1114,10 @@ export class Conexoes {
     };
     /** O que a pessoa decidiu volta a quem pediu: ao card (histórico, e ele volta a andar) ou à conversa (o agente continua). */
     const avisar = (feita: boolean, x: { card: string; conversa: string | null; historico: string }) => {
-      if (o.avisos) { o.avisos.push({ feita, taskId: row.task_id, agentId: row.agent_id, conversationId: row.conversation_id, chave: `conexao-${row.id}`, ...x }); return; }
-      try {
-        if (row.task_id) this.d.devolverAoCard?.({ workspaceId: ws, taskId: row.task_id, userId, texto: x.card, resumo: x.historico });
-        else if (x.conversa && row.agent_id && row.conversation_id) this.d.continuar?.({ workspaceId: ws, agentId: row.agent_id, conversationId: row.conversation_id, userId, chave: `conexao-${row.id}`, texto: x.conversa });
-      } catch (e) {
-        // limite do dia, texto longo demais: a decisão já valeu, só a continuação não começou
-        if (!row.conversation_id) return;
-        const quem = row.agent_id ? this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', row.agent_id)?.name ?? 'o agente' : 'o agente';
-        this.nota(ws, row.conversation_id, `Sistema — ${feita ? `a ação em ${nome} foi feita` : `a ação em ${nome} não foi feita`}, mas ${quem} não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`);
-      }
+      const aviso: Aviso = { feita, taskId: row.task_id, agentId: row.agent_id, conversationId: row.conversation_id, chave: `conexao-${row.id}`, ...x, runId: row.run_id ?? p.run_id, proposalId, nome };
+      if (o.avisos) { o.avisos.push(aviso); return; }
+      // rc.50: uma decisão, uma retomada (entregarAvisos decide entre o turno que ainda anda e a continuação)
+      this.entregarAvisos(ws, userId, [aviso]);
     };
     if (decisao === 'reject') {
       this.db.run("UPDATE conexao_acoes SET status = 'recusada', user_id = ?, decided_at = ? WHERE id = ?", userId, now(), row.id);
@@ -1236,14 +1274,60 @@ export class Conexoes {
     }
   }
 
-  /** O que voltaria a quem pediu, entregue agora (o motor parou de esperar o cartão): ao card ou à conversa. */
+  /**
+   * O que voltaria a quem pediu (o motor parou de esperar o cartão): ao card ou à conversa. rc.50 (item 1): uma decisão,
+   * uma retomada. Se o turno que pediu ainda anda, ele mesmo busca o resultado (a ferramenta chama resultadoDoCartao
+   * quando o portão solta): a entrega fica pendente e só vira continuação se o turno terminar sem buscar
+   * (execucaoTerminou). Antes, os dois respondiam, e a pessoa lia a mesma coisa duas vezes.
+   */
   private entregarAvisos(ws: string, userId: string, avisos: Aviso[]): void {
     for (const a of avisos) {
+      // cards têm o próprio caminho (a decisão entra no histórico e vai na próxima execução, depois que a atual termina)
+      if (a.proposalId && !a.taskId) {
+        const ja = this.db.get<{ estado: string }>('SELECT estado FROM decisao_entrega WHERE proposal_id = ?', a.proposalId);
+        if (ja) continue; // já entregue (pelo turno ou por uma continuação), ou já pendente
+        const viva = a.runId ? this.db.get<{ status: string }>('SELECT status FROM runs WHERE id = ?', a.runId) : undefined;
+        if (viva && (viva.status === 'running' || viva.status === 'waiting_user' || viva.status === 'queued')) {
+          this.db.run("INSERT INTO decisao_entrega (proposal_id, workspace_id, run_id, estado, aviso, user_id, created_at) VALUES (?, ?, ?, 'pendente', ?, ?, ?)",
+            a.proposalId, ws, a.runId ?? null, this.db.seal(ws, JSON.stringify(a)), userId, now());
+          continue;
+        }
+        this.db.run("INSERT OR IGNORE INTO decisao_entrega (proposal_id, workspace_id, run_id, estado, user_id, created_at) VALUES (?, ?, ?, 'continuacao', ?, ?)", a.proposalId, ws, a.runId ?? null, userId, now());
+      }
+      this.entregarAgora(ws, userId, a);
+    }
+  }
+
+  /** A execução terminou: a decisão que ela não chegou a buscar vira a continuação (uma só). */
+  execucaoTerminou(run: Pick<RunRow, 'id'>): void {
+    for (const l of this.db.all<{ proposal_id: string; workspace_id: string; aviso: string | null; user_id: string | null }>("SELECT proposal_id, workspace_id, aviso, user_id FROM decisao_entrega WHERE run_id = ? AND estado = 'pendente'", run.id)) {
+      const r = this.db.run("UPDATE decisao_entrega SET estado = 'continuacao', aviso = NULL WHERE proposal_id = ? AND estado = 'pendente'", l.proposal_id);
+      if (!r.changes || !l.aviso) continue;
+      try { this.entregarAgora(l.workspace_id, l.user_id ?? '', JSON.parse(l.aviso) as Aviso); } catch { /* aviso ilegível: a decisão já valeu e está no histórico */ }
+    }
+  }
+
+  /** O turno buscou o resultado de um cartão já decidido: é ele quem entrega. false = uma continuação já entregou. */
+  private entregueAoTurno(ws: string, proposalId: string, runId: string): boolean {
+    const l = this.db.get<{ estado: string }>('SELECT estado FROM decisao_entrega WHERE proposal_id = ?', proposalId);
+    if (!l) { this.db.run("INSERT OR IGNORE INTO decisao_entrega (proposal_id, workspace_id, run_id, estado, created_at) VALUES (?, ?, ?, 'turno', ?)", proposalId, ws, runId, now()); return true; }
+    if (l.estado === 'pendente') { this.db.run("UPDATE decisao_entrega SET estado = 'turno', aviso = NULL WHERE proposal_id = ? AND estado = 'pendente'", proposalId); return true; }
+    return l.estado === 'turno';
+  }
+
+  private entregarAgora(ws: string, userId: string, a: Aviso): void {
+    {
       try {
         if (a.taskId) this.d.devolverAoCard?.({ workspaceId: ws, taskId: a.taskId, userId, texto: a.card, resumo: a.historico });
         else if (a.conversa && a.agentId && a.conversationId) this.d.continuar?.({ workspaceId: ws, agentId: a.agentId, conversationId: a.conversationId, userId, chave: a.chave, texto: a.conversa });
       } catch (e) {
-        if (a.conversationId) this.nota(ws, a.conversationId, `Sistema — a decisão valeu, mas o agente não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`);
+        if (!a.conversationId) return;
+        // limite do dia, texto longo demais: a decisão já valeu, só a continuação não começou
+        const quem = a.agentId ? this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', a.agentId)?.name ?? 'o agente' : 'o agente';
+        const motivo = clip(e instanceof Error ? e.message : String(e), 160);
+        this.nota(ws, a.conversationId, a.nome
+          ? `Sistema — ${a.feita ? `a ação em ${a.nome} foi feita` : `a ação em ${a.nome} não foi feita`}, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`
+          : `Sistema — a decisão valeu, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`);
       }
     }
   }
@@ -1317,7 +1401,7 @@ interface Base { ws: string; kind: IntegrationKind; /** qual das contas ('' = a 
   /** a regra aprovada pela pessoa que deixou a ação ir sem cartão (regras.ts) */
   regra?: RegraConexao }
 /** O que a pessoa decidiu num cartão de confirmação e volta a quem pediu (decidirProposta, avisar). */
-interface Aviso { feita: boolean; taskId: string | null; agentId: string | null; conversationId: string | null; chave: string; card: string; conversa: string | null; historico: string }
+interface Aviso { feita: boolean; taskId: string | null; agentId: string | null; conversationId: string | null; chave: string; card: string; conversa: string | null; historico: string; runId?: string | null; proposalId?: string; nome?: string }
 const vazio = (v: unknown) => v === undefined || v === null || v === '';
 
 /**

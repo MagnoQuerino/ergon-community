@@ -175,7 +175,7 @@ export const ASAAS: ConectorDef = {
       corpo: { name: '{nome}', cpfCnpj: '{cpf_cnpj}', email: '{email}', mobilePhone: '{celular}', phone: '{telefone}', postalCode: '{cep}', addressNumber: '{numero}', externalReference: '{referencia}', observations: '{observacoes}' },
       texto: (j) => `Cliente cadastrado no Asaas (id: ${linhaDe('{id}', j)}).` },
     { id: 'asaas.criar_cobranca', descricao: 'cria uma cobrança para um cliente já cadastrado (veja o id em asaas.clientes). O Asaas avisa o cliente conforme as notificações da conta. Não recebe, não estorna e não cancela nada', rotulo: 'cria uma cobrança (o Asaas avisa o cliente na hora; sempre pede a sua confirmação)', risco: 'enviar',
-      sempreConfirma: 'o Asaas avisa o cliente na hora: criar cobrança sempre pede a sua confirmação',
+      grau: 'pagamento', sempreConfirma: 'o Asaas avisa o cliente na hora: criar cobrança sempre pede a sua confirmação',
       params: {
         cliente: { tipo: 'texto', obrigatorio: true, descricao: 'id do cliente (cus_...)' }, valor: { tipo: 'numero', obrigatorio: true, descricao: 'valor em reais, como 129.90' },
         vencimento: { tipo: 'texto', obrigatorio: true, descricao: 'vencimento, no formato AAAA-MM-DD' },

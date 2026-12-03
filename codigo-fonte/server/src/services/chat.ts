@@ -81,7 +81,7 @@ function hasDefaultTitle(db: Db, conv: ConversationRow): boolean {
 export function listMessages(db: Db, workspaceId: string, userId: string, conversationId: string) {
   getConversation(db, workspaceId, userId, conversationId);
   const rows = db.all<{ id: string } & Record<string, unknown>>(
-    `SELECT m.id, m.role, m.content, m.mode, m.run_id, m.created_at, m.queued, m.reply_to, r.status AS run_status
+    `SELECT m.id, m.role, m.content, m.mode, m.run_id, m.created_at, m.queued, m.reply_to, m.comando, r.status AS run_status
        FROM messages m LEFT JOIN runs r ON r.id = m.run_id
       WHERE m.conversation_id = ? AND m.workspace_id = ? ORDER BY m.created_at, m.id LIMIT 500`, conversationId, workspaceId);
   const files = attachmentsOf(db, workspaceId, rows.map((r) => r.id));
@@ -95,6 +95,8 @@ export function listMessages(db: Db, workspaceId: string, userId: string, conver
     delivered.set(r.id, db.all('SELECT id, number, title, completed, work_state, review_round FROM tasks WHERE origin_run_id = ? AND workspace_id = ? AND archived = 0 ORDER BY number', origin, workspaceId));
   }
   const marks = new Set(db.all<{ message_id: string }>('SELECT message_id FROM message_marks WHERE user_id = ? AND workspace_id = ?', userId, workspaceId).map((m) => m.message_id));
+  // rc.50 (itens 4 e 7): a marca do comando (quem executou, a rodada, o veredito) vai como objeto; sem marca, nada
+  for (const r of rows) { if (r.comando) { try { r.comando = JSON.parse(String(r.comando)); } catch { r.comando = null; } } if (!r.comando) delete r.comando; }
   return rows.map((r) => ({ ...r, ...(files.has(r.id) ? { attachments: files.get(r.id) } : {}), ...(delivered.get(r.id)?.length ? { cards: delivered.get(r.id) } : {}), ...(marks.has(r.id) ? { marked: 1 } : {}) }));
 }
 

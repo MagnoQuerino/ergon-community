@@ -3,6 +3,15 @@ import type pt from '../pt/agente.ts';
 import type { Traducao } from '../tipos.ts';
 
 const agente: Traducao<typeof pt> = {
+  'voz.titulo': "Voice",
+  'voz.dica': "How this agent sounds in spoken replies.",
+  'voz.ouvir': "Listen",
+  'voz.preparando': "Preparing…",
+  'voz.sortear': "Pick another",
+  'voz.ritmo': "Pace",
+  'voz.calmo': "Calmer ({n})",
+  'voz.rapido': "Faster ({n})",
+  'voz.normal': "Normal ({n})",
   // ——— shared across the window ———
   'treinar': 'Train',
 

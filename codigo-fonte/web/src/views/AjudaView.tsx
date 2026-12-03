@@ -5,6 +5,8 @@ import { coordLabel, examplesOf } from '../lib/team.ts';
 import type { AppState, View } from '../lib/types.ts';
 import { Icon } from '../components/Icon.tsx';
 import { RelatarProblema } from '../components/RelatarProblema.tsx';
+import { IntegridadePanel } from '../components/IntegridadePanel.tsx';
+import { Chamados } from '../components/Chamados.tsx';
 import { categoriaDoEndereco } from '../lib/relato.ts';
 import { CenaCabecalho } from '../arte/Cena.tsx';
 
@@ -204,6 +206,8 @@ export function AjudaView({ state, onGo, onTour, onRedo }: { state: AppState; on
   const prefs = usePrefs();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<string>(() => location.hash.match(/ajuda\?(\w+)/)?.[1] ?? 'inicio');
+  // rc.51: a denúncia de uma ponte da Loja (#ajuda?denunciar=<id>) vai como relato do tipo ponte
+  const denunciada = location.hash.match(/denunciar=([a-z0-9][a-z0-9-]{1,40})/)?.[1] ?? null;
   const [confirmRedo, setConfirmRedo] = useState(false);
   // quem coordena, quem revisa e uns colegas para os exemplos vêm prontos do servidor (sem a equipe inteira)
   const ctx: Ctx = {
@@ -250,9 +254,32 @@ export function AjudaView({ state, onGo, onTour, onRedo }: { state: AppState; on
           ))}
           <button className={`help__item ${open === 'problemas' ? 'is-on' : ''}`} onClick={() => pick('problemas')}><Icon name="help" size={16} /> {t('ajuda.pagina.problemas', { n: probs.length })}</button>
           <button className={`help__item ${open === 'relatar' ? 'is-on' : ''}`} onClick={() => pick('relatar')}><Icon name="flag" size={16} /> {t('ajuda.relato.titulo')}</button>
+          <button className={`help__item ${open === 'sugerir' ? 'is-on' : ''}`} onClick={() => pick('sugerir')}><Icon name="bulb" size={16} /> {t('ajuda.sugestao.titulo')}</button>
+          <button className={`help__item ${open === 'suporte' ? 'is-on' : ''}`} onClick={() => pick('suporte')}><Icon name="chat" size={16} /> {t('ajuda.suporte.titulo')}</button>
+          <button className={`help__item ${open === 'integridade' ? 'is-on' : ''}`} onClick={() => pick('integridade')}><Icon name="shield-check" size={16} /> {t('ajuda.integridade.titulo')}</button>
         </nav>
         <article className="help__body card">
-          {open === 'relatar' ? (
+          {open === 'sugerir' ? (
+            <>
+              <h3><Icon name="bulb" size={18} /> {t('ajuda.sugestao.titulo')}</h3>
+              <RelatarProblema categoria="" tipo="sugestao" />
+            </>
+          ) : open === 'denunciar' && denunciada ? (
+            <>
+              <h3><Icon name="flag" size={18} /> {t('ajuda.relato.titulo')}</h3>
+              <RelatarProblema categoria="" tipo="ponte" ponte={denunciada} />
+            </>
+          ) : open === 'suporte' ? (
+            <>
+              <h3><Icon name="chat" size={18} /> {t('ajuda.suporte.titulo')}</h3>
+              <Chamados />
+            </>
+          ) : open === 'integridade' ? (
+            <>
+              <h3><Icon name="shield-check" size={18} /> {t('ajuda.integridade.titulo')}</h3>
+              <IntegridadePanel />
+            </>
+          ) : open === 'relatar' ? (
             <>
               <h3><Icon name="flag" size={18} /> {t('ajuda.relato.titulo')}</h3>
               <RelatarProblema categoria={categoriaDoEndereco(location.hash)} />

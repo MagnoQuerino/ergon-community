@@ -7,7 +7,7 @@
  *
  *   const r = externos.externalRequest({ channel: 'telegram', workspaceId, memberId, text, conversationId });
  *   if (!r.ok) → NÃO entregue à equipe. Responda r.resposta no canal (pode vir vazia: fique em silêncio).
- *                r.motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app'.
+ *                r.motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app' | 'bloqueado'.
  *                Em 'aprovar_no_app', o pedido ficou num cartão no app (r.proposalId); aprovado lá, o Ergon chama
  *                `entregarAprovado` (quem registrou o canal entrega o texto na conversa).
  *   if (r.ok)  → entregue como pedido do membro: r.papel, r.categoria e r.nota (a nota de sistema para o agente).
@@ -45,6 +45,7 @@ import { HttpError, clip, fold, id as novoId, now } from '../../lib/util.ts';
 import { audit, type Bus } from '../bus.ts';
 import { msg, type CodigoServidor } from '../../lib/i18n.ts';
 import { readLang } from '../prefs.ts';
+import { freio } from '../freio.ts';
 
 export type Papel = 'owner' | 'admin' | 'editor' | 'viewer';
 export type Categoria = 'comum' | 'exportar' | 'terceiros' | 'apagar' | 'config' | 'segredo';
@@ -85,7 +86,7 @@ export function classificar(texto: string): Categoria {
 export interface PedidoExterno { channel: string; workspaceId: string; memberId: string; text: string; conversationId?: string | null }
 export type RespostaExterna =
   | { ok: true; papel: Papel; categoria: Categoria; nota: string }
-  | { ok: false; motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app'; resposta: string; proposalId?: string };
+  | { ok: false; motivo: 'nao_membro' | 'pausado' | 'segredo' | 'somente_leitura' | 'aprovar_no_app' | 'bloqueado'; resposta: string; proposalId?: string };
 
 interface Deps { db: Db; bus: Bus; papelWorld?: ((userId: string, ws: string) => string | null) | null }
 /** Ajustes (os testes encurtam): o volume que pausa o canal de um membro. */
@@ -130,6 +131,19 @@ export class CanaisExternos {
     const w = this.d.papelWorld?.(userId, ws) ?? this.papelNoWorld(ws, userId);
     if (w === 'removido') return null;
     return w === 'owner' || w === 'admin' || w === 'editor' || w === 'viewer' ? w : 'viewer';
+  }
+
+  /**
+   * rc.50 (item 14): o papel para aprovar cartões dentro do app. Igual a papel(), menos o padrão: sem o World para dizer
+   * (pessoas da instalação), quem é membro aprova como editor; leitura só quando o World diz leitura.
+   */
+  papelParaAprovar(ws: string, userId: string): Papel | null {
+    const m = this.d.db.get<{ role: string }>('SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?', ws, userId);
+    if (!m) return null;
+    if (m.role === 'owner') return 'owner';
+    const w = this.d.papelWorld?.(userId, ws) ?? this.papelNoWorld(ws, userId);
+    if (w === 'removido') return null;
+    return w === 'owner' || w === 'admin' || w === 'editor' || w === 'viewer' ? w : 'editor';
   }
 
   /** A conta do World da pessoa local; null sem conta ou quando a mesma conta está em mais de uma pessoa (ambíguo). */
@@ -215,6 +229,9 @@ export class CanaisExternos {
     const categoria = classificar(p.text);
     // a resposta no idioma da pessoa (rc.44); sem escolha, o português de sempre
     const lang = readLang(this.d.db, p.memberId);
+    // rc.51: o freio ("Ergon, bloquear sistema"), antes de qualquer agente ler; bloqueado, nada passa até ela entrar no app
+    const f = freio(this.d.db, this.d.bus, p.workspaceId, p.memberId, p.text, 'canal', nomeDoCanal(canal));
+    if (f) { registrar(categoria, f === 'bloqueou' ? 'bloqueou o sistema' : 'pessoa bloqueada'); return { ok: false, motivo: 'bloqueado', resposta: msg(lang, f === 'bloqueou' ? 'canal.bloqueou' : 'canal.bloqueado') }; }
     const pausa = this.d.db.get<{ avisado: number }>('SELECT avisado FROM canais_externo_pausas WHERE workspace_id = ? AND user_id = ? AND canal = ?', p.workspaceId, p.memberId, canal);
     if (pausa) {
       registrar(categoria, 'canal pausado');
@@ -304,13 +321,21 @@ export class CanaisExternos {
   }
 
   /** Ação numa conta pedida de uma conversa de canal externo: leitura segue a regra; escrita confirma; papel de leitura não escreve. */
-  decisaoDaAcao(papel: Papel, risco: string): 'recusar' | 'confirmar' | null {
+  decisaoDaAcao(papel: Papel, risco: string, nivel?: string): 'recusar' | 'confirmar' | null {
     if (risco === 'ler') return null;
-    return papel === 'viewer' ? 'recusar' : 'confirmar';
+    if (papel === 'viewer') return 'recusar';
+    // rc.50 (item 3): no nível livre, o dono no canal ligado ao número dele vale como no app (a captura de 22/11: "pede
+    // confirmação porque o pedido chegou por um canal externo (celular)"). Os outros membros seguem o papel: escrita confirma
+    if (nivel === 'livre' && papel === 'owner') return null;
+    return 'confirmar';
   }
 
   /** O "1"/botão do canal pode decidir este cartão? Senhas, configuração, apagar, mandar e o que é deste módulo: só no app. */
+  /** rc.50 (item 14): o cartão tem fluxo de aprovação? true/false = quem está na etapa decide pelo canal; null = sem fluxo */
+  fluxoPermite: ((ws: string, memberId: string, proposalId: string) => boolean | null) | null = null;
   podeDecidirPeloCanal(ws: string, memberId: string, proposalId: string): boolean {
+    const f = this.fluxoPermite?.(ws, memberId, proposalId);
+    if (f === true || f === false) return f;
     const papel = this.papel(ws, memberId);
     if (!papel || papel === 'viewer') return false;
     const p = this.d.db.get<{ kind: string; payload: string }>('SELECT kind, payload FROM agent_proposals WHERE id = ? AND workspace_id = ?', proposalId, ws);

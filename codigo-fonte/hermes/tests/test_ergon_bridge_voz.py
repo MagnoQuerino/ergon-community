@@ -96,7 +96,7 @@ mod("tools.tts_tool_local", DEFAULT_PIPER_VOICE="en_US-lessac-medium", _get_pipe
 spec = importlib.util.spec_from_file_location("ergon_bridge_teste_voz", os.path.join(PLUGINS, "ergon_bridge", "__init__.py"))
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
-PACOTES = {"piper": True, "edge": True}
+PACOTES = {"piper": True, "edge": True, "kokoro": False}  # o Kokoro, quando a imagem o traz, conta à parte (abaixo)
 CHAMADAS_PIPER = []
 
 
@@ -112,6 +112,7 @@ def falar_piper_falso(texto, saida, cfg, perfil=None):
 bridge._falar_piper = falar_piper_falso
 bridge._piper_instalado = lambda: PACOTES["piper"]
 bridge._edge_instalado = lambda: PACOTES["edge"]
+bridge._kokoro_instalado = lambda: PACOTES["kokoro"]
 
 ok = True
 
@@ -182,12 +183,15 @@ for ext in (".onnx", ".onnx.json"):
     open(os.path.join(VOZES, "pt_BR-cadu-medium" + ext), "wb").close()
 ST["whisper_baixado"] = True
 e = bridge._voz_estado()
-check("voz e modelo já baixados: nada a preparar", e["preparar"] == {"transcrever": False, "falar": False}, str(e))
+check("voz e modelo já baixados: nada a preparar", e["preparar"] == {"transcrever": False, "falar": False, "kokoro": False}, str(e))
 PACOTES["piper"] = False
 check("sem o pacote do Piper na imagem: a voz online", bridge._voz_estado()["falar"] == "edge")
 PACOTES["edge"] = False
 check("sem Piper e sem a voz online: falar indisponível", bridge._voz_estado()["falar"] is None)
-PACOTES.update(piper=True, edge=True)
+PACOTES["kokoro"] = True
+e = bridge._voz_estado()
+check("sem Piper e sem a voz online, com o Kokoro: fala pelo Kokoro, que baixa o modelo no 1º uso", e["falar"] == "kokoro" and e["preparar"]["kokoro"] is True, str(e))
+PACOTES.update(piper=True, edge=True, kokoro=False)
 
 # 3. falar, com a reserva
 r = bridge.voz_falar("Bom dia.")
@@ -239,6 +243,58 @@ for _ in range(100):
         break
     time.sleep(0.02)
 check("falha do transcritor: motivo falhou", fim.get("ok") is False and fim.get("motivo") == "falhou", str(fim))
+
+# 4b. rc.50: no idioma de quem gravou (o motor configurado em inglês não traduz o áudio em português)
+PEDIDOS_WHISPER = []
+WHISPER = {"falhar": False}
+
+
+class _Parte:
+    def __init__(self, t):
+        self.text = t
+
+
+class _Info:
+    language = "pt"
+
+
+class FakeWhisper:
+    def __init__(self, modelo, device=None, compute_type=None):
+        PEDIDOS_WHISPER.append(("modelo", modelo, device, compute_type))
+
+    def transcribe(self, caminho, language=None, task=None, vad_filter=None):
+        if WHISPER["falhar"]:
+            raise RuntimeError("quebrou")
+        PEDIDOS_WHISPER.append(("transcrever", language, task))
+        return iter([_Parte(" bom dia, "), _Parte("tudo bem? ")]), _Info()
+
+
+sys.modules["faster_whisper"].WhisperModel = FakeWhisper
+ST["whisper_baixado"] = True
+ST["transcricao"] = {"success": True, "transcript": "good morning, how are you?", "provider": "local"}
+CFG["stt"] = {"provider": "local", "local": {"model": "base", "language": "en"}}
+r = bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt")
+check("com o idioma de quem gravou: o Whisper local nesse idioma, em modo transcrever",
+      r == {"ok": True, "texto": "bom dia, tudo bem?", "provedor": "local", "idioma": "pt", "detectado": "pt"} and ("transcrever", "pt", "transcribe") in PEDIDOS_WHISPER, str(r) + str(PEDIDOS_WHISPER))
+check("o modelo fica carregado (uma vez só)", sum(1 for p in PEDIDOS_WHISPER if p[0] == "modelo") == 1 and bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt").get("ok") is True
+      and sum(1 for p in PEDIDOS_WHISPER if p[0] == "modelo") == 1, str(PEDIDOS_WHISPER))
+check("sem idioma no pedido: o caminho do Hermes, como antes", bridge.voz_transcrever(b"OggS-falso", "a.ogg").get("texto") == "good morning, how are you?")
+check("idioma fora da lista: o caminho do Hermes", bridge.voz_transcrever(b"OggS-falso", "a.ogg", "xx").get("texto") == "good morning, how are you?")
+WHISPER["falhar"] = True
+check("falha no Whisper direto: segue pelo Hermes, sem erro", bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt").get("texto") == "good morning, how are you?")
+WHISPER["falhar"] = False
+ST["whisper_baixado"] = False
+check("modelo ainda não baixado: o Hermes baixa e transcreve (o direto não baixa nada)", bridge.voz_transcrever(b"OggS-falso", "a.ogg", "pt").get("texto") == "good morning, how are you?")
+ST["whisper_baixado"] = True
+t = bridge.voz_transcrever_tarefa(b"OggS-falso", "a.ogg", "pt")
+for _ in range(100):
+    fim = bridge.voz_transcrever_resultado(t["tarefa"])
+    if not fim.get("andando"):
+        break
+    time.sleep(0.02)
+check("a tarefa em segundo plano leva o idioma", fim.get("texto") == "bom dia, tudo bem?" and fim.get("idioma") == "pt", str(fim))
+check("nenhum áudio fica na pasta da voz (idioma)", not [n for n in os.listdir(bridge._voz_pasta()) if n.startswith("t-")])
+CFG["stt"] = {}
 
 
 # 5. a rota da ponte
@@ -312,6 +368,41 @@ check("sem perfil: a voz escolhida, ritmo normal", bridge._perfil_piper("pt_BR-c
 check("edge-tts: voz do idioma com tom", bridge._perfil_edge(1, "pt")[0].startswith("pt-BR-"))
 r = subprocess.run([sys.executable, "-I", HELPER, "--voz", "pt_BR-cadu-medium", "--pasta", pasta, "--texto", entrada, "--saida", saida, "--python", FALSO, "--ritmo", "9"], capture_output=True, timeout=60)
 check("processo próprio: ritmo fora da faixa, recusado", r.returncode == 2)
+
+# rc.50 (item 5): a voz de cada agente pelo Kokoro, num processo próprio; se faltar ou falhar, a ordem de sempre
+check("voz Kokoro: a pedida pelo Ergon é conferida", bridge.voz_kokoro_limpa({"base": "pm_alex", "mistura": {"voz": "am_onyx", "peso": 0.3}, "velocidade": 0.92, "lingua": "pt-br"})
+      == {"base": "pm_alex", "lingua": "pt-br", "velocidade": 0.92, "mistura": {"voz": "am_onyx", "peso": 0.3}})
+check("voz Kokoro: nome estranho, idioma fora da lista ou peso inválido: nada", bridge.voz_kokoro_limpa({"base": "pm_alex;rm -rf"}) is None
+      and bridge.voz_kokoro_limpa({"base": "pm_alex", "lingua": "xx"}) is None and bridge.voz_kokoro_limpa({"base": "pm_alex", "mistura": {"voz": "am_onyx", "peso": True}}) is None)
+check("voz Kokoro: o peso da mistura tem teto (o sotaque de outra língua não aparece)", bridge.voz_kokoro_limpa({"base": "pf_dora", "mistura": {"voz": "af_bella", "peso": 0.9}})["mistura"]["peso"] == 0.45)
+CHAMADAS_KOKORO: list = []
+_orig_inst, _orig_falar = bridge._kokoro_instalado, bridge._falar_kokoro
+def _kok_falar(texto, saida, voz):
+    CHAMADAS_KOKORO.append((texto, voz["base"]))
+    if ST.get("falhar_kokoro"):
+        return False, "falhou de propósito"
+    with open(saida, "wb") as f:
+        f.write(b"RIFF....WAVEfmt kokoro")
+    return True, ""
+bridge._kokoro_instalado = lambda: True
+bridge._falar_kokoro = _kok_falar
+v = bridge.voz_kokoro_limpa({"base": "pm_santa", "velocidade": 1.0, "lingua": "pt-br"})
+r = bridge.voz_falar("Bom dia.", 3, v)
+check("com a voz do agente: fala pelo Kokoro primeiro", r.get("ok") is True and r.get("provedor") == "kokoro" and r.get("tipo") == "audio/wav" and CHAMADAS_KOKORO[-1] == ("Bom dia.", "pm_santa"), str({k: x for k, x in r.items() if k != "audio"}))
+antes = len(CHAMADAS_PIPER)
+ST["falhar_kokoro"] = True
+r = bridge.voz_falar("Bom dia.", 3, v)
+check("Kokoro falhou: segue pelo Piper (a ordem de sempre)", r.get("ok") is True and r.get("provedor") == "piper" and len(CHAMADAS_PIPER) == antes + 1, str({k: x for k, x in r.items() if k != "audio"}))
+ST["falhar_kokoro"] = False
+r = bridge.voz_falar("Bom dia.")
+check("sem voz do agente (o Ouvir da pessoa): não chama o Kokoro", r.get("provedor") == "piper" and len(CHAMADAS_KOKORO) == 2)
+check("nenhum áudio do Kokoro fica na pasta da voz", not [n for n in os.listdir(bridge._voz_pasta()) if n.startswith("k-")])
+check("o estado diz se há Kokoro e se o modelo ainda vai ser baixado", bridge._voz_estado().get("kokoro") is True and bridge._voz_estado()["preparar"].get("kokoro") is True)
+bridge._kokoro_instalado, bridge._falar_kokoro = _orig_inst, _orig_falar
+src_k = open(os.path.join(PLUGINS, "ergon_bridge", "kokoro_processo.py"), encoding="utf-8").read()
+check("nada do kokoro_onnx (nem do phonemizer, GPL) é importado no processo do plugin", "kokoro_onnx" not in sys.modules and "phonemizer" not in sys.modules
+      and not re.search(r"^\s*(from kokoro_onnx|import kokoro_onnx)", open(os.path.join(PLUGINS, "ergon_bridge", "__init__.py"), encoding="utf-8").read(), re.M))
+check("o modelo é conferido pelo SHA-256 fixado", src_k.count("sha256") >= 1 and "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb" in src_k)
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("TUDO OK" if ok else "HÁ FALHAS")

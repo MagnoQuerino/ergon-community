@@ -12,6 +12,9 @@ import { Icon } from '../components/Icon.tsx';
 import { ConfirmPopup } from '../components/ConfirmPopup.tsx';
 import { TEXTO_ANTES_DE_EXCLUIR, TEXTO_EXCLUIR_CONTA } from '../lib/textos-tela.ts';
 import { fmtDataHora, t as tr, tn, useT } from '../i18n/index.ts';
+import { EscolherAprovadores } from '../components/FluxoAprovacao.tsx';
+import { FreioPontes } from '../components/FreioPontes.tsx';
+import type { PessoaAprova, TipoCartao } from '../lib/cartao-tipo.ts';
 
 const when = (iso: string | null) => (iso ? fmtDataHora(iso) : '—');
 /** "Chrome · Windows" a partir do user agent (só para reconhecer a sessão). */
@@ -239,7 +242,11 @@ export function SegurancaPanel({ me, onChanged }: { me: Me; onChanged: () => voi
         ) : <p className="hint warn">{tn('conta.seg.passkeysSoPor', { endereco: <a href={s.publicUrl}>{s.publicUrl}</a> })}</p>}
       </section>
 
+      <NivelAprovacoes souDono={me.role === 'owner'} />
       <ChavesDaEquipe />
+      <Liberacoes />
+      <FluxosAprovacao souDono={me.role === 'owner'} />
+      <FreioPontes />
 
       {s.mode === 'local' && (s.lock.enabled || isolated) && (
         <section className="card">
@@ -336,6 +343,126 @@ function IdleLock({ minutes, owner, busy, onSave }: { minutes: number; owner: bo
         <p className="muted">{t('conta.trava.desligadaTexto')}</p>
       )}
       <p className="hint">{t('conta.trava.dica')}</p>
+    </section>
+  );
+}
+
+/** rc.50 (item 3): o nível de aprovações do workspace (livre, equilibrado, restrito). */
+function NivelAprovacoes({ souDono }: { souDono: boolean }) {
+  const t = useT();
+  const r = useResource<{ nivel: 'livre' | 'equilibrado' | 'restrito' }>('/api/aprovacoes/nivel', ['audit.created']);
+  const [err, setErr] = useState<string | null>(null);
+  const mudar = async (nivel: string) => { setErr(null); try { await api.put('/api/aprovacoes/nivel', { nivel }); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const atual = r.data?.nivel;
+  return (
+    <section className="card">
+      <h3>{t('conta.nivel.titulo')}</h3>
+      <p className="muted small">{t('conta.nivel.texto')}</p>
+      {atual === 'equilibrado' && souDono && <p className="hint small" role="note">{t('conta.nivel.oferta')}</p>}
+      <div className="nivel-aprov" role="radiogroup" aria-label={t('conta.nivel.titulo')}>
+        {(['livre', 'equilibrado', 'restrito'] as const).map((n) => (
+          <label key={n} className={`nivel-aprov__op${atual === n ? ' is-on' : ''}`}>
+            <input type="radio" name="nivel-aprov" checked={atual === n} disabled={!souDono || !atual} onChange={() => void mudar(n)} />
+            <span><b>{t(`conta.nivel.${n}`)}</b><span className="muted small">{t(`conta.nivel.${n}Texto`)}</span></span>
+          </label>
+        ))}
+      </div>
+      {!souDono && <p className="muted small">{t('conta.nivel.soDono')}</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+    </section>
+  );
+}
+
+/** rc.50 (item 11): o que a pessoa liberou sem perguntar (programas que só calculam), para ver e revogar. */
+function Liberacoes() {
+  const t = useT();
+  const r = useResource<Array<{ id: string; tipo: string; escopo: 'conversa' | 'agente' | 'equipe'; agente: string | null; expires_at: string | null }>>('/api/liberacoes', ['proposals.changed', 'audit.created']);
+  const [err, setErr] = useState<string | null>(null);
+  const revogar = async (id: string) => { setErr(null); try { await api.del(`/api/liberacoes/${id}`); r.reload(); } catch (e) { setErr(errMsg(e)); } };
+  return (
+    <section className="card">
+      <h3>{t('conta.liberacoes.titulo')}</h3>
+      <p className="muted small">{t('conta.liberacoes.texto')}</p>
+      {!r.data?.length ? <p className="muted small">{r.error ?? t('conta.liberacoes.nenhuma')}</p> : (
+        <ul className="sec-rows">
+          {r.data.map((l) => (
+            <li key={l.id}><b>{t('conta.liberacoes.calcula')}</b>
+              <span className="muted small">{[l.escopo === 'agente' ? t('conta.liberacoes.agente', { nome: l.agente ?? '' }) : t(`conta.liberacoes.${l.escopo}`), l.expires_at && t('conta.liberacoes.ate', { quando: fmtDataHora(l.expires_at) })].filter(Boolean).join(' · ')}</span>
+              <button className="btn btn--sm btn--ghost" onClick={() => void revogar(l.id)}>{t('conta.liberacoes.revogar')}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <p className="error" role="alert">{err}</p>}
+    </section>
+  );
+}
+
+/** rc.50 (item 14): fluxos de aprovação por regra (quem aprova o quê), a ausência e o registro exportável. */
+const TIPOS_FLUXO = ['envio', 'gasto', 'conta', 'apagar', 'programa', 'acesso', 'agente', 'rotina', 'tarefa', 'setor', 'regra', 'ajuste'] as const;
+function FluxosAprovacao({ souDono }: { souDono: boolean }) {
+  const t = useT();
+  const pessoas = useResource<PessoaAprova[]>('/api/aprovacoes/pessoas', []).data ?? [];
+  const r = useResource<Array<{ id: string; nome: string; ativo: boolean; descricao: string; escopo: { tipos?: TipoCartao[]; valorMin?: number } }>>('/api/aprovacoes/fluxos', ['audit.created']);
+  const [err, setErr] = useState<string | null>(null);
+  const [novo, setNovo] = useState(false);
+  const [nome, setNome] = useState('');
+  const [tipos, setTipos] = useState<string[]>([]);
+  const [valor, setValor] = useState('');
+  const [separacao, setSeparacao] = useState(false);
+  const [ate, setAte] = useState('');
+  const [subst, setSubst] = useState('');
+  const fazer = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); r.reload(); return true; } catch (e) { setErr(errMsg(e)); return false; } };
+  if (pessoas.length < 2) return null;
+  return (
+    <section className="card">
+      <h3>{t('conta.fluxos.titulo')}</h3>
+      <p className="muted small">{t('conta.fluxos.texto')}</p>
+      {!r.data?.length ? <p className="muted small">{r.error ?? t('conta.fluxos.nenhum')}</p> : (
+        <ul className="sec-rows">
+          {r.data.map((f) => (
+            <li key={f.id}><b>{f.nome}</b>
+              <span className="muted small">{[f.escopo.tipos?.length ? f.escopo.tipos.map((x) => t(`conversas.cartao.tipo.${x as TipoCartao}`)).join(', ') : t('conta.fluxos.todos'),
+                f.escopo.valorMin !== undefined ? t('conta.fluxos.acima', { valor: f.escopo.valorMin }) : null, f.descricao].filter(Boolean).join(' · ')}</span>
+              {souDono && <>
+                <button className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.patch(`/api/aprovacoes/fluxos/${f.id}`, { ativo: !f.ativo }))}>{t(f.ativo ? 'conta.fluxos.desligar' : 'conta.fluxos.ligar')}</button>
+                <button className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.del(`/api/aprovacoes/fluxos/${f.id}`))}>{t('conta.fluxos.apagar')}</button>
+              </>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {souDono && !novo && <button className="btn btn--sm" onClick={() => setNovo(true)}>{t('conta.fluxos.novo')}</button>}
+      {souDono && novo && (
+        <div className="fluxo-form">
+          <label className="fluxo-form__logica"><span>{t('conta.fluxos.nome')}</span><input value={nome} maxLength={80} onChange={(e) => setNome(e.target.value)} /></label>
+          <fieldset className="fluxo-form__pessoas"><legend>{t('conta.fluxos.quais')}</legend>
+            {TIPOS_FLUXO.map((x) => (
+              <label key={x} className="fluxo-form__pessoa"><input type="checkbox" checked={tipos.includes(x)} onChange={(e) => setTipos((l) => (e.target.checked ? [...l, x] : l.filter((y) => y !== x)))} />{t(`conversas.cartao.tipo.${x}`)}</label>
+            ))}
+          </fieldset>
+          <label className="fluxo-form__logica"><span>{t('conta.fluxos.valorMin')}</span><input type="number" min={0} value={valor} onChange={(e) => setValor(e.target.value)} /></label>
+          <label className="fluxo-form__pessoa"><input type="checkbox" checked={separacao} onChange={(e) => setSeparacao(e.target.checked)} />{t('conta.fluxos.separacao')}</label>
+          <EscolherAprovadores pessoas={pessoas} onCancelar={() => setNovo(false)} onEnviar={async (fluxo) => {
+            const ok = await fazer(() => api.post('/api/aprovacoes/fluxos', { nome: nome.trim() || t('conta.fluxos.semNome'),
+              escopo: { ...(tipos.length ? { tipos } : {}), ...(valor !== '' ? { valorMin: Number(valor) } : {}) }, fluxo: { ...fluxo, separacao } }));
+            if (ok) { setNovo(false); setNome(''); setTipos([]); setValor(''); setSeparacao(false); }
+          }} />
+        </div>
+      )}
+      <h4>{t('conta.fluxos.ausencia')}</h4>
+      <p className="muted small">{t('conta.fluxos.ausenciaTexto')}</p>
+      <div className="fluxo-form__logica">
+        <input type="date" value={ate} onChange={(e) => setAte(e.target.value)} aria-label={t('conta.fluxos.ate')} />
+        <select value={subst} onChange={(e) => setSubst(e.target.value)} aria-label={t('conta.fluxos.substituto')}>
+          <option value="">{t('conta.fluxos.substituto')}</option>
+          {pessoas.filter((p) => p.papel !== 'viewer').map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+        </select>
+        <button className="btn btn--sm" disabled={!ate || !subst} onClick={() => void fazer(() => api.put('/api/aprovacoes/ausencia', { ate: new Date(`${ate}T23:59:59`).toISOString(), substituto: subst }))}>{t('conta.fluxos.marcar')}</button>
+        <button className="btn btn--sm btn--ghost" onClick={() => void fazer(() => api.put('/api/aprovacoes/ausencia', {}))}>{t('conta.fluxos.voltei')}</button>
+      </div>
+      {souDono && <p><a className="btn btn--sm btn--ghost" href="/api/aprovacoes/registro.csv" download>{t('conta.fluxos.registro')}</a></p>}
+      {err && <p className="error" role="alert">{err}</p>}
     </section>
   );
 }

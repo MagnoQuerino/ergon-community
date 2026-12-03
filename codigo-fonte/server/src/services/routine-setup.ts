@@ -8,6 +8,7 @@
  *   [[configurar-rotina quando="seg a sex 07:45" ajuste="foco e formato para este usuário" parada="3" resumo="o que mudou"]]
  *   [[perguntar pergunta="…" opcoes="A|B|C"]]   (só se a escolha mudar muito o resultado e os dados não derem pista)
  */
+import { AJUSTE_MAX } from './rotina-ajustes.ts';
 import type { Db } from '../db/db.ts';
 import { clip, fold } from '../lib/util.ts';
 import { SOURCES, type RoutineTemplate, type Trigger } from './routine-catalog.ts';
@@ -140,7 +141,7 @@ export function parseSetupReply(text: string | null, tz: string): SetupReply {
       const stale = Number(a.parada);
       out.config = {
         trigger: a.quando ? parseWhen(a.quando, tz) : undefined,
-        extra: a.ajuste ? clip(a.ajuste, 600) : undefined,
+        extra: a.ajuste ? clip(a.ajuste, AJUSTE_MAX) : undefined,
         staleDays: Number.isFinite(stale) && stale >= 1 && stale <= 60 ? Math.round(stale) : undefined,
         summary: clip(a.resumo ?? '', 200),
         name: a.nome ? clip(a.nome, 60) : undefined,

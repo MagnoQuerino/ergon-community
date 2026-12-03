@@ -17,6 +17,22 @@ export function TextoDaAprovacao({ resumo, risco, detalhe }: { resumo: string; r
   );
 }
 
+/** rc.50 (item 11): por quanto tempo liberar os programas que só calculam, no mesmo clique de aprovar. */
+export const LIBERAR = ['uma', 'conversa', '24h', 'agente', 'equipe'] as const;
+export type Liberar = (typeof LIBERAR)[number];
+export function EscolhaLiberar({ valor, onChange }: { valor: Liberar; onChange: (v: Liberar) => void }) {
+  const t = useT();
+  return (
+    <label className="aprov__liberar">{t('conversas.liberar.rotulo')}
+      <select value={valor} onChange={(e) => onChange(e.target.value as Liberar)}>
+        {LIBERAR.map((v) => <option key={v} value={v}>{t(`conversas.liberar.${v}`)}</option>)}
+      </select>
+    </label>
+  );
+}
+/** O que vai no pedido de decisão: nada quando é só desta vez. */
+export const extraDeLiberar = (v: Liberar | undefined): { liberar?: Exclude<Liberar, 'uma'> } => (v && v !== 'uma' ? { liberar: v } : {});
+
 /** O comando, recolhido: aberto só por quem quer conferir. */
 export function DetalhesTecnicos({ texto }: { texto: string }) {
   const t = useT();

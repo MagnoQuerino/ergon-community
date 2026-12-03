@@ -17,6 +17,8 @@ interface TaskRow {
   /** fila da equipe: marcado como prioridade; posição dada por você (null = ordem de chegada) */
   priority: number; queue_pos: number | null;
   origin: TaskOrigin; source_event_id: string | null; is_fixture: number; revision: number; archived: number;
+  /** rc.51: o selo "veio de fora" (de onde), quando o card nasceu depois de ler conteúdo de fora */
+  de_fora?: string | null;
   created_at: string; updated_at: string;
   /** prazo (AAAA-MM-DD) ou null */
   due_on: string | null;
@@ -259,7 +261,7 @@ export function boardView(db: Db, workspaceId: string, boardId: string, userId?:
   // no quadro da equipe, cada card mostra também o andamento real: execução ativa, revisão e repasses
   const tasks = db.all(
     `SELECT t.id, t.number, t.column_id, t.agent_id, t.title, t.description, t.completed, t.completed_by, t.completed_at, t.origin,
-            t.is_fixture, t.revision, t.updated_at, t.created_at, t.parent_task_id, t.external_assignee, t.due_on, t.work_state, t.requires_approval, t.priority,
+            t.is_fixture, t.revision, t.updated_at, t.created_at, t.parent_task_id, t.external_assignee, t.due_on, t.work_state, t.requires_approval, t.priority, t.de_fora,
             (SELECT COUNT(*) FROM task_artifacts ta WHERE ta.task_id = t.id AND ta.role = 'entrada') AS inputs,
             (SELECT COUNT(*) FROM task_artifacts ta WHERE ta.task_id = t.id AND ta.role = 'entregavel') AS deliverables,
             -- card novo cuja criação no aplicativo falhou ainda não tem vínculo: o motivo vem da fila de escrita

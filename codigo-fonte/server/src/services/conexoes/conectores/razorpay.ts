@@ -109,6 +109,7 @@ export const RAZORPAY: ConectorDef = {
     // -------------------------------------------------------------------------- link de pagamento (pede confirmação)
     { id: 'razorpay.criar_link', descricao: 'cria um link de pagamento (aceita UPI, cartão e outros; upi=true faz um link só de UPI). Sempre pede a confirmação da pessoa', rotulo: 'cria link de pagamento (sempre pede a sua confirmação)',
       risco: (a) => (avisa(a) ? 'enviar' : 'organizar'),
+      grau: 'pagamento',
       sempreConfirma: 'é uma cobrança em nome da empresa: criar link de pagamento no Razorpay sempre pede a sua confirmação',
       params: {
         valor: { tipo: 'numero', obrigatorio: true, descricao: 'valor em rupias (ex.: 1499.50)' },
@@ -147,7 +148,7 @@ export const RAZORPAY: ConectorDef = {
       url: (j) => (typeof j?.short_url === 'string' && j.short_url.startsWith('https://') ? j.short_url : null) },
     // ------------------------------------------------------------------------- movem dinheiro (sempre-protegidas)
     { id: 'razorpay.reembolsar', descricao: 'devolve ao cliente um pagamento capturado, inteiro ou parte. Move dinheiro: pede a aprovação da pessoa sempre', rotulo: 'reembolsa um pagamento (sempre pede a sua aprovação)', risco: 'enviar',
-      protegida: 'reembolso devolve dinheiro da empresa ao cliente e não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"',
+      grau: 'pagamento', protegida: 'reembolso devolve dinheiro da empresa ao cliente e não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"',
       params: P_REEMBOLSO,
       resumo: (a) => `Reembolsar ${vazio(a.valor) ? 'o valor inteiro' : (() => { try { return emRupias(paraPaise('valor', a.valor)); } catch { return String(a.valor); } })()} do pagamento ${String(a.pagamento)} no Razorpay${a.velocidade === 'optimum' ? ', instantâneo (com taxa)' : ''}${a.motivo ? `. Motivo: ${String(a.motivo)}` : ''}`,
       preparar: async (ctx, a) => {
@@ -159,7 +160,7 @@ export const RAZORPAY: ConectorDef = {
       corpo: (a: Args) => ({ ...(vazio(a.valor) ? {} : { amount: paraPaise('valor', a.valor) }), speed: a.velocidade, ...(a.motivo ? { notes: { motivo: a.motivo } } : {}) }),
       texto: (j) => `Reembolso pedido ao Razorpay: ${linhaReembolso(j)}.` },
     { id: 'razorpay.capturar', descricao: 'captura um pagamento só autorizado (cobra do cliente de fato). Move dinheiro: pede a aprovação da pessoa sempre', rotulo: 'captura um pagamento autorizado (sempre pede a sua aprovação)', risco: 'enviar',
-      protegida: 'capturar cobra o cliente de fato: pede a sua aprovação sempre, mesmo com "Liberar tudo"',
+      grau: 'pagamento', protegida: 'capturar cobra o cliente de fato: pede a sua aprovação sempre, mesmo com "Liberar tudo"',
       params: { pagamento: ID('do pagamento (pay_...)'), valor: { tipo: 'numero', obrigatorio: true, descricao: 'valor em rupias, igual ao autorizado' }, moeda: { tipo: 'texto', descricao: 'moeda (padrão INR)', padrao: 'INR' } },
       resumo: (a) => `Capturar ${(() => { try { return emRupias(paraPaise('valor', a.valor), a.moeda); } catch { return String(a.valor); } })()} do pagamento ${String(a.pagamento)} no Razorpay (o cliente é cobrado)`,
       preparar: async (ctx, a) => {

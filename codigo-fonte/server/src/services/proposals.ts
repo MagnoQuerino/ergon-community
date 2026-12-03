@@ -5,6 +5,8 @@
  *   [[mover agente="Fídias" setor="Comunicação"]]
  *   [[novo-agente nome="Temístocles" papel="Vendas e propostas comerciais" setor="automático"]]
  */
+import type { Grau } from '../../../shared/grau.ts';
+import { modeloDoCartao, type ModeloCartao } from './cartao-modelo.ts';
 import { modeloDaTarefa } from './resumo-tarefa.ts';
 import type { Db } from '../db/db.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../lib/util.ts';
@@ -77,7 +79,7 @@ export type Proposal =
    * aprovação nativa (rc.27, aprovacoes.ts): o motor parou o turno pedindo a sua aprovação para um comando de risco
    * (approval.request); pedido = o id do pedido no motor
    */
-  | { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true }
+  | { kind: 'aprovacao'; pedido: string; agente: string; comando: string; descricao: string; resumo: string; contexto?: string | null; envio?: true; grau?: Grau | null }
   /**
    * gestão pelo coordenador (rc.29, gestao.ts): uma mudança de configuração que ele pediu pela ferramenta de gestão. O
    * clique roda a MESMA rota da tela, com a sessão de quem clicou; resumo: o que muda, em linguagem simples
@@ -379,8 +381,8 @@ const SEM_FALHA = "COALESCE((SELECT y.state FROM task_results y WHERE y.task_id 
  */
 export function pendingDecisions(db: Db, workspaceId: string) {
   // ação numa conta pedida num card da equipe: o card (#N, com link) e quem pediu vêm da execução
-  const proposals = comResumoT(db.all<{ id: string; kind: string; summary: string; payload: string | null; gestao_payload?: string | null; aprovacao_payload?: string | null; created_at: string; conversation_id: string | null; agent_id: string | null; agent_name: string | null; purpose: string | null; task_id: string | null; task_number: number | null }>(
-    `SELECT p.id, p.kind, p.summary, CASE WHEN p.kind IN ('regra', 'segredo') OR (p.kind = 'question' AND p.conversation_id IS NULL) THEN p.payload END AS payload, CASE WHEN p.kind = 'gestao' THEN p.payload END AS gestao_payload, CASE WHEN p.kind = 'aprovacao' THEN p.payload END AS aprovacao_payload, p.created_at, p.conversation_id, c.agent_id, COALESCE(a.name, ra.name) AS agent_name, c.purpose, t.id AS task_id, t.number AS task_number
+  const proposals = comResumoT(db, db.all<{ id: string; kind: string; summary: string; payload: string | null; gestao_payload?: string | null; aprovacao_payload?: string | null; created_at: string; conversation_id: string | null; agent_id: string | null; agent_name: string | null; purpose: string | null; task_id: string | null; task_number: number | null }>(
+    `SELECT p.id, p.kind, p.summary, CASE WHEN p.kind IN ('regra', 'segredo') OR (p.kind = 'question' AND p.conversation_id IS NULL) THEN p.payload END AS payload, CASE WHEN p.kind = 'gestao' THEN p.payload END AS gestao_payload, CASE WHEN p.kind = 'aprovacao' THEN p.payload END AS aprovacao_payload, p.payload AS modelo_payload, p.created_at, p.conversation_id, c.agent_id, COALESCE(a.name, ra.name) AS agent_name, c.purpose, t.id AS task_id, t.number AS task_number
        FROM agent_proposals p LEFT JOIN conversations c ON c.id = p.conversation_id LEFT JOIN agents a ON a.id = c.agent_id
        LEFT JOIN runs r ON r.id = p.run_id AND p.kind IN ('conexao', 'depois_de_ler', 'aprovacao', 'segredo', 'question', 'gestao') LEFT JOIN agents ra ON ra.id = r.agent_id LEFT JOIN tasks t ON t.id = r.task_id
       WHERE p.workspace_id = ? AND p.status = 'proposed' AND p.kind <> 'info_request' ORDER BY p.created_at DESC LIMIT 50`, workspaceId));
@@ -459,20 +461,29 @@ export function answerQuestion(db: Db, bus: Bus, workspaceId: string, userId: st
  * do payload, então o cartão gravado antes desta versão também perde o comando do texto), a etiqueta do risco (risco,
  * risco_t) e o comando sem os caminhos internos só em `detalhe` (a tela o mostra recolhido, em "Ver detalhes técnicos").
  */
-function comResumoT<T extends { gestao_payload?: string | null; aprovacao_payload?: string | null }>(rows: T[]): Array<Omit<T, 'gestao_payload' | 'aprovacao_payload'> & { summary_t?: unknown }> {
-  return rows.map(({ gestao_payload, aprovacao_payload, ...x }) => {
-    if (aprovacao_payload) {
-      const v = vistaDaAprovacao(aprovacao_payload);
-      return v ? { ...x, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}) } : x;
-    }
-    if (!gestao_payload) return x;
-    try { const t = (JSON.parse(gestao_payload) as { resumo_t?: unknown }).resumo_t; return t ? { ...x, summary_t: t } : x; } catch { return x; }
+function comResumoT<T extends { gestao_payload?: string | null; aprovacao_payload?: string | null; modelo_payload?: string | null; kind?: string; summary?: string }>(db: Db, rows: T[]): Array<Omit<T, 'gestao_payload' | 'aprovacao_payload' | 'modelo_payload'> & { summary_t?: unknown; modelo?: ModeloCartao }> {
+  return rows.map(({ gestao_payload, aprovacao_payload, modelo_payload, ...x }) => {
+    const out = ((): Omit<T, 'gestao_payload' | 'aprovacao_payload' | 'modelo_payload'> & { summary_t?: unknown; risco?: string } => {
+      if (aprovacao_payload) {
+        const v = vistaDaAprovacao(aprovacao_payload);
+        return v ? { ...x, summary: v.resumo, summary_t: v.resumo_t, detalhe: v.detalhe, ...(v.risco ? { risco: v.risco, risco_t: v.risco_t } : {}), ...(v.liberavel ? { liberavel: true } : {}) } : x;
+      }
+      if (!gestao_payload) return x;
+      try { const t = (JSON.parse(gestao_payload) as { resumo_t?: unknown }).resumo_t; return t ? { ...x, summary_t: t } : x; } catch { return x; }
+    })();
+    // rc.50 (item 13): o modelo fixo do cartão (tipo, título, tópicos, selos), montado do que o cartão guarda
+    if (!x.kind) return out;
+    const m = modeloDoCartao(db, { kind: x.kind, summary: String(out.summary ?? ''), payload: modelo_payload ?? null });
+    const r = out.risco;
+    if (x.kind === 'aprovacao' && r) m.selos = [...new Set([...m.selos, ...(r === 'só calcula' ? ['soCalcula' as const] : r === 'mexe em arquivos' ? ['mexeArquivos' as const] : r === 'usa a internet' ? ['usaInternet' as const] : r === 'apaga' ? ['apaga' as const] : [])])];
+    if (x.kind === 'aprovacao' && r === 'só calcula') m.tipo = 'calculo';
+    return { ...out, modelo: m };
   });
 }
 
 export function listProposals(db: Db, workspaceId: string, conversationId?: string | null) {
-  return comResumoT(db.all<{ gestao_payload?: string | null; aprovacao_payload?: string | null }>(
-    `SELECT id, conversation_id, run_id, kind, summary, status, result, created_at, decided_at, CASE WHEN kind IN ('question', 'info_request', 'handoff', 'regra', 'segredo') THEN payload END AS payload, CASE WHEN kind = 'gestao' THEN payload END AS gestao_payload, CASE WHEN kind = 'aprovacao' THEN payload END AS aprovacao_payload FROM agent_proposals
+  return comResumoT(db, db.all<{ id: string; gestao_payload?: string | null; aprovacao_payload?: string | null }>(
+    `SELECT id, conversation_id, run_id, kind, summary, status, result, created_at, decided_at, CASE WHEN kind IN ('question', 'info_request', 'handoff', 'regra', 'segredo') THEN payload END AS payload, CASE WHEN kind = 'gestao' THEN payload END AS gestao_payload, CASE WHEN kind = 'aprovacao' THEN payload END AS aprovacao_payload, payload AS modelo_payload FROM agent_proposals
       WHERE workspace_id = ? ${conversationId ? 'AND (conversation_id = ? OR id IN (SELECT proposal_id FROM proposal_links WHERE conversation_id = ?))' : ''} ORDER BY created_at DESC LIMIT 50`,
     ...(conversationId ? [workspaceId, conversationId, conversationId] : [workspaceId])));
 }

@@ -21,6 +21,7 @@ interface Preview { packageId: string; version: string; kind: string; title: str
 const KIND: Record<string, Extract<Chave, `documentos.pacotes.tipo.${string}`>> = {
   skin: 'documentos.pacotes.tipo.skin', 'city-theme': 'documentos.pacotes.tipo.cityTheme', fx: 'documentos.pacotes.tipo.fx', pet: 'documentos.pacotes.tipo.pet',
   'character-look': 'documentos.pacotes.tipo.characterLook', 'team-blueprint': 'documentos.pacotes.tipo.teamBlueprint', skill: 'documentos.pacotes.tipo.skill', plugin: 'documentos.pacotes.tipo.plugin',
+  'tema-plataforma': 'documentos.pacotes.tipo.temaPlataforma',
 };
 /** O nome do tipo no idioma da tela (um tipo novo, que esta versão não conhece, aparece como veio). */
 export const tipoDe = (kind: string): string => (KIND[kind] ? t(KIND[kind]) : kind);
@@ -69,13 +70,13 @@ export interface CatalogPreview {
 }
 export interface CatalogItem { id: string; version: string; title: string; summary: string; kind: string; verified: boolean; installed: boolean; author?: string; preview?: CatalogPreview }
 
-const INSTALAVEIS = ['city-theme', 'fx', 'pet', 'character-look', 'team-blueprint', 'skin'];
+const INSTALAVEIS = ['city-theme', 'fx', 'pet', 'character-look', 'team-blueprint', 'skin', 'tema-plataforma'];
 const CATEGORIAS: Array<{ k: string; l: Extract<Chave, `documentos.pacotes.cat.${string}`> }> = [
-  { k: 'todos', l: 'documentos.pacotes.cat.todos' }, { k: 'skin', l: 'documentos.pacotes.cat.skins' }, { k: 'city-theme', l: 'documentos.pacotes.cat.temas' },
+  { k: 'todos', l: 'documentos.pacotes.cat.todos' }, { k: 'skin', l: 'documentos.pacotes.cat.skins' }, { k: 'city-theme', l: 'documentos.pacotes.cat.temas' }, { k: 'tema-plataforma', l: 'documentos.pacotes.cat.temasPlataforma' },
   { k: 'fx', l: 'documentos.pacotes.cat.efeitos' }, { k: 'pet', l: 'documentos.pacotes.cat.pets' }, { k: 'team-blueprint', l: 'documentos.pacotes.cat.equipes' },
   { k: 'skill', l: 'documentos.pacotes.cat.competencias' }, { k: 'outros', l: 'documentos.pacotes.cat.outros' },
 ];
-const PRINCIPAIS = new Set(['skin', 'city-theme', 'fx', 'pet', 'team-blueprint', 'skill']);
+const PRINCIPAIS = new Set(['skin', 'city-theme', 'tema-plataforma', 'fx', 'pet', 'team-blueprint', 'skill']);
 const POR_PAGINA = 9;
 
 /** "Foto" da cidade com a skin ou o tema do pacote: os mesmos prédios, chão e moradores da cidade. */
@@ -149,7 +150,7 @@ export function PreviaPacote({ item, agent }: { item: CatalogItem; agent: Previe
 /** O que cada categoria é, em uma frase (as Equipes, principalmente, não são óbvias). */
 const SOBRE: Record<string, Extract<Chave, `documentos.pacotes.sobre.${string}`>> = {
   skin: 'documentos.pacotes.sobre.skin', 'city-theme': 'documentos.pacotes.sobre.cityTheme', fx: 'documentos.pacotes.sobre.fx', pet: 'documentos.pacotes.sobre.pet',
-  'team-blueprint': 'documentos.pacotes.sobre.teamBlueprint',
+  'team-blueprint': 'documentos.pacotes.sobre.teamBlueprint', 'tema-plataforma': 'documentos.pacotes.sobre.temaPlataforma',
 };
 
 /** De onde vem cada item: oficial do Ergon (embutido), modelo da comunidade que vem com o Ergon, o catálogo público

@@ -1,0 +1,23 @@
+{
+  "id": "overlay-obs",
+  "nome": "Overlay para o OBS",
+  "autor": "Ergon (exemplo)",
+  "descricao": "A equipe trabalhando, ao vivo, na sua transmissão.",
+  "tipo": "outro",
+  "plataformas": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "repositorio": "https://github.com/magnoquerino/ergon-community/tree/main/codigo-fonte/ponte/exemplos/overlay-obs",
+  "escopos": [
+    "estado:ler",
+    "eventos:ler"
+  ],
+  "faces": [
+    "rest",
+    "eventos"
+  ],
+  "licenca": "PolyForm-Noncommercial-1.0.0",
+  "versao": "1.0.0"
+}

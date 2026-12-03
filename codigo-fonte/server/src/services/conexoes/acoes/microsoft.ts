@@ -1075,7 +1075,7 @@ const ACOES_ESCRITORIO: Acao[] = [
     resumo: (a) => `Mandar para a Lixeira do OneDrive o item ${s(a, 'id')}`,
     async preparar(c, a) { const m = await item(c, a); return { detalhe: `${m.folder ? 'Pasta' : 'Arquivo'}: ${d(m.name)}` }; },
     async run(c, a) { await c.http(`${baseItem(a)}/items/${seg(precisa(a, 'id', 1000))}`, { method: 'DELETE', kind: 'write' }); return { texto: 'Foi para a Lixeira do OneDrive (dá para recuperar).' }; } },
-  { id: 'arquivos.apagar_de_vez', risco: 'apagar', protegida: 'apagar de vez não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"', escopos: ['Files.ReadWrite'],
+  { id: 'arquivos.apagar_de_vez', risco: 'apagar', grau: 'apagar_de_vez', protegida: 'apagar de vez não tem volta: pede a sua aprovação sempre, mesmo com "Liberar tudo"', escopos: ['Files.ReadWrite'],
     descricao: 'apaga um arquivo do OneDrive DE VEZ, sem Lixeira. Só quando a pessoa pediu com todas as letras', rotulo: 'apaga um arquivo de vez, sem lixeira (sempre pede a sua aprovação)', params: { id: P_ID_ITEM, drive_id: P_DRIVE },
     resumo: (a) => `APAGAR DE VEZ, sem Lixeira, o item ${s(a, 'id')} do OneDrive`,
     async preparar(c, a) { const m = await item(c, a); return { detalhe: `${m.folder ? 'Pasta (com tudo dentro)' : 'Arquivo'}: ${d(m.name)}` }; },

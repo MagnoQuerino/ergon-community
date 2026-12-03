@@ -77,13 +77,13 @@ async function resolverPublico(host: string, o: OpcoesBusca): Promise<string> {
   return ips[0];
 }
 
-function pedido(x: URL, ip: string, o: Required<Pick<OpcoesBusca, 'maxBytes'>> & { fim: number }): Promise<{ status: number; tipo: string; local: string | null; corpo: Buffer }> {
+function pedido(x: URL, ip: string, o: Required<Pick<OpcoesBusca, 'maxBytes'>> & { fim: number; metodo?: string; cabecalhos?: Record<string, string>; corpo?: string }): Promise<{ status: number; tipo: string; local: string | null; corpo: Buffer }> {
   return new Promise((ok, falha) => {
     const lib = x.protocol === 'https:' ? https : http;
     const resto = Math.max(1, o.fim - Date.now());
     const req = lib.request({
-      host: ip, port: x.port || (x.protocol === 'https:' ? 443 : 80), path: `${x.pathname}${x.search}`, method: 'GET', servername: net.isIP(x.hostname) ? undefined : x.hostname,
-      headers: { host: x.host, 'user-agent': 'Mozilla/5.0 (compatible; ErgonPreview/1.0)', accept: 'text/html,application/xhtml+xml,image/*;q=0.9,*/*;q=0.5', 'accept-language': 'pt-BR,pt;q=0.9,en;q=0.6' },
+      host: ip, port: x.port || (x.protocol === 'https:' ? 443 : 80), path: `${x.pathname}${x.search}`, method: o.metodo ?? 'GET', servername: net.isIP(x.hostname) ? undefined : x.hostname,
+      headers: o.cabecalhos ? { host: x.host, ...o.cabecalhos } : { host: x.host, 'user-agent': 'Mozilla/5.0 (compatible; ErgonPreview/1.0)', accept: 'text/html,application/xhtml+xml,image/*;q=0.9,*/*;q=0.5', 'accept-language': 'pt-BR,pt;q=0.9,en;q=0.6' },
       timeout: resto, agent: false,
       // a conexão vai ao IP conferido; o nome não é resolvido de novo
       lookup: (_h: string, _o: unknown, cb: (e: Error | null, a: string, f: number) => void) => cb(null, ip, net.isIPv6(ip) ? 6 : 4),
@@ -98,8 +98,16 @@ function pedido(x: URL, ip: string, o: Required<Pick<OpcoesBusca, 'maxBytes'>> &
     req.on('timeout', () => req.destroy(new Recusado('tempo esgotado')));
     req.on('error', (e) => { clearTimeout(timer); falha(e instanceof Recusado ? e : new Recusado('não respondeu')); });
     req.on('close', () => clearTimeout(timer));
-    req.end();
+    req.end(o.corpo);
   });
+}
+
+/** POST seguro (webhooks da Ponte na nuvem): o mesmo crivo do GET, sem seguir redirecionamento. */
+export async function postarSeguro(url: string, corpo: string, cabecalhos: Record<string, string>, o: OpcoesBusca = {}): Promise<{ status: number }> {
+  const x = conferirUrl(url);
+  const ip = await resolverPublico(x.hostname, o);
+  const r = await pedido(x, ip, { maxBytes: 16 * 1024, fim: Date.now() + (o.tempoMs ?? 10_000), metodo: 'POST', cabecalhos: { ...cabecalhos, 'content-length': String(Buffer.byteLength(corpo)) }, corpo });
+  return { status: r.status };
 }
 
 /** GET seguro: segue até 3 redirecionamentos, cada um conferido; corta no tamanho máximo. */

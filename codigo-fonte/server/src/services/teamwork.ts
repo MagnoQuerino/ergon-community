@@ -26,7 +26,7 @@ import { pedeParaCriarArquivo } from './documents.ts';
 import { parseTaskProposals, recordProposals } from './proposals.ts';
 import { parseDue } from './due.ts';
 import { parseRenames, renameCard } from './card-title.ts';
-import { cadeiaDe, lidoEm, marcarEm } from './conexoes/marca.ts';
+import { cadeiaDe, lidoEm, marcarEm, selarCard, seloDeFora } from './conexoes/marca.ts';
 import { workspaceTz } from './routine-proposals.ts';
 import { colunaPorChave, type ChaveColuna } from './colunas.ts';
 import { remoteHolder, taskCard } from './remote-work.ts';
@@ -268,6 +268,7 @@ export class Teamwork {
         boardId: defaultBoard(this.db, ws).id, columnId: this.column(defaultBoard(this.db, ws).id, COLS.todo) ?? undefined,
         agentId: to.id, origin: 'chat',
       });
+      selarCard(this.db, r, t.id);
       if (r.task_id) this.db.run('UPDATE tasks SET parent_task_id = ? WHERE id = ?', r.task_id, t.id);
       // pedido feito na conversa: a resposta do colega volta para lá, e quem pediu entrega
       else if (r.kind === 'chat' && r.conversation_id) this.purpose.attach(ws, t.id, r);
@@ -641,7 +642,7 @@ export class Teamwork {
         ? `Você é ${c.who.name}. ${c.coord && c.coord.id !== c.who.id ? `${c.coord.name}, que coordena a equipe, chamou você` : 'A equipe chamou você'} como reforço para montar uma estratégia NOVA para este card (rodada ${c.round} de ${PERSIST_ROUNDS}): as tentativas anteriores não resolveram.`
         : `Você coordena a equipe. Um card travou e você decide como ele segue até a entrega (rodada ${c.round} de ${PERSIST_ROUNDS}).`,
       '',
-      `Card #${t.number}: ${t.title}`,
+      `Card #${t.number}: ${t.title}`, seloDeFora(this.db, t.id),
       purpose ? `Pedido do usuário (o objetivo): “${clip(purpose, 4000)}”` : clip(t.description, 4000),
       steps.length ? `\nEtapas do card:\n${steps.map((s) => `${s.position}. ${names.get(s.agent_id) ?? 'Agente'} — ${s.title} [${s.status}]${s.output ? `\n${clip(stripControl(s.output), each)}` : ''}`).join('\n\n')}` : '',
       files ? `\n${files}` : '',
@@ -726,7 +727,7 @@ export class Teamwork {
         dueOn: parseDue(p.due || (many ? x.title : x.purpose || x.title), tz), // "até sexta" no pedido: o card já nasce com o prazo
         titleSource: x.titleSource,
       }), { group: many ? String(i + 1) : undefined, quiet: many });
-      if (m) made.push({ taskId: m.taskId, number: m.number, title: m.title, plan: p, i, after: p.after ?? [] });
+      if (m) { selarCard(this.db, r, m.taskId); made.push({ taskId: m.taskId, number: m.number, title: m.title, plan: p, i, after: p.after ?? [] }); }
     }
     if (!made.length) return [];
     // ordem da fila: a recomendada; "depois de": pela ordem (ou posição) dos planos desta resposta
@@ -1162,6 +1163,7 @@ export class Teamwork {
     const closing = plan && !plan.last ? STEP_CLOSING : `${CLOSING[kind] ?? CLOSING.informativo} ${PARA_VOCE}\n\n${instrucaoEntregar(lerAjustes(this.db, workspaceId))}\n`;
     const input = [
       `Tarefa #${t.number}: ${t.title}`, plan ? plan.text : t.description,
+      seloDeFora(this.db, t.id),
       files ? `\n${files}` : '',
       results.length ? `\nAjuda que você recebeu dos colegas:\n${results.join('\n\n')}` : '',
       decididas.length ? `\nO que a pessoa decidiu nos cartões de confirmação das Conexões:\n${decididas.join('\n\n')}` : '',

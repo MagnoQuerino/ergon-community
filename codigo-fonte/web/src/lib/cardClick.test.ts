@@ -255,8 +255,10 @@ test('Pessoas, Aguardando você, Equipe e a janela do agente usam o mesmo padrã
   assert.match(d, /onClick=\{onOpen \? cardClick\(onOpen\) : undefined\}/);
   // errar Aprovar/Recusar por pouco não tira a pessoa do painel
   assert.ok(d.includes('<div className={`${FILEIRA} dec-card__acts`} data-card-skip>{actions}</div>'));
-  // o cartão que pede para Confirmar um envio em nome da pessoa não abre inteiro: só pelo "#N · quem" (rc.28: o selo com ícone)
-  assert.match(d, /<article key=\{p\.id\} className="dec-card">\s*<div className="dec-card__top">\s*<Selo icone=\{[^}]+\}>\{KIND\[p\.kind\]\}/);
+  // o cartão que pede para Confirmar um envio em nome da pessoa não abre inteiro: só pelo "#N · quem" (rc.50: o cartão com
+  // modelo fixo, sem clique no corpo; o card ou a conversa abrem pelo link da linha de baixo do título)
+  assert.match(d, /<CartaoModelo key=\{p\.id\}[^>]*\s+meta=\{p\.task_id \? <button type="button" className=\{ACAO\.leve\} onClick=\{\(\) => abrirCard\(p\.task_id!\)\}/);
+  assert.doesNotMatch(ler('components/CartaoModelo.tsx'), /onClick|cardClick/);
   assert.doesNotMatch(d, /cardClick\(\(\) => openCard\(p\.task_id!\)\)/);
   const e = ler('views/AgentesView.tsx');
   assert.match(e, /onClick=\{cardClick\(open\)\}/);

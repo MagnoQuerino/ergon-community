@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { VozDoAgente } from './VozDoAgente.tsx';
 import { nomeDaConstrucao } from '../world/buildings.ts';
 import { daSemente, nomeDaFerramenta, notaDaFerramenta } from '../i18n/sementes.ts';
 import { api, errMsg, requestId } from '../lib/api.ts';
@@ -312,6 +313,8 @@ function ProfileEditor({ agent, row, sectors, coordName, reload, onClose, onDirt
         <button className="btn btn--sm" onClick={draft} disabled={!!drafting || !f.role.trim()}><Icon name="edit" size={13} /> {t(drafting ? 'agente.perfil.escrevendo' : 'agente.perfil.escreverComCoordenacao')}</button>
         <span className="hint">{t('agente.perfil.escreverDica', { coord: coordName })}</span>
       </div>}
+
+      <VozDoAgente agentId={agent.id} />
 
       <div className="block">
         <h4>{t('agente.perfil.metodos')}</h4>

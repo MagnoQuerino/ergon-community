@@ -126,7 +126,7 @@ type ContaDoTeams = 'sua' | 'outra_pessoa' | 'organizacao' | 'outra_organizacao'
 interface TeamsAppDeps {
   db: Db; bus: Bus; cfg: Config; vault: Vault; executor: RunExecutor; owners: WorkspaceOwners;
   /** a mesma decisão de POST /api/proposals/:id (conexões, depois de ler e as demais), com os mesmos ganchos */
-  decidir: (ws: string, userId: string, proposalId: string, decisao: 'apply' | 'reject') => Promise<{ status: string; result: string }>;
+  decidir: (ws: string, userId: string, proposalId: string, decisao: 'apply' | 'reject', canal?: string) => Promise<{ status: string; result: string }>;
   edition: 'community' | 'private';
   appVersion: string;
   fetch?: typeof fetch;
@@ -800,7 +800,7 @@ export class TeamsApp {
     try {
       const prop = this.d.db.get<{ status: string }>('SELECT status FROM agent_proposals WHERE id = ? AND workspace_id = ?', r.message_id, b.workspace_id);
       if (prop?.status === 'proposed') {
-        try { await this.d.decidir(b.workspace_id, b.user_id, r.message_id, r.decision); }
+        try { await this.d.decidir(b.workspace_id, b.user_id, r.message_id, r.decision, 'teams'); }
         catch (err) { log.warn({ erro: (err as Error).message.slice(0, 120) }, 'teams: decisão pelo cartão falhou'); }
       }
       if (!this.ligado) return; // desligando no meio: a decisão volta no próximo início (quem decide confere o estado)

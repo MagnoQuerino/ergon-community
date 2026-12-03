@@ -11,7 +11,8 @@ import { useT } from '../i18n/index.ts';
 import { Loading } from '../brand/Brand.tsx';
 import { Icon } from './Icon.tsx';
 import { TextoLongo } from './TextoLongo.tsx';
-import { TextoDaAprovacao } from './CartaoAprovacao.tsx';
+import { CartaoModelo } from './CartaoModelo.tsx';
+import { EscolhaLiberar, extraDeLiberar, TextoDaAprovacao, type Liberar } from './CartaoAprovacao.tsx';
 import { BotoesPrazo, BotoesRegra, alcanceSugerido } from './CartaoRegra.tsx';
 import { Selo } from './Selo.tsx';
 import { AvisosDeSalas } from './Salas.tsx';
@@ -93,7 +94,8 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
   // (o aviso do campo vazio sai ao enviar: "seguir sem" não fica com "Escreva a sua resposta." embaixo)
   const respond = (taskId: string, action: 'answer' | 'approve' | 'return', note?: string) => { semAviso(taskId); return act(taskId, action, async () => { const r = await api.post<{ result: string }>(`/api/tasks/${taskId}/respond`, note ? { action, text: note } : { action }); setText((x) => ({ ...x, [taskId]: '' })); setReturning((cur) => (cur === taskId ? null : cur)); return r; }); };
   // extra: o alcance (cartão de regra) ou o prazo (aprovação depois de ler) do botão escolhido; quem recusou lê "Recusando…"
-  const proposal = (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string } = {}) => act(id, decision, () => api.post(`/api/proposals/${id}`, { decision, ...extra }));
+  const [liberarDe, setLiberarDe] = useState<Record<string, Liberar>>({});
+  const proposal = (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string; liberar?: string } = {}) => act(id, decision, () => api.post(`/api/proposals/${id}`, { decision, ...extra }));
   const ocupadoDe = (id: string) => (vai(id, 'reject') ? 'recusar' as const : vai(id) ? 'aplicar' as const : false);
   const decidirItem = (id: string, decision: 'apply' | 'reject', fn: () => Promise<unknown>) => void act(id, decision, fn);
   const x = d.data;
@@ -173,24 +175,21 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
             // ação numa conta: o texto inteiro (recolhido quando longo) e de onde veio — o card (#N · quem pediu) ou a conversa.
             // Este cartão existe para ler antes de Confirmar um envio em nome da pessoa: ele NÃO abre inteiro (clicar no texto
             // que se está lendo, ou errar Confirmar/Recusar por pouco, tirava o painel da frente); abre só pelo "#N · quem"
-            <article key={p.id} className="dec-card">
-              <div className="dec-card__top">
-                <Selo icone={p.kind === 'regra' || p.kind === 'gestao' ? 'shield-check' : 'plug'}>{KIND[p.kind]}</Selo>
-                {p.task_id ? <button type="button" className={ACAO.leve} onClick={() => abrirCard(p.task_id!)} title={t('servidor.decisoes.abrirCard', { numero: p.task_number ?? '' })}>#{p.task_number}{p.agent_name ? t('servidor.decisoes.deQuem', { nome: p.agent_name }) : ''}</button>
-                  : conv(p) ? <button type="button" className={ACAO.leve} onClick={conv(p)} title={t('servidor.decisoes.abrirConversa')}>{p.agent_name ?? t('servidor.decisoes.aConversa')}</button>
-                  : p.agent_name && <span className="muted small">{p.agent_name}</span>}
-              </div>
-              {/* o resumo é escrito pelo servidor e ainda vem só em português (próximo passo: server/src/lib/textos.ts, no começo) */}
-              <div className="dec-card__txt">{p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : <TextoLongo texto={p.summary} />}</div>
-              <div className={`${FILEIRA} dec-card__acts`}>
+            // rc.50 (item 13): o cartão com modelo fixo; o card (#N · quem pediu) ou a conversa vão na linha de baixo do título
+            <CartaoModelo key={p.id} id={p.id} fluxo={p.fluxo} kind={p.kind} summary={p.summary} modelo={p.modelo} status="proposed"
+              meta={p.task_id ? <button type="button" className={ACAO.leve} onClick={() => abrirCard(p.task_id!)} title={t('servidor.decisoes.abrirCard', { numero: p.task_number ?? '' })}>#{p.task_number}{p.agent_name ? t('servidor.decisoes.deQuem', { nome: p.agent_name }) : ''}</button>
+                : conv(p) ? <button type="button" className={ACAO.leve} onClick={conv(p)} title={t('servidor.decisoes.abrirConversa')}>{p.agent_name ?? t('servidor.decisoes.aConversa')}</button>
+                : p.agent_name && <span>{p.agent_name}</span>}
+              detalhes={p.kind === 'aprovacao' ? <TextoDaAprovacao resumo={p.summary} risco={p.risco} detalhe={p.detalhe} /> : <TextoLongo texto={p.summary} />}
+              acoes={<div className={`${FILEIRA} dec-card__acts`}>
                 {p.kind === 'regra' ? <BotoesRegra sugerido={alcanceSugerido(p.payload)} ocupado={ocupadoDe(p.id)} onEscolher={(alcance) => void proposal(p.id, 'apply', { alcance })} onRecusar={() => void proposal(p.id, 'reject')} />
                   : p.kind === 'depois_de_ler' ? <BotoesPrazo ocupado={ocupadoDe(p.id)} onEscolher={(prazo) => void proposal(p.id, 'apply', { prazo })} onRecusar={() => void proposal(p.id, 'reject')} />
                   : <>
-                    <button className={ACAO.principal} aria-busy={vai(p.id, 'apply')} onClick={() => void proposal(p.id, 'apply')}>{vai(p.id, 'apply') ? (p.kind === 'aprovacao' ? t('servidor.decisoes.aprovando') : t('servidor.decisoes.enviando')) : p.kind === 'aprovacao' ? t('servidor.decisoes.aprovar') : t('servidor.decisoes.confirmar')}</button>
+                    <button className={ACAO.principal} aria-busy={vai(p.id, 'apply')} onClick={() => void proposal(p.id, 'apply', p.kind === 'aprovacao' && p.liberavel ? extraDeLiberar(liberarDe[p.id]) : {})}>{vai(p.id, 'apply') ? (p.kind === 'aprovacao' ? t('servidor.decisoes.aprovando') : t('servidor.decisoes.enviando')) : p.kind === 'aprovacao' ? t('servidor.decisoes.aprovar') : t('servidor.decisoes.confirmar')}</button>
+                    {p.kind === 'aprovacao' && p.liberavel && <EscolhaLiberar valor={liberarDe[p.id] ?? 'uma'} onChange={(v) => setLiberarDe((x) => ({ ...x, [p.id]: v }))} />}
                     <button className={ACAO.secundario} aria-busy={vai(p.id, 'reject')} onClick={() => void proposal(p.id, 'reject')}>{vai(p.id, 'reject') ? t('servidor.decisoes.recusando') : t('servidor.decisoes.recusar')}</button>
                   </>}
-              </div>
-            </article>
+              </div>} />
           ) : (
             <Item key={p.id} icone={p.kind === 'question' ? 'help' : p.kind === 'segredo' || p.kind === 'permission' ? 'key' : 'flag'} badge={p.agent_name ? t('servidor.decisoes.tipoDeQuem', { tipo: KIND[p.kind] ?? p.kind, nome: p.agent_name }) : KIND[p.kind] ?? p.kind} onOpen={conv(p)} openLabel={t('servidor.decisoes.abrirConversa')}
               actions={p.kind === 'question' || p.kind === 'segredo'

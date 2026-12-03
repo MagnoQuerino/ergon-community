@@ -1,0 +1,23 @@
+{
+  "id": "chat-terminal",
+  "nome": "Chat no terminal",
+  "autor": "Ergon (exemplo)",
+  "descricao": "Converse com a equipe pelo terminal.",
+  "tipo": "outro",
+  "plataformas": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "repositorio": "https://github.com/magnoquerino/ergon-community/tree/main/codigo-fonte/ponte/exemplos/chat-terminal.mjs",
+  "escopos": [
+    "conversa",
+    "eventos:ler"
+  ],
+  "faces": [
+    "rest",
+    "eventos"
+  ],
+  "licenca": "PolyForm-Noncommercial-1.0.0",
+  "versao": "1.0.0"
+}

@@ -179,6 +179,11 @@ const rotinas = {
   'editar.quandoRoda': 'Quando roda',
   'editar.ajuste': 'Ajuste (o que esta rotina deve levar em conta)',
   'editar.ajusteEx': 'Ex.: priorize pedidos de fornecedores.',
+  'editar.ajustes': 'Ajustes (o que esta rotina deve levar em conta)',
+  'editar.ajusteNovo': 'Acrescentar ajuste',
+  'editar.ajusteTirar': 'Tirar este ajuste',
+  'editar.ajusteTamanho': '{n} de {max}',
+  'editar.ajustesCusto': '≈ {n} tokens por execução',
   'editar.parada': 'Considerar tarefa parada depois de (dias)',
   'editar.contas': 'Contas que esta rotina lê',
   'editar.contasDica': 'Você tem mais de uma conta aqui. Marque as que a rotina deve ler; com todas marcadas, ela lê também as que você conectar depois. O resultado diz de qual conta veio cada item.',
@@ -212,6 +217,9 @@ const rotinas = {
 
   // ——— o detalhe de uma execução: o que a conferência prova ———
   'detalhe.semResultado': 'Sem resultado.',
+  'detalhe.sozinha': 'Feito sozinha',
+  'detalhe.desfazer': 'Desfazer',
+  'detalhe.desfeito': 'Desfeito',
   'detalhe.abrirConversa': 'Abrir a conversa',
   'detalhe.semConferencia': 'sem conferência',
   'detalhe.provaAria': 'O que esta conferência prova',

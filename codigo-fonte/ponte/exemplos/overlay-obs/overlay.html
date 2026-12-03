@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Ergon</title>
+<style>
+  body { margin: 0; font: 600 18px system-ui, sans-serif; color: #fff; background: transparent; }
+  ul { list-style: none; margin: 12px; padding: 0; display: grid; gap: 6px; }
+  li { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, .55); }
+  .ponto { width: 10px; height: 10px; border-radius: 50%; }
+  .estado { font-weight: 400; opacity: .8; }
+  #fala { margin: 12px; padding: 8px 12px; border-radius: 10px; background: rgba(0, 0, 0, .7); font-weight: 400; }
+</style></head>
+<body><ul id="agentes"></ul><div id="fala" hidden></div>
+<script>
+const ESTADOS = { trabalhando: 'trabalhando', esperando_voce: 'esperando você', em_corpo: 'no jogo', ocioso: 'livre', fora: 'fora' };
+async function retrato() {
+  const e = await (await fetch('/estado')).json();
+  const ul = document.getElementById('agentes');
+  ul.replaceChildren(...e.agentes.slice(0, 8).map((a) => {
+    const li = document.createElement('li');
+    const p = document.createElement('span'); p.className = 'ponto'; p.style.background = a.cor;
+    const n = document.createElement('span'); n.textContent = a.nome;
+    const s = document.createElement('span'); s.className = 'estado'; s.textContent = ESTADOS[a.estado] ?? a.estado;
+    li.append(p, n, s); return li;
+  }));
+}
+retrato(); setInterval(retrato, 10000);
+new EventSource('/eventos').onmessage = (m) => {
+  const e = JSON.parse(m.data);
+  if (e.tipo === 'agente.disse') { const f = document.getElementById('fala'); f.hidden = false; f.textContent = `${e.dados.agente.nome}: ${e.dados.texto.slice(0, 140)}`; setTimeout(() => { f.hidden = true; }, 8000); }
+  if (e.tipo === 'tarefa.mudou' || e.tipo === 'corpo.encarnado') retrato();
+};
+</script></body></html>

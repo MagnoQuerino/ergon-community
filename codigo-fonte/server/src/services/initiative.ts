@@ -117,9 +117,12 @@ export class Initiative {
 
   /** `motivo`: a abertura de quem puxou conversa guarda por quê (os cards), para a resposta seguir do assunto. */
   private sayAs(workspaceId: string, conversationId: string, text: string, motivo?: Motivo): void {
+    const mid = id('msg');
     this.db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at, motivo) VALUES (?, ?, ?, 'agent', ?, 'local', ?, ?)`,
-      id('msg'), workspaceId, conversationId, this.db.seal(workspaceId, clip(text, 6000)), now(), motivo ? this.db.seal(workspaceId, JSON.stringify(motivo)) : null);
+      mid, workspaceId, conversationId, this.db.seal(workspaceId, clip(text, 6000)), now(), motivo ? this.db.seal(workspaceId, JSON.stringify(motivo)) : null);
     this.bus.publish(workspaceId, 'messages.changed', { conversationId });
+    // rc.51 (simbiose §9, ajuste 6): o corpo da pessoa (a ponte) recebe a iniciativa e fala ("chegou a resposta do fornecedor")
+    this.bus.publish(workspaceId, 'initiative.said', { conversationId, messageId: mid });
   }
 
   /** Cada colega que precisa da pessoa num card puxa conversa (abertura pronta, no jeito dele, com o assunto de leve). */

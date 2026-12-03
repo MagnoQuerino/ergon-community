@@ -25,7 +25,7 @@ import type { WorldClient } from './link.ts';
 
 const ITEM = /^itm_[A-Za-z0-9]{8,64}$/;
 const MAX_PACOTE = 20 * 1024 * 1024;
-const VISUAIS = ['skin', 'city-theme', 'fx', 'pet', 'character-look', 'team-blueprint'];
+const VISUAIS = ['skin', 'city-theme', 'tema-plataforma', 'fx', 'pet', 'character-look', 'team-blueprint'];
 /** competência de terceiros: só texto de instruções (o manifesto declara, como o formato exige para skill) */
 const PERMISSOES_SKILL = { scopes: [] as string[], reason: 'Competência: só instruções em texto, sem programas nem acesso.' };
 

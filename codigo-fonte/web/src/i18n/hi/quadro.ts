@@ -39,6 +39,8 @@ const quadro: TraducaoParcial<typeof pt> = {
   'vazia.arraste': 'कोई कार्य नहीं। यहाँ एक कार्ड खींचें।',
   'selo.enviadaPorVoce': 'आपने भेजा',
   'selo.enviadaPorVoceDica': 'आपने इसे अपने कार्यों से भेजा',
+  'selo.deFora': 'बाहर से आया',
+  'selo.deForaDica': '{origem} से बना: यह आपका अनुरोध नहीं है',
   'selo.prioridade': 'प्राथमिकता',
   'selo.prioridadeDica': 'प्राथमिकता: कतार में सबसे ऊपर',
   'selo.estadoDica': 'काम की स्थिति: {estado}',

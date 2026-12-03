@@ -222,7 +222,7 @@ export const TALLY: ConectorDef = {
         return linhas(l.map((n) => linhaDe('{data} {tipo} nº {num}: {parte}, {valor} — {narr} (id {id})', { data: campo(n, 'DATE').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'), tipo: campo(n, 'VOUCHERTYPENAME'), num: campo(n, 'VOUCHERNUMBER'), parte: campo(n, 'PARTYLEDGERNAME'), valor: saldo(campo(n, 'AMOUNT')), narr: campo(n, 'NARRATION'), id: campo(n, 'MASTERID') })));
       } },
     { id: 'tally.criar_voucher', descricao: 'cria um voucher simples no Tally: um razão a débito e outro a crédito, com o mesmo valor (ex.: Receipt de um cliente em Cash ou no banco). Sempre pede a aprovação da pessoa', rotulo: 'cria um voucher (sempre pede a sua aprovação)', risco: 'organizar',
-      protegida: 'um voucher entra na contabilidade da empresa: criar voucher no Tally pede a sua aprovação sempre, mesmo com "Liberar tudo"',
+      grau: 'pagamento', protegida: 'um voucher entra na contabilidade da empresa: criar voucher no Tally pede a sua aprovação sempre, mesmo com "Liberar tudo"',
       params: {
         tipo: { tipo: 'texto', obrigatorio: true, descricao: 'tipo do voucher', opcoes: TIPOS_VOUCHER },
         data: { tipo: 'texto', obrigatorio: true, descricao: 'AAAA-MM-DD' },
