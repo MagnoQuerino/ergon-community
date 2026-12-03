@@ -7,6 +7,7 @@ import { NOME_DO_GRAU, type Grau } from '../../../../shared/grau.ts';
 import { efeitoDaPonte, lerNivel, type Nivel, type NivelDaPonte } from '../nivel-aprovacoes.ts';
 import crypto from 'node:crypto';
 import type { Db } from '../../db/db.ts';
+import { avisarNaConversa, type AvisoDaConversa } from '../aviso-conversa.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../../lib/util.ts';
 import { audit, type Bus } from '../bus.ts';
 import { CONEXOES_FORA_ATE_A_PROXIMA, TOOLS, toolStatus } from '../characters.ts';
@@ -451,11 +452,12 @@ export class Conexoes {
         this.d.devolverAoCard?.({ workspaceId: ws, taskId: run.task_id, userId, resumo: ok ? `Você aprovou: ${oQue} ${prazo === 'sempre' ? 'sempre, em todas as conversas e cards' : `neste card ${quanto}`}` : `Você recusou: ${oQue} neste card`, texto: paraAgente });
       } else if (run?.conversation_id) {
         // recusado também continua: o agente termina o pedido sem a ferramenta (a pessoa só dá a direção)
-        if (!ok) this.nota(ws, run.conversation_id, `Sistema — você recusou: ${oQue} nesta conversa. O agente termina o pedido sem isso.`);
+        if (!ok) this.nota(ws, run.conversation_id, `Sistema — você recusou: ${oQue} nesta conversa. O agente termina o pedido sem isso.`, { c: 'conexaoRecusada', v: { oque: oQue } });
         this.d.continuar?.({ workspaceId: ws, agentId: run.agent_id, conversationId: run.conversation_id, userId, chave: `${ok ? 'aprovado' : 'recusado'}-${proposalId}`, texto: paraAgente });
       }
     } catch (e) {
-      if (p.conversation_id) this.nota(ws, p.conversation_id, `Sistema — você ${ok ? 'aprovou' : 'recusou'}, mas o agente não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`);
+      if (p.conversation_id) this.nota(ws, p.conversation_id, `Sistema — você ${ok ? 'aprovou' : 'recusou'}, mas o agente não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`,
+        { c: ok ? 'aprovouSemContinuar' : 'recusouSemContinuar', v: { motivo: clip(e instanceof Error ? e.message : String(e), 160) } });
     } };
     if (!segurar) continuar();
     return { status: ok ? 'applied' : 'rejected', result, continuar };
@@ -1269,7 +1271,8 @@ export class Conexoes {
           texto: [`A pessoa aprovou a regra de ${texto} (${descreverAlcance(regra)}). O que esperava confirmação saiu:`, ...l.map((a) => `- ${a.conversa}`),
             'Não repita o que já saiu. Continue o pedido de onde parou: as próximas ações desse tipo vão direto, sem cartão, e ao contar à pessoa diga que foram liberadas pela regra dela.'].join('\n') });
       } catch (e) {
-        this.nota(ws, conversationId, `Sistema — a regra foi aplicada e o que esperava saiu, mas o agente não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`);
+        this.nota(ws, conversationId, `Sistema — a regra foi aplicada e o que esperava saiu, mas o agente não pôde continuar agora (${clip(e instanceof Error ? e.message : String(e), 160)}). Para seguir, escreva aqui.`,
+          { c: 'regraSemContinuar', v: { motivo: clip(e instanceof Error ? e.message : String(e), 160) } });
       }
     }
   }
@@ -1327,15 +1330,15 @@ export class Conexoes {
         const motivo = clip(e instanceof Error ? e.message : String(e), 160);
         this.nota(ws, a.conversationId, a.nome
           ? `Sistema — ${a.feita ? `a ação em ${a.nome} foi feita` : `a ação em ${a.nome} não foi feita`}, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`
-          : `Sistema — a decisão valeu, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`);
+          : `Sistema — a decisão valeu, mas ${quem} não pôde continuar agora (${motivo}). Para seguir, escreva aqui.`,
+        a.nome ? { c: a.feita ? 'acaoFeitaSemContinuar' : 'acaoNaoFeitaSemContinuar', v: { nome: a.nome, quem, motivo } } : { c: 'decisaoSemContinuar', v: { quem, motivo } });
       }
     }
   }
 
   /** Aviso do sistema na conversa (a pessoa lê; não é do agente). */
-  private nota(ws: string, conversationId: string, texto: string): void {
-    this.db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)`, id('msg'), ws, conversationId, this.db.seal(ws, clip(texto, 4000)), now());
-    this.d.bus.publish(ws, 'messages.changed', { conversationId });
+  private nota(ws: string, conversationId: string, texto: string, aviso: AvisoDaConversa): void {
+    avisarNaConversa(this.db, this.d.bus, ws, conversationId, texto, aviso);
   }
 
   // ------------------------------------------------------------------------------------------------- testar a conexão

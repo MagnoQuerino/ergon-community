@@ -7,6 +7,7 @@ import './padrao/card.css';
 import './padrao/conexoes.css';
 import './padrao/equipe.css';
 import './padrao/config.css';
+import './padrao/conversas.css';
 import './conversa-barra.css';
 import './visuais/visuais.css';
 import { installElastic } from './lib/elastic.ts';

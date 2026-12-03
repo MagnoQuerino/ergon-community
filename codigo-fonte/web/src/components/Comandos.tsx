@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { useT } from '../i18n/index.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import type { MarcaComando } from '../lib/types.ts';
 import { Icon } from './Icon.tsx';
+import { ErroDaConversa } from './ErroDaConversa.tsx';
+import { Estado } from './Estado.tsx';
+import type { Estado as CodigoEstado } from '../lib/estados.ts';
 
 /*
  * Trabalho contínuo numa conversa ou num card: meta com juiz, repetir até cumprir, checagem periódica, comentar sem
@@ -17,6 +20,8 @@ interface Comando {
   max_rodadas: number; rodadas: number; status: 'ativo' | 'cumprido' | 'esgotado' | 'bloqueado' | 'parado'; nota: string | null; updated_at: string;
   veredito?: 'aprovado' | 'ajustar' | 'refazer' | null; executor_id?: string | null; contexto?: number | null;
 }
+/** O estado do comando no dicionário de estados (rc.51, ponto 4): ligado é em andamento; sem rodadas, pausado; falta algo, bloqueado. */
+const ESTADO_DO_COMANDO: Record<Comando['status'], CodigoEstado> = { ativo: 'andamento', cumprido: 'feito', esgotado: 'pausado', bloqueado: 'bloqueado', parado: 'cancelado' }; // i18n-ok: códigos do dicionário de estados
 interface AgenteLista { id: string; name: string; role?: string | null; sector_name?: string | null }
 const CONTEXTOS = [0, 10, 25, 50, 100, -1] as const;
 const TOM_VEREDITO = { aprovado: 'cmd-ver--ok', ajustar: 'cmd-ver--aviso', refazer: 'cmd-ver--perigo' } as const;
@@ -28,8 +33,8 @@ const TOM_VEREDITO = { aprovado: 'cmd-ver--ok', ajustar: 'cmd-ver--aviso', refaz
 export function MarcaDoComando({ marca, conversationId }: { marca: MarcaComando; conversationId: string }) {
   const t = useT();
   const [estado, setEstado] = useState<'livre' | 'indo' | 'ok'>('livre');
-  const [err, setErr] = useState<string | null>(null);
-  const agir = async (f: () => Promise<unknown>) => { setEstado('indo'); setErr(null); try { await f(); setEstado('ok'); } catch (e) { setErr(errMsg(e)); setEstado('livre'); } };
+  const [err, setErr] = useState<unknown>(null);
+  const agir = async (f: () => Promise<unknown>) => { setEstado('indo'); setErr(null); try { await f(); setEstado('ok'); } catch (e) { setErr(e); setEstado('livre'); } };
   return (
     <div className="cmd-marca">
       <Icon name={ICONE[marca.tipo]} size={12} />
@@ -45,7 +50,7 @@ export function MarcaDoComando({ marca, conversationId }: { marca: MarcaComando;
           <Icon name="repeat" size={12} /> {t('conversas.comando.deNovo')}
         </button>
       )}
-      {err && <span className="error small" role="alert">{err}</span>}
+      <ErroDaConversa erro={err} />
     </div>
   );
 }
@@ -137,7 +142,7 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
   const [conselho, setConselho] = useState(false);
   const [alvoRev, setAlvoRev] = useState<'ultima' | 'conversa'>('ultima');
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const ativos = (lista.data?.comandos ?? []).filter((c) => c.status === 'ativo');
   const emCard = !!(postUrl ?? listaUrl ?? '').includes('task');
@@ -163,11 +168,11 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
       setAviso(f); onFeito?.(f);
       setAberto(null); setTexto(''); setCriterio(''); setMax(''); setExecutorId(null); setContexto(null); setConselho(false);
       lista.reload();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   const parar = async (id: string) => {
     setErr(null);
-    try { await api.del(`/api/comandos/${id}`); lista.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.del(`/api/comandos/${id}`); lista.reload(); } catch (e) { setErr(e); }
   };
   const precisaTexto = aberto === 'meta' || aberto === 'repetir' || aberto === 'checagem' || aberto === 'comentar';
 
@@ -190,12 +195,12 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
         <ul className="cmd-bar__recentes">
           {recentes.map((c) => (
             <li key={c.id} className="muted small">
-              <Icon name={ICONE[c.kind]} size={12} /> {t(`conversas.comando.nome.${c.kind}`)}: {t(`conversas.comando.status.${c.status}`)}
+              <Icon name={ICONE[c.kind]} size={12} /> {t(`conversas.comando.nome.${c.kind}`)} <Estado e={ESTADO_DO_COMANDO[c.status] ?? ESTADO_DO_COMANDO.cumprido} />
               {c.nota === 'sem_juiz' ? ` — ${t('conversas.comando.semJuiz')}` : c.nota === 'nada_a_relatar' ? ` — ${t('conversas.comando.nadaARelatar')}` : c.nota && c.kind !== 'revisao' ? ` — ${c.nota}` : ''}
               {c.kind === 'revisao' && c.veredito && <span className={`badge cmd-ver ${TOM_VEREDITO[c.veredito]}`}>{t(`conversas.comando.veredito.${c.veredito}`)}</span>}
               {c.kind === 'revisao' && c.status === 'cumprido' && c.nota && (
                 <details className="cmd-bar__parecer"><summary>{t('conversas.comando.verParecer')}</summary><p className="cmd-bar__parecer-txt">{c.nota.split('\n').slice(1).join('\n')}</p>
-                  {c.veredito !== 'aprovado' && <button type="button" className="btn btn--sm btn--ghost" onClick={() => void api.post(`/api/comandos/${c.id}/aplicar`).then(() => setAviso(t('conversas.comando.correcoesPedidas'))).catch((e: unknown) => setErr(errMsg(e)))}>{t('conversas.comando.aplicar')}</button>}
+                  {c.veredito !== 'aprovado' && <button type="button" className="btn btn--sm btn--ghost" onClick={() => void api.post(`/api/comandos/${c.id}/aplicar`).then(() => setAviso(t('conversas.comando.correcoesPedidas'))).catch((e: unknown) => setErr(e))}>{t('conversas.comando.aplicar')}</button>}
                 </details>
               )}
             </li>
@@ -272,7 +277,7 @@ export function ComandosBar({ postUrl, garantir, listaUrl, compacto, onFeito }: 
         </form>
       )}
       {aviso && !onFeito && <p className="ok small" role="status">{aviso}</p>}
-      {err && <p className="error" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </section>
   );
 }

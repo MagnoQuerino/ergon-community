@@ -14,6 +14,13 @@ import { openCard } from '../lib/open.ts';
 import { stripControl, type Agent, type AiStatus, type Attachment, type Conversation, type Message, type Proposal } from '../lib/types.ts';
 import { ConfirmPopup } from './ConfirmPopup.tsx';
 import { HandoffCard, PermissionCard, QuestionCard, RequestCard, SecretCard, SystemNote } from './ChatCards.tsx';
+import { AvisoNaConversa } from './AvisoNaConversa.tsx';
+import { LinhaAndamento } from './LinhaAndamento.tsx';
+import { ErroDaConversa } from './ErroDaConversa.tsx';
+import { Estado } from './Estado.tsx';
+import { estadoDe, type Estado as CodigoEstado } from '../lib/estados.ts';
+import { lerAviso } from '../lib/avisos-conversa.ts';
+import { ehTipoDePasso, resumoValido, type ResumoDoAndamento, type TipoDePasso } from '../lib/andamento.ts';
 import { ComandosBar, DicaDeAtalhos, MarcaDoComando, useFraseDoComando, type ResultadoComando } from './Comandos.tsx';
 import { Icon } from './Icon.tsx';
 import { NavegadorAoVivo } from './NavegadorAoVivo.tsx';
@@ -58,12 +65,11 @@ type ChatAgent = Pick<Agent, 'id' | 'name' | 'role' | 'color' | 'sector_name' | 
 /** Corta um texto em uma linha (citação, marcadas). */
 const clip1 = (t: string, n: number) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
 
-/** O estado do card que saiu da conversa (a chave do rótulo; a classe da cor, em cardStateClass). */
-type CardState = 'concluido' | 'comVoce' | 'andamento';
-const CARD_STATE = (c: { completed: number; work_state: string | null }): CardState => (Number(c.completed) ? 'concluido' : c.work_state === 'aguardando_aprovacao' ? 'comVoce' : 'andamento');
-// as classes de cor do estilo continuam com o nome de antes
-const CARD_STATE_ICON: Record<CardState, string> = { concluido: 'check', comVoce: 'bell', andamento: 'clock' };
-const cardStateClass = (s: CardState) => `msg__card-state card-selo msg__card-state--${s === 'concluido' ? 'concluído' : s === 'comVoce' ? 'com-você' : 'em-andamento'}`; // i18n-ok: nome de classe do estilo
+/** O estado do card que saiu da conversa, no dicionário de estados (rc.51, ponto 4): feito, esperando você ou em andamento. */
+const CARD_STATE = (c: { completed: number; work_state: string | null }): CodigoEstado => (Number(c.completed) ? 'feito' : c.work_state === 'aguardando_aprovacao' ? 'voce' : 'andamento'); // i18n-ok: códigos do dicionário de estados
+
+/** O que a lista de mensagens traz além do tipo comum (rc.51): o aviso com código e o andamento da resposta. */
+type ExtrasDaMensagem = { aviso?: unknown; andamento?: unknown };
 
 /** Arquivo subindo ou pronto para ir junto da mensagem. */
 interface Pending { key: string; file: File; progress: number; art: Attachment | null; error: string | null; abort: AbortController }
@@ -113,12 +119,11 @@ function FileChip({ f, progress, error, onRemove }: { f: { filename: string; mim
   );
 }
 
-/** "Platão está escrevendo…" (ou o que ele está fazendo agora), com as reticências animadas. */
-function Typing({ who, activity, status }: { who: string; activity: string | null; status: string | null }) {
+/** "Platão está escrevendo…", com as reticências animadas (o que ele faz agora vai na linha de andamento). */
+function Typing({ who, status }: { who: string; status: string | null }) {
   const t = useT();
-  // activity: o que o colega faz agora, como o servidor descreve
   const what = status === 'queued' ? t('conversas.digitando.fila', { nome: who }) : status === 'waiting_user' ? t('conversas.digitando.esperando', { nome: who })
-    : activity ? t('conversas.digitando.atividade', { nome: who, atividade: activity }) : t('conversas.digitando.escrevendo', { nome: who });
+    : t('conversas.digitando.escrevendo', { nome: who });
   return (
     <div className="msg msg--agent msg--typing" aria-live="polite">
       <span className="typing" aria-hidden="true"><i /><i /><i /></span>
@@ -147,7 +152,8 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const setText = (v: string) => { setTextRaw(v); if (v) DRAFTS.set(keyRef.current, v); else DRAFTS.delete(keyRef.current); };
   useEffect(() => { if (draft) setText(draft); }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setTextRaw(draft ?? DRAFTS.get(draftKey) ?? ''); }, [agent.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [err, setErr] = useState<string | null>(null);
+  // rc.51 (ponto 3): o erro vai inteiro para o modelo de erro (ErroDaConversa); a frase pronta da tela também vale
+  const [err, setErr] = useState<unknown>(null);
   const [hint, setHint] = useState<string | null>(null);
   const msgs = useResource<Message[]>(convId ? `/api/conversations/${convId}/messages` : null, ['messages.changed', 'runs.changed']);
   // propostas da coordenação (mudar setor, criar agente, ferramentas): nada muda até você aplicar
@@ -159,7 +165,8 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   // extra: o alcance do cartão de regra ou o prazo do cartão de aprovação (o botão escolhido)
   const decidindo = useRef(new Set<string>());
   // rc.50 (item 13): o resultado do cartão decidido (o cartão recolhe numa linha com ele)
-  const RESULTADO = (p: Proposal) => <span className={`badge card-selo ${p.status === 'applied' ? 'badge--ok' : p.status === 'failed' ? 'badge--err' : ''}`}><Icon name={p.status === 'applied' ? 'check' : p.status === 'failed' ? 'alert' : 'x'} size={13} />{p.status === 'applied' ? (p.kind === 'permission' ? t('conversas.proposta.autorizada') : p.kind === 'conexao' ? t('conversas.proposta.feita') : p.kind === 'depois_de_ler' || p.kind === 'aprovacao' ? t('conversas.proposta.aprovada') : t('conversas.proposta.aplicada')) : p.status === 'failed' ? t('conversas.proposta.falhou') : t('conversas.proposta.recusada')}</span>;
+  // rc.51 (ponto 4): a palavra do dicionário de estados (feito, cancelado, falhou), a mesma em todo cartão
+  const RESULTADO = (p: Proposal) => { const e = estadoDe('cartao', p.status); return e ? <Estado e={e} /> : null; };
   // rc.50: "e liberar" no cartão de um programa que só calcula (por cartão; o padrão é só desta vez)
   const [liberarDe, setLiberarDe] = useState<Record<string, Liberar>>({});
   const decide = async (id: string, decision: 'apply' | 'reject', extra: { alcance?: string; prazo?: string; liberar?: string } = {}) => {
@@ -167,7 +174,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
     decidindo.current.add(id);
     setErr(null); setDeciding((x) => ({ ...x, [id]: decision }));
     try { await api.post(`/api/proposals/${id}`, { decision, ...extra }); }
-    catch (e) { if (!(e instanceof ApiError && e.status === 409 && e.code === 'decided')) setErr(errMsg(e)); }
+    catch (e) { if (!(e instanceof ApiError && e.status === 409 && e.code === 'decided')) setErr(e); }
     finally { decidindo.current.delete(id); setDeciding((x) => { const y = { ...x }; delete y[id]; return y; }); props.reload(); }
   };
   // várias propostas de uma vez (um tema inteiro, por exemplo): aplicar ou recusar todas, na ordem em que vieram
@@ -224,10 +231,14 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
 
   // resposta chegando ao vivo: o texto até aqui e o que o colega faz agora (o servidor avisa; o texto vem sob pedido)
   const liveRun = busy ? lastRun?.run_id ?? null : null;
-  const [live, setLive] = useState<{ text: string; activity: string | null } | null>(null);
+  // rc.51 (ponto 2): o passo de agora em código (a tela traduz) e o que ele já fez nesta resposta
+  const [live, setLive] = useState<{ text: string; activity: string | null; passo: TipoDePasso | null; detalhe: string | null; passos: ResumoDoAndamento[] } | null>(null);
   const fetchLive = useCallback(async () => {
     if (!liveRun) return;
-    try { const l = await api.get<{ text: string; activity: string | null }>(`/api/runs/${liveRun}/live`); setLive(l); } catch { /* segue com as reticências */ }
+    try {
+      const l = await api.get<{ text: string; activity: string | null; passo?: unknown; detalhe?: unknown; passos?: unknown }>(`/api/runs/${liveRun}/live`);
+      setLive({ text: l.text, activity: l.activity, passo: ehTipoDePasso(l.passo) ? l.passo : null, detalhe: typeof l.detalhe === 'string' ? l.detalhe : null, passos: resumoValido(l.passos) });
+    } catch { /* segue com as reticências */ }
   }, [liveRun]);
   useEffect(() => { setLive(null); if (liveRun) void fetchLive(); }, [liveRun, fetchLive]);
   useLiveEvent('runs.live', (d) => { if (d.id === liveRun) void fetchLive(); });
@@ -311,7 +322,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
     if (!arr.length) return;
     setErr(null);
     let cid: string;
-    try { cid = await ensureConv(); } catch (e) { setErr(errMsg(e)); return; }
+    try { cid = await ensureConv(); } catch (e) { setErr(e); return; }
     for (const file of arr) {
       const p: Pending = { key: requestId(), file, progress: 0, art: null, error: null, abort: new AbortController() };
       setFiles((cur) => [...cur, p]);
@@ -338,7 +349,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
     if (!convId) return;
     setErr(null);
     try { setHint(fraseComando(await api.post<ResultadoComando>(`/api/conversations/${convId}/comandos`, { tipo: 'revisao', alvo: { tipo: 'mensagem', ref: mid } }))); }
-    catch (e) { setErr(errMsg(e)); }
+    catch (e) { setErr(e); }
   };
   async function send() {
     const txt = text.trim();
@@ -374,7 +385,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
     } catch (e) {
       setOptimistic((cur) => cur.filter((o) => o.key !== key));
       restore();
-      setErr(errMsg(e));
+      setErr(e);
     } finally { input.current?.focus({ preventScroll: true }); }
   }
   useEffect(() => { if (sendWhenReady && !uploading) void send(); }, [sendWhenReady, uploading]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -395,24 +406,24 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
       await api.post(`/api/runs/${runId}/cancel`);
       msgs.reload();
       if (convId) setCards(await api.get(`/api/conversations/${convId}/cards`));
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { setErr(e); }
   }
   useEffect(() => setCards([]), [convId]);
   async function retry() {
     if (!convId) return;
-    try { await api.post(`/api/conversations/${convId}/retry`); msgs.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/api/conversations/${convId}/retry`); msgs.reload(); } catch (e) { setErr(e); }
   }
   async function undoDocs(id: string) {
-    try { await api.post(`/api/documents/undo/${id}`); setHint(t('conversas.acao.desfeito')); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/api/documents/undo/${id}`); setHint(t('conversas.acao.desfeito')); } catch (e) { setErr(e); }
   }
 
   // fila: editar ou tirar o que ainda não foi
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const saveEdit = async () => {
     if (!editing) return;
-    try { await api.patch(`/api/messages/${editing.id}`, { text: editing.text }); setEditing(null); msgs.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.patch(`/api/messages/${editing.id}`, { text: editing.text }); setEditing(null); msgs.reload(); } catch (e) { setErr(e); }
   };
-  const dropQueued = async (id: string) => { try { await api.del(`/api/messages/${id}`); msgs.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const dropQueued = async (id: string) => { try { await api.del(`/api/messages/${id}`); msgs.reload(); } catch (e) { setErr(e); } };
 
   // voz e conselho (rc.27): os botões só aparecem onde a equipe deste computador sabe fazer
   const rec = useResource<RecursosEstado>(RECURSOS, []);
@@ -435,7 +446,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
       if (!f) { setTocando(null); return; }
       falaAtual.current = f;
       void f.fim.then(() => { if (falaAtual.current === f) { falaAtual.current = null; setTocando((x) => (x === m.id ? null : x)); } });
-    } catch (e) { setTocando(null); setHint(null); setErr(errMsg(e)); }
+    } catch (e) { setTocando(null); setHint(null); setErr(e); }
   };
   useEffect(() => () => { falaAtual.current?.parar(); }, []);
   // falou, ouve (rc.49): a resposta a um áudio que a pessoa mandou é lida em voz alta sozinha, assim que chega
@@ -455,7 +466,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   // a transcrição é do servidor (gravada ligada ao áudio, e vai ao agente); aqui só o "tentar de novo"
   // o pedido responde quando a transcrição termina (pode levar minutos); a mensagem já mostra "transcrevendo…" pelo aviso ao vivo
   const tentarTranscrever = (f: Attachment) => {
-    void api.post(`${RECURSOS}/voz/transcrever`, { arquivo: f.id }).catch((e) => setErr(errMsg(e))).finally(() => msgs.reload());
+    void api.post(`${RECURSOS}/voz/transcrever`, { arquivo: f.id }).catch((e: unknown) => setErr(e)).finally(() => msgs.reload());
     window.setTimeout(() => msgs.reload(), 400);
   };
   // gravar um áudio (rc.33): sobe pelo anexo de sempre; "enviar" manda a mensagem assim que o arquivo terminar de subir
@@ -470,7 +481,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const [conselho, setConselho] = useState(false);
   const pedirConselho = async () => {
     setConselho(false);
-    try { await api.post(`/api/conversations/${convId}/conselho`, { clientRequestId: requestId() }); msgs.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/api/conversations/${convId}/conselho`, { clientRequestId: requestId() }); msgs.reload(); } catch (e) { setErr(e); }
   };
 
   const [copied, setCopied] = useState<string | null>(null);
@@ -491,16 +502,16 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
   const [replying, setReplying] = useState<Message | null>(null);
   const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const quoteOf = (m: Message) => clip1(m.role === 'agent' ? plainText(visuaisComoTexto(stripControl(m.content), { curto: true })) : m.content, 160);
-  const toggleMark = async (m: Message) => { try { await api.put(`/api/messages/${m.id}/mark`, { on: !m.marked }); msgs.reload(); marks.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const toggleMark = async (m: Message) => { try { await api.put(`/api/messages/${m.id}/mark`, { on: !m.marked }); msgs.reload(); marks.reload(); } catch (e) { setErr(e); } };
   const fork = async (m: Message) => {
     try { const r = await api.post<{ id: string; agentId: string }>(`/api/messages/${m.id}/fork`); convs.reload(); if (onOpenConversation) onOpenConversation(r.agentId, r.id); else setConvId(r.id); }
-    catch (e) { setErr(errMsg(e)); }
+    catch (e) { setErr(e); }
   };
   const [revising, setRevising] = useState<{ taskId: string; number: number; text: string } | null>(null);
   const sendRevise = async () => {
     if (!revising || revising.text.trim().length < 3) return;
     try { await api.post(`/api/tasks/${revising.taskId}/revise`, { text: revising.text.trim() }); setRevising(null); msgs.reload(); props.reload(); setHint(t('conversas.card.voltou', { numero: revising.number })); }
-    catch (e) { setErr(errMsg(e)); }
+    catch (e) { setErr(e); }
   };
   const copyMine = async (m: Message) => { try { await navigator.clipboard.writeText(m.content); setCopied(m.id); window.setTimeout(() => setCopied(null), 1600); } catch { setErr(t('conversas.acao.naoCopiou')); } };
 
@@ -570,7 +581,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
           {(!convs.data?.length || !convId) && <option value="">{convs.data?.length ? t('conversas.conversa.nova') : t('conversas.conversa.nenhuma')}</option>}
           {convs.data?.map((c) => <option key={c.id} value={c.id}>{c.title} · {fmtDataHora(c.last_at ?? c.created_at)}</option>)}
         </select>
-        <button className="btn btn--ghost" onClick={async () => { setErr(null); try { const c = await api.post<Conversation>('/api/conversations', { agentId: agent.id }); setConvId(c.id); picked.current = true; convs.reload(); } catch (e) { setErr(errMsg(e)); } }}><Icon name="plus" size={14} /> {t('conversas.conversa.novaCurto')}</button>
+        <button className="btn btn--ghost" onClick={async () => { setErr(null); try { const c = await api.post<Conversation>('/api/conversations', { agentId: agent.id }); setConvId(c.id); picked.current = true; convs.reload(); } catch (e) { setErr(e); } }}><Icon name="plus" size={14} /> {t('conversas.conversa.novaCurto')}</button>
       </div>}
       {convId && (
         <div className="chat__tools">
@@ -620,6 +631,16 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
             const cont = !!prev && prev.role === m.role && m.role !== 'system' && Date.parse(m.created_at) - Date.parse(prev.created_at) < 3 * 60_000;
             const anim = isNew(m.id) ? 'msg--in' : '';
             if (m.role === 'system') {
+              // rc.51 (ponto 1): o aviso com código vira a linha de evento, no idioma da tela; o de antes segue como texto
+              const aviso = lerAviso((m as Message & ExtrasDaMensagem).aviso);
+              if (aviso) {
+                return (
+                  <div key={m.id} data-mid={m.id} className={`msg msg--aviso ${anim}`}>
+                    <AvisoNaConversa aviso={aviso} em={m.created_at} onTentar={aviso.c === 'falhou' && m.id === lastMsg?.id && !busy ? () => void retry() : null}
+                      extra={m.comando && convId ? <MarcaDoComando marca={m.comando} conversationId={convId} /> : null} />
+                  </div>
+                );
+              }
               const k = systemKind(m.content);
               return (
                 <div key={m.id} className={`msg msg--system msg--${k.kind} ${anim}`}>
@@ -647,6 +668,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
               <div data-mid={m.id} className={`msg msg--${m.role} ${m.queued ? 'msg--queued' : ''} ${cont ? 'msg--cont' : ''} ${anim} ${flash === m.id ? 'msg--flash' : ''} ${panel === 'busca' && hits.includes(m.id) ? (hits[hitAt] === m.id ? 'msg--hit msg--hit-on' : 'msg--hit') : ''} ${m.marked ? 'msg--marked' : ''} ${m.id === lastAgentId ? 'msg--ultima' : ''}`}>
                 {quoted && <button type="button" className="msg__quote" onClick={() => goTo(quoted.id)}><b>{quoted.role === 'user' ? t('conversas.conversa.voce') : agent.name}</b>{quoteOf(quoted)}</button>}
                 {m.role === 'agent' && m.mode === 'simulated' && <span className="badge badge--warn">{t('conversas.conversa.semIa')}</span>}
+                {m.role === 'agent' && m.run_id && <LinhaAndamento runId={m.run_id} nome={agent.name} resumo={resumoValido((m as Message & ExtrasDaMensagem).andamento)} />}
                 {m.comando && convId && <MarcaDoComando marca={m.comando} conversationId={convId} />}
                 {body && <div className="msg__body">{m.role === 'agent' ? <Markdown text={body} /> : body}</div>}
                 {!!m.attachments?.length && <div className="msg__files">{m.attachments.map((f) => (
@@ -679,7 +701,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
                     {m.cards.map((c) => (
                       <div key={c.id} className="msg__card">
                         <button type="button" className={ACAO.leve} onClick={() => openCard(c.id)}>#{c.number}</button>
-                        <span className={cardStateClass(CARD_STATE(c))}><Icon name={CARD_STATE_ICON[CARD_STATE(c)]} size={13} />{c.review_round > 1 ? t('conversas.card.comVersao', { estado: t(`conversas.card.${CARD_STATE(c)}`), versao: c.review_round }) : t(`conversas.card.${CARD_STATE(c)}`)}</span>
+                        <Estado e={CARD_STATE(c)} />{c.review_round > 1 && <small className="muted">v{c.review_round}</small>}
                         {revising?.taskId === c.id ? (
                           <form className="msg__revise" onSubmit={(e) => { e.preventDefault(); void sendRevise(); }}>
                             <input autoFocus value={revising.text} onChange={(e) => setRevising({ ...revising, text: e.target.value })} placeholder={t('conversas.card.revisarCampo')} aria-label={t('conversas.card.revisarAria')}
@@ -740,10 +762,12 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
           ? (
             <div className="msg msg--agent msg--live">
               <div className="msg__body"><Markdown text={stripControl(live.text)} aoVivo /><span className="caret" aria-hidden="true" /></div>
-              {live.activity && <div className="msg__activity"><span className="typing" aria-hidden="true"><i /><i /><i /></span> {t('conversas.aoVivo.atividade', { nome: agent.name, atividade: live.activity })}</div>}
+              {liveRun && (live.passo || live.passos.length > 0) && <LinhaAndamento runId={liveRun} nome={agent.name} resumo={live.passos} agora={{ passo: live.passo, detalhe: live.detalhe }} />}
             </div>
           )
-          : <Typing who={agent.name} activity={live?.activity ?? null} status={lastRun?.run_status ?? null} />)}
+          : liveRun && lastRun?.run_status === 'running' && (live?.passo || live?.passos.length)
+            ? <div className="msg msg--agent msg--typing msg--andamento" aria-live="polite"><LinhaAndamento runId={liveRun} nome={agent.name} resumo={live.passos} agora={{ passo: live.passo, detalhe: live.detalhe }} /></div>
+            : <Typing who={agent.name} status={lastRun?.run_status ?? null} />)}
         {!busy && cards.length > 0 && (
           <div className="msg msg--system msg--stop">
             <div className="msg__body">{cards.length === 1 ? t('conversas.card.umContinua', { numero: cards[0].number }) : t('conversas.card.variosContinuam', { n: cards.length })}</div>
@@ -755,7 +779,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
       {/* rc.27: a resposta está sendo feita: um recado que não interrompe (parar continua no botão de sempre) */}
       {busy && lastRun?.run_id && lastRun.run_status === 'running' && <OrientarCampo compacto rota={`/api/runs/${lastRun.run_id}/steer`} nome={agent.name} />}
       {fresh > 0 && <button type="button" className="chat__fresh" onClick={toEnd}>↓ {t('conversas.conversa.mensagensNovas', { n: fresh })}</button>}
-      {err && <p className="error" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
       {hint && <p className="chat__hint" role="status">{hint}</p>}
       {avisoIa && (
         <ConfirmPopup title={t('conversas.semIa.titulo')} confirmLabel={t('conversas.semIa.conectar')}
@@ -770,7 +794,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
       )}
       {stopCard && (
         <ConfirmPopup title={t('conversas.card.pararTitulo', { numero: stopCard.number })} confirmLabel={t('conversas.card.pararConfirmar')}
-          onConfirm={async () => { const c = stopCard; setStopCard(null); try { await api.post(`/api/tasks/${c.id}/cancel`, {}); setCards((cur) => cur.filter((x) => x.id !== c.id)); } catch (e) { setErr(errMsg(e)); } }}
+          onConfirm={async () => { const c = stopCard; setStopCard(null); try { await api.post(`/api/tasks/${c.id}/cancel`, {}); setCards((cur) => cur.filter((x) => x.id !== c.id)); } catch (e) { setErr(e); } }}
           onCancel={() => setStopCard(null)}>
           <p>{tn('conversas.card.pararCorpo', { titulo: stopCard.title, link: <button type="button" className="linkish" onClick={() => openCard(stopCard.id)}>{t('conversas.card.verCard')}</button> })}</p>
         </ConfirmPopup>

@@ -220,7 +220,7 @@ test('confirmações vão como opções numeradas; "1" aprova, "2 N" recusa o pe
   recordProposals(h.db, h.bus, s.workspaceId, { conversationId: conversaDaAna()!, runId: null }, [{ kind: 'sector_new', name: 'Comercial', description: 'Vendas' }]);
   await ate(() => paraAna().some((e) => /^\*Pedido 1:\*/.test(e.texto)), 'o cartão não saiu');
   const cartao = paraAna().find((e) => /^\*Pedido 1:\*/.test(e.texto))!;
-  assert.match(cartao.texto, /Precisa de você/); assert.match(cartao.texto, /\*1\* Aprovar · \*2\* Recusar/);
+  assert.match(cartao.texto, /Esperando você/); assert.match(cartao.texto, /\*1\* Aprovar · \*2\* Recusar/);
   const pid1 = h.db.get<{ id: string }>("SELECT id FROM agent_proposals WHERE kind = 'sector_new' ORDER BY rowid DESC LIMIT 1")!.id;
   await recebe(ANA_JID, '1');
   await ate(() => h.db.get<{ status: string }>('SELECT status FROM agent_proposals WHERE id = ?', pid1)?.status === 'applied', '"1" não aprovou');

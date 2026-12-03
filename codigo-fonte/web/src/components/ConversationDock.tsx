@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { daSemente } from '../i18n/sementes.ts';
 import { fmtData, fmtHora, t, useT } from '../i18n/index.ts';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { SECTION_LABEL, contactsOf, unreadTotal, type Contact, type Section } from '../lib/conversations.ts';
 import { cachedResource, useResource } from '../lib/live.ts';
 import { openConversation } from '../lib/open.ts';
@@ -13,6 +13,7 @@ import { AgentAvatar } from './AgentAvatar.tsx';
 import { ChatPanel } from './ChatPanel.tsx';
 import { SalaPanel, SalasSecao } from './Salas.tsx';
 import { Icon } from './Icon.tsx';
+import { ErroDaConversa } from './ErroDaConversa.tsx';
 import { VirtualGrid } from './VirtualGrid.tsx';
 
 type WithAgent = RecentConversation & { agent: AgentLite };
@@ -219,7 +220,7 @@ export function ConversationsDialog({ coordinator, scope, initial, onClose, onOp
   useSurface(ref, { onClose, modal: true, outside: true });
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('tudo');
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const searching = q.trim().length >= 2;
@@ -237,11 +238,11 @@ export function ConversationsDialog({ coordinator, scope, initial, onClose, onOp
   }, []);
   const patch = async (id: string, body: Record<string, unknown>) => {
     setErr(null);
-    try { await api.patch(`/api/conversations/${id}`, body); recent.reload(); if (body.archived && id === current.conversationId) setSel({ agentId: current.agentId, conversationId: null }); } catch (e) { setErr(errMsg(e)); }
+    try { await api.patch(`/api/conversations/${id}`, body); recent.reload(); if (body.archived && id === current.conversationId) setSel({ agentId: current.agentId, conversationId: null }); } catch (e) { setErr(e); }
   };
   const newTopic = async (agentId: string) => {
     setErr(null);
-    try { const c = await api.post<{ id: string }>('/api/conversations', { agentId }); setSel({ agentId, conversationId: c.id }); recent.reload(); } catch (e) { setErr(errMsg(e)); }
+    try { const c = await api.post<{ id: string }>('/api/conversations', { agentId }); setSel({ agentId, conversationId: c.id }); recent.reload(); } catch (e) { setErr(e); }
   };
   const open = (agentId: string, conversationId: string | null, messageId?: string | null, lite?: AgentLite | null) => { setSala(null); setSel({ agentId, conversationId, messageId: messageId ?? null, lite: lite ?? null }); setQ(''); };
   const sections = (['fixadas', 'precisa', 'recentes'] as Section[]).map((s) => ({ s, items: contacts.filter((c) => c.section === s) })).filter((x) => x.items.length);
@@ -264,7 +265,7 @@ export function ConversationsDialog({ coordinator, scope, initial, onClose, onOp
               {FILTERS.map(([k, label]) => <button key={k} type="button" className={`chip ${filter === k ? 'chip--on' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>{t(label)}</button>)}
             </div>
           )}
-          {err && <p className="error small">{err}</p>}
+          <ErroDaConversa erro={err} />
           {searching ? (
             <div className="convs__results">
               {!found.data && <p className="muted small">{t('conversas.busca.procurando')}</p>}

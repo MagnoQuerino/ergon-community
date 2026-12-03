@@ -15,6 +15,9 @@
  */
 import type { Config } from '../../config.ts';
 import type { Db } from '../../db/db.ts';
+import { avisarNaConversa, esperandoNoErgon, textoDoAvisoNoCanal, type AvisoDaConversa } from '../aviso-conversa.ts';
+import { msg } from '../../lib/i18n.ts';
+import { readLang } from '../prefs.ts';
 import { HttpError, id as novoId, now } from '../../lib/util.ts';
 import { log } from '../../lib/log.ts';
 import { decrypt, encrypt } from '../../security/crypto.ts';
@@ -258,7 +261,8 @@ export class TeamsApp {
     if (!b || !plat || b.workspace_id !== p.workspaceId || !this.d.db.workspaceOpen(b.workspace_id)) return;
     const conv = this.conversa(b.user_id, b.workspace_id, plat);
     const quem = this.d.db.get<{ nome: string | null; username: string }>('SELECT display_name AS nome, username FROM users WHERE id = ?', p.aprovadoPor);
-    this.notaNaConversa(b.workspace_id, conv, `Sistema — o pedido abaixo chegou pelo ${NOME_PLAT[plat]} e foi aprovado no app por ${quem ? quem.nome || quem.username : 'quem administra o workspace'}.`);
+    this.notaNaConversa(b.workspace_id, conv, `Sistema — o pedido abaixo chegou pelo ${NOME_PLAT[plat]} e foi aprovado no app por ${quem ? quem.nome || quem.username : 'quem administra o workspace'}.`,
+      { c: 'pedidoAprovadoNoApp', v: { canal: NOME_PLAT[plat], quem: quem ? quem.nome || quem.username : '' } });
     const crid = `aprovado-${p.proposalId}`.replace(/[^A-Za-z0-9-]/g, '-').slice(0, 64);
     try {
       sendMessage(this.d.db, this.d.bus, this.d.executor, b.workspace_id, b.user_id, conv, p.text.slice(0, this.d.cfg.maxInputChars), crid, this.d.cfg.maxConversationMessages, this.d.cfg.maxInputChars, { queue: true });
@@ -733,7 +737,8 @@ export class TeamsApp {
       if (!b.first_message_at) {
         this.d.db.run('UPDATE teams_bindings SET first_message_at = ? WHERE binding_id = ?', now(), b.binding_id);
         const nome = b.teams_name && b.teams_name !== CLOSED_VALUE ? b.teams_name : 'sem nome';
-        this.notaNaConversa(b.workspace_id, conv, `Sistema — primeira mensagem pela conta do ${NOME_PLAT[plat]} "${nome}", ligada em ${dataHora(b.created_at, workspaceTz(this.d.db, b.workspace_id))}. Se não foi você que ligou esta conta, desligue em Conexões › ${NOME_PLAT[plat]}.`);
+        this.notaNaConversa(b.workspace_id, conv, `Sistema — primeira mensagem pela conta do ${NOME_PLAT[plat]} "${nome}", ligada em ${dataHora(b.created_at, workspaceTz(this.d.db, b.workspace_id))}. Se não foi você que ligou esta conta, desligue em Conexões › ${NOME_PLAT[plat]}.`,
+          { c: 'primeiraMensagem', v: { canal: NOME_PLAT[plat], nome: b.teams_name && b.teams_name !== CLOSED_VALUE ? b.teams_name : '', quando: b.created_at } });
       }
       const r = sendMessage(this.d.db, this.d.bus, this.d.executor, b.workspace_id, b.user_id, conv, texto.slice(0, this.d.cfg.maxInputChars), crid,
         this.d.cfg.maxConversationMessages, this.d.cfg.maxInputChars, { queue: true });
@@ -745,10 +750,8 @@ export class TeamsApp {
   }
 
   /** Nota do sistema na conversa (só no Ergon: sem execução, não vai ao Teams). */
-  private notaNaConversa(ws: string, conv: string, texto: string): void {
-    this.d.db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, run_id, created_at) VALUES (?, ?, ?, 'system', ?, 'local', NULL, ?)`,
-      novoId('msg'), ws, conv, this.d.db.seal(ws, texto), now());
-    this.d.bus.publish(ws, 'messages.changed', { conversationId: conv });
+  private notaNaConversa(ws: string, conv: string, texto: string, aviso: AvisoDaConversa): void {
+    avisarNaConversa(this.d.db, this.d.bus, ws, conv, texto, aviso, { limite: 400_000 });
   }
 
   /**
@@ -920,8 +923,8 @@ export class TeamsApp {
     const p = this.pessoa(userId, plat);
     if (!p?.conversation_id || !this.d.db.workspaceOpen(p.workspace_id)) return;
     const b = this.ligadoPara(userId, plat) ? this.vinculoDeResposta(userId, plat) : null;
-    const msgs = this.d.db.all<{ rid: number; role: string; content: string; run_id: string | null; agente: string | null; sincronizada: number }>(
-      `SELECT m.rowid AS rid, m.role, m.content, m.run_id, COALESCE(ra.name, ca.name) AS agente,
+    const msgs = this.d.db.all<{ rid: number; role: string; content: string; run_id: string | null; agente: string | null; sincronizada: number; aviso: string | null }>(
+      `SELECT m.rowid AS rid, m.role, m.content, m.run_id, m.aviso, COALESCE(ra.name, ca.name) AS agente,
               EXISTS (SELECT 1 FROM teams_synced y WHERE y.message_id = m.id) AS sincronizada FROM messages m
          JOIN conversations c ON c.id = m.conversation_id LEFT JOIN agents ca ON ca.id = c.agent_id
          LEFT JOIN runs r ON r.id = m.run_id LEFT JOIN agents ra ON ra.id = r.agent_id
@@ -931,7 +934,8 @@ export class TeamsApp {
       if (m.content === CLOSED_VALUE) break;
       ultimo = Number(m.rid);
       if (!b || !(m.role === 'agent' || (m.role === 'system' && m.run_id)) || m.sincronizada) continue;
-      const texto = textoParaTeams(m.content, MAX_RESPOSTA[plat]);
+      // o aviso do sistema com código (rc.51): a palavra do estado da tela, no idioma da pessoa
+      const texto = textoParaTeams(m.role === 'system' ? textoDoAvisoNoCanal(readLang(this.d.db, userId), m.aviso, m.content) : m.content, MAX_RESPOSTA[plat]);
       // quem fala vai à frente (o nome do agente, ou "Sistema"), como na tela do Ergon: o que o agente escreve não se
       // confunde com as frases do próprio app no Teams (o serviço não põe nome nas dele)
       const quem = m.role === 'agent' && m.agente && m.agente !== CLOSED_VALUE ? m.agente.replace(/[*_`[\]\n]/g, '').trim().slice(0, 60) : 'Sistema';
@@ -973,8 +977,9 @@ export class TeamsApp {
           AND (conversation_id = ? OR id IN (SELECT proposal_id FROM proposal_links WHERE conversation_id = ?))
           AND NOT EXISTS (SELECT 1 FROM teams_cards c WHERE c.proposal_id = agent_proposals.id AND c.binding_id = ?)
         ORDER BY created_at, rowid LIMIT 20`, p.workspace_id, b.created_at, p.conversation_id, p.conversation_id, b.binding_id);
+    const voce = msg(readLang(this.d.db, userId), 'estado.voce');
     for (const x of props) {
-      const out = this.enfileirar(b, 'send', { desenho: { titulo: 'Precisa de você', itens: [this.itemDe(x, b)] } satisfies DesenhoCartao, summary: resumoParaTeams(`Precisa de você: ${partesDoResumo(x.kind === 'aprovacao' ? resumoVisivelDaAprovacao(x.summary) : x.summary).titulo}`) }, 'card');
+      const out = this.enfileirar(b, 'send', { desenho: { titulo: voce, itens: [this.itemDe(x, b)] } satisfies DesenhoCartao, summary: resumoParaTeams(`${voce}: ${partesDoResumo(x.kind === 'aprovacao' ? resumoVisivelDaAprovacao(x.summary) : x.summary).titulo}`) }, 'card');
       this.d.db.run("INSERT OR IGNORE INTO teams_cards (proposal_id, binding_id, activity_id, state, outbox_id) VALUES (?, ?, NULL, 'open', ?)", x.id, b.binding_id, out);
     }
     // o agente parou esperando uma resposta dela (waiting_user): o Teams fica sabendo, uma vez por execução, mesmo com os
@@ -985,7 +990,7 @@ export class TeamsApp {
     for (const w of esperando) {
       if (!this.d.db.run('INSERT INTO teams_noticed (user_id, item, at, sent) VALUES (?, ?, ?, 1) ON CONFLICT (user_id, item) DO NOTHING', userId, plat === 'teams' ? `w:${w.id}` : `w:${plat}:${w.id}`, now()).changes) continue;
       const nome = w.agente && w.agente !== CLOSED_VALUE ? w.agente : 'A equipe';
-      this.enfileirar(b, 'send', { desenho: { titulo: 'Precisa de você', itens: [{ tipo: 'aviso', titulo: `${nome} espera uma resposta sua`, texto: '', abrir: 'Abra o Ergon para responder.' }] } satisfies DesenhoCartao,
+      this.enfileirar(b, 'send', { desenho: { titulo: voce, itens: [{ tipo: 'aviso', titulo: `${nome} espera uma resposta sua`, texto: '', abrir: 'Abra o Ergon para responder.' }] } satisfies DesenhoCartao,
         summary: resumoParaTeams(`${nome} espera uma resposta sua`) }, 'card');
     }
   }
@@ -1097,9 +1102,10 @@ export class TeamsApp {
     const bs = this.vinculosDe(userId, ['active']).filter((b) => Number(b.notices) === 1 && b.workspace_id === ws && this.ligadoPara(userId, b.platform ?? 'teams'));
     const mostrar = vivos.slice(0, 10).map((k) => agora.get(k)!);
     if (vivos.length > 10) mostrar.push({ tipo: 'aviso', titulo: `E mais ${vivos.length - 10} no Ergon`, texto: '', abrir: 'Abra o Ergon para ver tudo.' });
-    const desenho: DesenhoCartao = { titulo: vivos.length === 1 ? 'Precisa de você no Ergon' : `Precisa de você no Ergon (${vivos.length})`, itens: mostrar };
+    const lang = readLang(this.d.db, userId);
+    const desenho: DesenhoCartao = { titulo: esperandoNoErgon(lang, vivos.length), itens: mostrar };
     for (const b of bs) {
-      const out = this.enfileirar(b, 'send', { desenho, summary: resumoParaTeams(vivos.length === 1 ? `Precisa de você: ${mostrar[0].titulo}` : `${vivos.length} itens precisam de você no Ergon`) }, 'notice');
+      const out = this.enfileirar(b, 'send', { desenho, summary: resumoParaTeams(vivos.length === 1 ? `${msg(lang, 'estado.voce')}: ${mostrar[0].titulo}` : esperandoNoErgon(lang, vivos.length)) }, 'notice');
       for (const it of mostrar) if (it.p) this.d.db.run("INSERT OR IGNORE INTO teams_cards (proposal_id, binding_id, activity_id, state, outbox_id) VALUES (?, ?, NULL, 'open', ?)", it.p, b.binding_id, out);
     }
     for (const k of vivos) this.d.db.run('UPDATE teams_noticed SET sent = 1, at = ? WHERE user_id = ? AND item = ?', now(), userId, k);

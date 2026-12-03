@@ -7,7 +7,7 @@ import { fmtData, fmtHora, idiomaAtual, useT } from '../i18n/index.ts';
 import { turnoDaSala, textoFalado, type MensagemDoTurno } from '../lib/conversa-voz.ts';
 import { falarMensagem, idiomaDaFala, temFalaDoSistema, type Fala } from '../lib/fala.ts';
 import { AudioDaMensagem } from './AudioDaMensagem.tsx';
-import { api, errMsg, requestId, uploadFile } from '../lib/api.ts';
+import { api, requestId, uploadFile } from '../lib/api.ts';
 import { useResource } from '../lib/live.ts';
 import { openSala } from '../lib/open.ts';
 import { useSurface } from '../lib/surface.ts';
@@ -18,6 +18,11 @@ import { GravadorDeVoz } from './GravadorDeVoz.tsx';
 import { ConversaPorVoz } from './ConversaPorVoz.tsx';
 import { RECURSOS, ehAudio, type RecursosEstado } from '../lib/recursos.ts';
 import { Icon } from './Icon.tsx';
+import { AvisoNaConversa } from './AvisoNaConversa.tsx';
+import { ErroDaConversa } from './ErroDaConversa.tsx';
+import { LinhaEvento } from './LinhaEvento.tsx';
+import { lerAviso } from '../lib/avisos-conversa.ts';
+import { decisoesVisiveis, mencionaQuem, tipoDoEventoDaSala, type DecisaoDaSala } from '../lib/salas-tela.ts';
 import { Markdown } from './Markdown.tsx';
 import { NavegadorAoVivo } from './NavegadorAoVivo.tsx';
 import { MaisDoCampo } from './MaisDoCampo.tsx';
@@ -29,14 +34,15 @@ type Prazo = 'vez' | '24h' | '7d' | '30d' | 'sempre';
 const PRAZOS: Prazo[] = ['vez', '24h', '7d', '30d', 'sempre']; // i18n-ok: os códigos dos prazos (o servidor), não texto de tela
 interface SalaLinha { id: string; nome: string; arquivada: boolean; ultimaEm: string | null; naoLidas: number; mencao: boolean; cessao: boolean; ultima: { nome: string | null; texto: string } | null }
 interface ListaSalas { salas: SalaLinha[]; podeCriar: boolean; avisos: number }
-interface Membro { tipo: 'pessoa' | 'agente'; chave: string; nome: string; admin: boolean }
-interface Detalhe { id: string; nome: string; arquivada: boolean; eu: string; admin: boolean; papel: string | null; membros: Membro[];
+interface Membro { tipo: 'pessoa' | 'agente'; chave: string; nome: string; admin: boolean; /** rc.51: a pessoa daqui com o app aberto há pouco */ agora?: boolean }
+interface Detalhe { id: string; nome: string; arquivada: boolean; eu: string; admin: boolean; papel: string | null; membros: Membro[]; /** rc.51: o que foi decidido (fixado) */ decisoes?: DecisaoDaSala[];
   /** é um tópico: a sala-mãe e a visibilidade */ topico?: { pai: string; paiNome: string; visibilidade: 'privado' | 'compartilhado'; origem: string | null } }
 interface TopicoLinha { id: string; nome: string; arquivado: boolean; privado: boolean; origem: string | null; respostas: number; ultimaEm: string | null; naoLidas: number }
 interface AgenteDisp { chave: string; nome: string; id: string; role: string; color: string; char_key: string | null }
 interface Disponiveis { pessoas: Array<{ chave: string; nome: string; papel: string; eu: boolean }>; agentes: AgenteDisp[] }
 interface Evento { evento: string; nome?: string; alvo?: string; prazo?: Prazo; agente?: string }
 interface Msg { id: string; role: 'user' | 'agent' | 'system'; content: string; created_at: string; autor: { chave: string | null; nome: string | null }; marcas: unknown; pedinte: string | null; attachments?: Attachment[];
+  /** rc.51: fixada como decisão; o aviso do sistema com código */ decidida?: boolean; aviso?: unknown;
   /** a execução da resposta e, na mensagem da pessoa, o turno (as execuções pedidas: o canal de voz e o "ouvir" sozinho) */ run_id?: string | null; turno?: { runs: string[]; faltam: number; roteando: boolean };
   /** o tópico que nasceu desta mensagem (só se a pessoa o vê) */ topico?: { id: string; nome: string; respostas: number; arquivado: boolean; privado: boolean };
   /** anexos que nasceram em outro computador: a ficha, até alguém baixar */ remotos?: Array<{ ref: string; filename: string; mime: string; size: number; estado: 'remoto' | 'baixando' | 'grande' }> }
@@ -47,9 +53,9 @@ const EVENTOS = ['salas.changed', 'messages.changed'];
 const inicial = (n: string) => (n.trim()[0] ?? '?').toUpperCase();
 
 /** O rosto de uma pessoa (a inicial; a cor vem do nome, da paleta de sempre). */
-function Rosto({ nome, size = 30 }: { nome: string; size?: number }) {
+export function Rosto({ nome, size = 30, agora }: { nome: string; size?: number; /** rc.51: aqui agora (o ponto verde) */ agora?: boolean }) {
   const cor = ['agua', 'marca', 'dourado', 'info', 'sucesso'][[...nome].reduce((n, c) => n + c.charCodeAt(0), 0) % 5];
-  return <span className={`sala-rosto sala-rosto--${cor}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.45) }} aria-hidden="true">{inicial(nome)}</span>;
+  return <span className={`sala-rosto sala-rosto--${cor}${agora ? ' sala-rosto--agora' : ''}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.45) }} aria-hidden="true">{inicial(nome)}</span>;
 }
 
 // ------------------------------------------------------------------------------------------------ a lista na navegação
@@ -99,7 +105,7 @@ function NovaSala({ onClose, onCriada }: { onClose: () => void; onCriada: (id: s
   const [nome, setNome] = useState('');
   const [pessoas, setPessoas] = useState<Set<string>>(new Set());
   const [agentes, setAgentes] = useState<Set<string>>(new Set());
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [indo, setIndo] = useState(false);
   const alterna = (set: Set<string>, k: string) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); return n; };
   const outros = (d.data?.pessoas ?? []).filter((p) => !p.eu);
@@ -107,7 +113,7 @@ function NovaSala({ onClose, onCriada }: { onClose: () => void; onCriada: (id: s
     <div className="awin-back">
       <form ref={ref} className="awin sala-dialogo" role="dialog" aria-modal="true" aria-label={t('conversas.sala.criar.titulo')}
         onSubmit={async (e) => { e.preventDefault(); if (!nome.trim() || indo) return; setIndo(true); setErr(null);
-          try { const r = await api.post<{ id: string }>('/api/salas', { nome: nome.trim(), pessoas: [...pessoas], agentes: [...agentes] }); onCriada(r.id); } catch (x) { setErr(errMsg(x)); setIndo(false); } }}>
+          try { const r = await api.post<{ id: string }>('/api/salas', { nome: nome.trim(), pessoas: [...pessoas], agentes: [...agentes] }); onCriada(r.id); } catch (x) { setErr(x); setIndo(false); } }}>
         <header className="sala-dialogo__head"><b>{t('conversas.sala.criar.titulo')}</b><button type="button" className="icon-btn" onClick={onClose} aria-label={t('conversas.sala.criar.cancelar')}><Icon name="x" /></button></header>
         <label className="field"><span>{t('conversas.sala.criar.nome')}</span><input autoFocus value={nome} maxLength={80} onChange={(e) => setNome(e.target.value)} placeholder={t('conversas.sala.criar.nomeExemplo')} /></label>
         <fieldset className="sala-escolha"><legend>{t('conversas.sala.criar.pessoas')}</legend>
@@ -120,7 +126,7 @@ function NovaSala({ onClose, onCriada }: { onClose: () => void; onCriada: (id: s
             <button key={a.chave} type="button" className={`chip ${agentes.has(a.chave) ? 'chip--on' : ''}`} aria-pressed={agentes.has(a.chave)} onClick={() => setAgentes((x) => alterna(x, a.chave))}><AgentAvatar agent={{ ...a, name: a.nome, look_seed: null }} size={18} />{a.nome}</button>
           ))}
         </fieldset>
-        {err && <p className="error small" role="alert">{err}</p>}
+        <ErroDaConversa erro={err} />
         <footer className="sala-dialogo__acoes">
           <button type="button" className="btn btn--ghost" onClick={onClose}>{t('conversas.sala.criar.cancelar')}</button>
           <button type="submit" className="btn btn--primary" disabled={!nome.trim() || indo}>{t('conversas.sala.criar.botao')}</button>
@@ -202,7 +208,7 @@ export function CampoSala({ candidatos, desligado, onEnviar, extra, aoMudar }: {
 /** `onAbrir`: fora da sala (o sino), o cartão leva à sala com ele em foco. `foco`: aberto por esse caminho (brilha e recebe o foco). */
 export function CartaoCessao({ aviso, onFeito, onAbrir, foco }: { aviso: AvisoSala; onFeito?: () => void; onAbrir?: () => void; foco?: boolean }) {
   const t = useT();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [indo, setIndo] = useState(false);
   const ref = useRef<HTMLElement>(null);
   // veio pelo sino: o cartão aparece à vista e o foco vai ao primeiro prazo (teclado pronto para escolher)
@@ -214,7 +220,7 @@ export function CartaoCessao({ aviso, onFeito, onAbrir, foco }: { aviso: AvisoSa
   }, [foco]);
   const decidir = async (decisao: Prazo | 'recusar') => {
     setIndo(true); setErr(null);
-    try { await api.post(`/api/salas/avisos/${aviso.id}`, { decisao }); onFeito?.(); } catch (e) { setErr(errMsg(e)); setIndo(false); }
+    try { await api.post(`/api/salas/avisos/${aviso.id}`, { decisao }); onFeito?.(); } catch (e) { setErr(e); setIndo(false); }
   };
   return (
     <article ref={ref} id={`cessao-${aviso.id}`} tabIndex={-1} className={`sala-cessao ${foco ? 'sala-cessao--foco' : ''}`} aria-label={t('conversas.sala.cessao.titulo', { nome: aviso.de_nome })}>
@@ -226,7 +232,7 @@ export function CartaoCessao({ aviso, onFeito, onAbrir, foco }: { aviso: AvisoSa
         {PRAZOS.map((p) => <button key={p} type="button" className={`btn btn--sm ${p === '24h' ? 'btn--primary' : ''}`} disabled={indo} onClick={() => void decidir(p)}>{t(`conversas.sala.prazo.${p}`)}</button>)}
         <button type="button" className="btn btn--sm btn--ghost" disabled={indo} onClick={() => void decidir('recusar')}>{t('conversas.sala.cessao.recusar')}</button>
       </div>
-      {err && <p className="error small" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </article>
   );
 }
@@ -237,9 +243,9 @@ function Membros({ sala, onClose }: { sala: Detalhe; onClose: () => void }) {
   const ref = useRef<HTMLElement>(null);
   useSurface(ref, { onClose, modal: true, outside: true });
   const d = useResource<Disponiveis>(sala.admin ? '/api/salas/disponiveis' : null, []);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const dentro = new Set(sala.membros.map((m) => `${m.tipo}:${m.chave}`));
-  const fazer = async (url: string, body: unknown) => { setErr(null); try { await api.post(url, body); } catch (e) { setErr(errMsg(e)); } };
+  const fazer = async (url: string, body: unknown) => { setErr(null); try { await api.post(url, body); } catch (e) { setErr(e); } };
   const agenteDe = (nome: string) => d.data?.agentes.find((a) => a.nome === nome);
   return (
     <div className="awin-back">
@@ -250,8 +256,8 @@ function Membros({ sala, onClose }: { sala: Detalhe; onClose: () => void }) {
             const a = m.tipo === 'agente' ? agenteDe(m.nome) : undefined;
             return (
               <li key={`${m.tipo}:${m.chave}`}>
-                {m.tipo === 'agente' ? (a ? <AgentAvatar agent={{ ...a, name: a.nome, look_seed: null }} size={28} /> : <span className="sala-rosto sala-rosto--marca" style={{ width: 28, height: 28 }}><Icon name="chat" size={14} /></span>) : <Rosto nome={m.nome} size={28} />}
-                <span className="sala-membros__nome"><b>{m.nome}</b>{m.chave === sala.eu && <small className="muted"> · {t('conversas.sala.voce')}</small>}{m.tipo === 'agente' && <small className="muted"> · {t('conversas.sala.agente')}</small>}{m.admin && <small className="sala-membros__admin">{t('conversas.sala.membros.admin')}</small>}</span>
+                {m.tipo === 'agente' ? (a ? <AgentAvatar agent={{ ...a, name: a.nome, look_seed: null }} size={28} /> : <span className="sala-rosto sala-rosto--marca" style={{ width: 28, height: 28 }}><Icon name="chat" size={14} /></span>) : <Rosto nome={m.nome} size={28} agora={m.agora} />}
+                <span className="sala-membros__nome"><b>{m.nome}</b>{m.chave === sala.eu && <small className="muted"> · {t('conversas.sala.voce')}</small>}{m.agora && m.chave !== sala.eu && <small className="sala-membros__agora"> · {t('conversas.sala.aquiAgora')}</small>}{m.tipo === 'agente' && <small className="muted"> · {t('conversas.sala.agente')}</small>}{m.admin && <small className="sala-membros__admin">{t('conversas.sala.membros.admin')}</small>}</span>
                 {sala.admin && m.chave !== sala.eu && <button type="button" className="icon-btn" onClick={() => void fazer(`/api/salas/${sala.id}/membros/remover`, { tipo: m.tipo, chave: m.chave })} aria-label={t('conversas.sala.membros.tirar', { nome: m.nome })} title={t('conversas.sala.membros.tirar', { nome: m.nome })}><Icon name="x" size={14} /></button>}
               </li>
             );
@@ -267,7 +273,7 @@ function Membros({ sala, onClose }: { sala: Detalhe; onClose: () => void }) {
             </fieldset>
           </>
         )}
-        {err && <p className="error small" role="alert">{err}</p>}
+        <ErroDaConversa erro={err} />
       </section>
     </div>
   );
@@ -310,7 +316,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
   const [membros, setMembros] = useState(false);
   const [menu, setMenu] = useState(false);
   const [renomeando, setRenomeando] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [dica, setDica] = useState<string | null>(null);
   const [anexos, setAnexos] = useState<Pendente[]>([]);
   // o canal de voz (rc.41) na sala: fala com um agente da sala, escolhido aqui; manda e recebe pela própria sala
@@ -354,7 +360,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
       falaAtual.current = null;
       const proxima = fila.current.shift();
       if (proxima) void ouvir(proxima, true); else setTocando(null);
-    } catch (e) { setTocando(null); setErr(errMsg(e)); }
+    } catch (e) { setTocando(null); setErr(e); }
   };
   useEffect(() => () => { falaAtual.current?.parar(); }, []);
   const vistas = useRef<Set<string> | null>(null);
@@ -373,7 +379,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
     }
   }, [todas]); // eslint-disable-line react-hooks/exhaustive-deps
   const tentarTranscrever = (f: Attachment) => {
-    void api.post(`${RECURSOS}/voz/transcrever`, { arquivo: f.id }).catch((e) => setErr(errMsg(e))).finally(() => msgs.reload());
+    void api.post(`${RECURSOS}/voz/transcrever`, { arquivo: f.id }).catch((e: unknown) => setErr(e)).finally(() => msgs.reload());
     window.setTimeout(() => msgs.reload(), 400);
   };
   // blocos visuais: as mensagens que são só o voto de uma enquete ficam fora da lista (contam na enquete)
@@ -409,12 +415,12 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
     if ((!x.texto && !pronto.length) || subindo) return false;
     setErr(null);
     try { await api.post(`/api/salas/${salaId}/mensagens`, { texto: x.texto, marcas: x.marcas, clientRequestId: requestId(), ...(pronto.length ? { attachments: pronto } : {}) }); setAnexos([]); msgs.reload(); return true; }
-    catch (e) { setErr(errMsg(e)); return false; }
+    catch (e) { setErr(e); return false; }
   };
   const subir = (f: File) => {
     const key = requestId();
     setAnexos((l) => [...l, { key, nome: f.name, art: null, erro: false }]);
-    uploadFile<Attachment>(f, { conversationId: salaId }).then((art) => setAnexos((l) => l.map((x) => (x.key === key ? { ...x, art } : x)))).catch((e) => { setErr(errMsg(e)); setAnexos((l) => l.map((x) => (x.key === key ? { ...x, erro: true } : x))); });
+    uploadFile<Attachment>(f, { conversationId: salaId }).then((art) => setAnexos((l) => l.map((x) => (x.key === key ? { ...x, art } : x)))).catch((e: unknown) => { setErr(e); setAnexos((l) => l.map((x) => (x.key === key ? { ...x, erro: true } : x))); });
   };
   // o áudio gravado (rc.49) sai na hora, como na conversa: responde quem a fala chamar pelo nome
   const gravado = async (f: File, motivo: 'enviar' | 'limite') => {
@@ -424,11 +430,14 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
       const art = await uploadFile<Attachment>(f, { conversationId: salaId });
       await api.post(`/api/salas/${salaId}/mensagens`, { texto: '', clientRequestId: requestId(), attachments: [art.id] });
       msgs.reload();
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { setErr(e); }
   };
-  const patch = async (body: Record<string, unknown>) => { setErr(null); setMenu(false); try { await api.patch(`/api/salas/${salaId}`, body); det.reload(); } catch (e) { setErr(errMsg(e)); } };
-  const baixar = async (ref: string) => { setErr(null); try { await api.post(`/api/salas/${salaId}/anexos/${ref}/baixar`); msgs.reload(); } catch (e) { setErr(errMsg(e)); } };
-  const tarefa = async (m: Msg) => { setErr(null); try { const r = await api.post<{ number: number }>(`/api/salas/${salaId}/mensagens/${m.id}/tarefa`); setDica(t('conversas.sala.tarefaCriada', { numero: r.number })); } catch (e) { setErr(errMsg(e)); } };
+  const patch = async (body: Record<string, unknown>) => { setErr(null); setMenu(false); try { await api.patch(`/api/salas/${salaId}`, body); det.reload(); } catch (e) { setErr(e); } };
+  const baixar = async (ref: string) => { setErr(null); try { await api.post(`/api/salas/${salaId}/anexos/${ref}/baixar`); msgs.reload(); } catch (e) { setErr(e); } };
+  // rc.51 (ponto 11): fixar (ou soltar) uma mensagem como decisão da sala
+  const fixar = async (mid: string, sim: boolean) => { setErr(null); try { await api.post(`/api/salas/${salaId}/mensagens/${mid}/decisao`, { fixar: sim }); det.reload(); msgs.reload(); } catch (e) { setErr(e); } };
+  const irPara = (mid: string) => { const el = document.getElementById(`smsg-${mid}`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('smsg--foco'); window.setTimeout(() => el.classList.remove('smsg--foco'), 1800); } };
+  const tarefa = async (m: Msg) => { setErr(null); try { const r = await api.post<{ number: number }>(`/api/salas/${salaId}/mensagens/${m.id}/tarefa`); setDica(t('conversas.sala.tarefaCriada', { numero: r.number })); } catch (e) { setErr(e); } };
   const agentesNaSala = s.membros.filter((m) => m.tipo === 'agente');
   const agentesDaSala = agentesNaSala.map((m) => agenteDe(m.nome)).filter((a): a is AgenteDisp => !!a);
   const pessoasNaSala = s.membros.filter((m) => m.tipo === 'pessoa');
@@ -465,7 +474,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
         )}
         <button type="button" className="sala__rostos" onClick={() => setMembros(true)} aria-label={t('conversas.sala.membros')} title={t('conversas.sala.membros')}>
           {agentesNaSala.slice(0, 3).map((m) => { const a = agenteDe(m.nome); return a ? <AgentAvatar key={m.chave} agent={{ ...a, name: a.nome, look_seed: null }} size={26} /> : null; })}
-          {pessoasNaSala.slice(0, 3).map((m) => <Rosto key={m.chave} nome={m.nome} size={26} />)}
+          {[...pessoasNaSala].sort((a, b) => Number(!!b.agora) - Number(!!a.agora)).slice(0, 3).map((m) => <Rosto key={m.chave} nome={m.nome} size={26} agora={m.agora} />)}
           {s.membros.length > 6 && <span className="sala__mais">+{s.membros.length - 6}</span>}
         </button>
         <div className="convs__menu">
@@ -475,29 +484,35 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
               {s.admin && <button role="menuitem" onClick={() => { setMenu(false); setRenomeando(s.nome); }}><Icon name="pen" size={13} /> {t('conversas.sala.menu.renomear')}</button>}
               <button role="menuitem" onClick={() => { setMenu(false); setMembros(true); }}><Icon name="users" size={13} /> {t('conversas.sala.membros')}</button>
               {s.admin && <button role="menuitem" onClick={() => void patch({ arquivada: !s.arquivada })}><Icon name="folder" size={13} /> {s.topico ? (s.arquivada ? t('conversas.sala.topico.reabrir') : t('conversas.sala.topico.arquivar')) : s.arquivada ? t('conversas.sala.menu.desarquivar') : t('conversas.sala.menu.arquivar')}</button>}
-              {s.topico?.visibilidade !== 'compartilhado' && <button role="menuitem" onClick={async () => { setMenu(false); try { await api.post(`/api/salas/${salaId}/sair`); onSaiu(); } catch (e) { setErr(errMsg(e)); } }}><Icon name="logout" size={13} /> {t('conversas.sala.menu.sair')}</button>}
+              {s.topico?.visibilidade !== 'compartilhado' && <button role="menuitem" onClick={async () => { setMenu(false); try { await api.post(`/api/salas/${salaId}/sair`); onSaiu(); } catch (e) { setErr(e); } }}><Icon name="logout" size={13} /> {t('conversas.sala.menu.sair')}</button>}
             </div>
           )}
         </div>
         {painelTopico && onFechar && <button type="button" className="icon-btn" onClick={onFechar} aria-label={t('conversas.sala.topico.fechar')} title={t('conversas.sala.topico.fechar')}><Icon name="x" /></button>}
       </header>
+      {!!s.decisoes?.length && <Decisoes decisoes={s.decisoes} podeSoltar={!leitura && !s.arquivada} onIr={irPara} onSoltar={(mid) => void fixar(mid, false)} />}
       <ContextoVisuais.Provider value={visuais}>
       <div className="chat__msgs sala__msgs" aria-live="polite">
         {!lista.some((m) => m.role !== 'system') && <p className="muted center sala__vazia">{t('conversas.sala.vazia')}</p>}
         {lista.map((m, i) => {
           if (m.role === 'system') {
+            // rc.51 (ponto 1): o aviso com código e o evento da sala viram a linha de evento; o de antes, o texto
+            const aviso = lerAviso(m.aviso);
+            if (aviso) return <div key={m.id} className="sala-aviso-linha"><AvisoNaConversa aviso={aviso} em={m.created_at} /></div>;
             const e = m.marcas && typeof m.marcas === 'object' && !Array.isArray(m.marcas) ? m.marcas as Evento : null;
-            return <p key={m.id} className={`sala-evento ${e?.evento === 'cedeu' ? 'sala-evento--cedeu' : ''}`}>{e ? textoDoEvento(t, e, m.content) : m.content}</p>;
+            return <div key={m.id} className={`sala-evento ${e?.evento === 'cedeu' ? 'sala-evento--cedeu' : ''}`}><LinhaEvento tipo={tipoDoEventoDaSala(e?.evento)} frase={e ? textoDoEvento(t, e, m.content) : m.content} em={m.created_at} /></div>;
           }
           const anterior = lista[i - 1];
           const junto = anterior && anterior.role !== 'system' && anterior.autor.chave === m.autor.chave && Date.parse(m.created_at) - Date.parse(anterior.created_at) < 5 * 60_000;
           const a = m.role === 'agent' ? agenteDe(m.autor.nome) : undefined;
           const meu = m.autor.chave === s.eu;
+          const mencionaMe = !meu && mencionaQuem(m.marcas, s.eu);
           return (
-            <article key={m.id} id={`smsg-${m.id}`} className={`smsg ${m.id === focoMsg ? 'smsg--foco' : ''} ${junto ? 'smsg--junto' : ''} ${meu ? 'smsg--meu' : ''} ${m.role === 'agent' ? 'smsg--agente' : ''}`}>
+            <article key={m.id} id={`smsg-${m.id}`} className={`smsg ${m.id === focoMsg ? 'smsg--foco' : ''} ${junto ? 'smsg--junto' : ''} ${meu ? 'smsg--meu' : ''} ${m.role === 'agent' ? 'smsg--agente' : ''} ${mencionaMe ? 'smsg--mencao' : ''} ${m.decidida ? 'smsg--decidida' : ''}`}>
               <span className="smsg__rosto">{!junto && (a ? <AgentAvatar agent={{ ...a, name: a.nome, look_seed: null }} size={32} /> : <Rosto nome={m.autor.nome ?? '?'} size={32} />)}</span>
               <div className="smsg__corpo">
                 {!junto && <div className="smsg__quem"><b>{m.autor.nome}</b>{m.role === 'agent' && <small className="smsg__tag">{t('conversas.sala.agente')}</small>}<time className="muted small">{fmtHora(new Date(m.created_at))}</time></div>}
+                {(mencionaMe || m.decidida) && <div className="smsg__selos">{mencionaMe && <span className="smsg__selo smsg__selo--mencao"><b aria-hidden="true">@</b>{t('conversas.sala.mencaoSua')}</span>}{m.decidida && <span className="smsg__selo smsg__selo--decidida"><Icon name="pin" size={11} />{t('conversas.sala.decisoes.titulo')}</span>}</div>}
                 {m.role === 'agent' ? <Markdown text={m.content} className="msg__body" /> : (
                   <p className="msg__body">{pedacos(m.content, m.marcas).map((p, k) => (p.marca ? <span key={k} className={`mchip mchip--${p.marca.tipo} mchip--fixo`}>{p.texto}</span> : <span key={k}>{p.texto}</span>))}</p>
                 )}
@@ -515,6 +530,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
                     <Icon name={tocando === m.id ? 'stop' : 'play'} size={12} /> {tocando === m.id ? t('conversas.recursos.parar') : t('conversas.recursos.ouvir')}</button>}
                   {!painelTopico && !s.topico && !m.topico && !s.arquivada && <button type="button" className="linkish small" onClick={() => setNovoTopico({ origem: m })}><Icon name="chat" size={12} /> {t('conversas.sala.topico.deMensagem')}</button>}
                   {!leitura && <button type="button" className="linkish small" onClick={() => void tarefa(m)} title={t('conversas.sala.tarefa')}><Icon name="tasks" size={12} /> {t('conversas.sala.tarefa')}</button>}
+                  {!leitura && !s.arquivada && <button type="button" className={`linkish small ${m.decidida ? 'is-on' : ''}`} onClick={() => void fixar(m.id, !m.decidida)}><Icon name="pin" size={12} /> {m.decidida ? t('conversas.sala.decisoes.soltar') : t('conversas.sala.decisoes.fixar')}</button>}
                 </span>
               </div>
             </article>
@@ -530,7 +546,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
       {vez.find((v) => v.status === 'rodando') && <NavegadorAoVivo conversa={salaId} agente={vez.find((v) => v.status === 'rodando')!.nome} />}
       {meusPedidos.map((p) => <CartaoCessao key={p.id} aviso={p} foco={p.id === foco} onFeito={() => { avisos.reload(); msgs.reload(); }} />)}
       {dica && <p className="chat__hint" role="status" onAnimationEnd={() => setDica(null)}>{dica}</p>}
-      {err && <p className="error small sala__erro" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} className="sala__erro" />
       {!!anexos.length && <div className="sala__anexos">{anexos.map((f) => <span key={f.key} className={`fchip ${f.erro ? 'fchip--err' : ''} ${!f.art && !f.erro ? 'fchip--subindo' : ''}`}><Icon name="file" size={13} />{f.nome}<button type="button" className="icon-btn" onClick={() => setAnexos((l) => l.filter((x) => x.key !== f.key))} aria-label={t('conversas.sala.criar.cancelar')}><Icon name="x" size={11} /></button></span>)}</div>}
       {s.arquivada ? <p className="muted center small sala__arquivada">{t('conversas.sala.soLeitura')}</p> : (
         <div className={`sala__barra ${campoVazio && !pronto.length ? 'sala__barra--vazia' : ''}`}>
@@ -580,6 +596,28 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
   );
 }
 
+/** O que foi decidido na sala, fixado no alto (rc.51, ponto 11): as três mais novas; o resto abre no clique. */
+export function Decisoes({ decisoes, podeSoltar, onIr, onSoltar }: { decisoes: DecisaoDaSala[]; podeSoltar: boolean; onIr: (mid: string) => void; onSoltar: (mid: string) => void }) {
+  const t = useT();
+  const [todas, setTodas] = useState(false);
+  const { visiveis, resto } = decisoesVisiveis(decisoes, todas);
+  return (
+    <section className="sala-decisoes" aria-label={t('conversas.sala.decisoes.titulo')}>
+      <header className="sala-decisoes__cab"><Icon name="pin" size={13} /><b>{t('conversas.sala.decisoes.titulo')}</b><span className="sala-decisoes__n">{decisoes.length}</span></header>
+      <ul>
+        {visiveis.map((d) => (
+          <li key={d.messageId}>
+            <button type="button" className="sala-decisoes__texto" onClick={() => onIr(d.messageId)} title={t('conversas.sala.decisoes.ver')}>{d.texto}</button>
+            <small className="muted">{[d.autor, t('conversas.sala.decisoes.por', { nome: d.por }), fmtData(d.fixadaEm, { day: '2-digit', month: '2-digit' })].filter(Boolean).join(' · ')}</small>
+            {podeSoltar && <button type="button" className="icon-btn" onClick={() => onSoltar(d.messageId)} aria-label={t('conversas.sala.decisoes.soltar')} title={t('conversas.sala.decisoes.soltar')}><Icon name="x" size={12} /></button>}
+          </li>
+        ))}
+      </ul>
+      {(resto > 0 || todas) && decisoes.length > 3 && <button type="button" className="linkish small" aria-expanded={todas} onClick={() => setTodas(!todas)}>{todas ? t('geral.evento.recolher') : t('conversas.sala.decisoes.mais', { n: resto })}</button>}
+    </section>
+  );
+}
+
 function LinhaTopico({ x, on, onAbrir }: { x: TopicoLinha; on: boolean; onAbrir: () => void }) {
   const t = useT();
   return (
@@ -599,7 +637,7 @@ function NovoTopico({ sala, origem, onClose, onCriado }: { sala: Detalhe; origem
   const [nome, setNome] = useState(() => (origem ? origem.content.replace(/\s+/g, ' ').trim().slice(0, 60) : ''));
   const [vis, setVis] = useState<'compartilhado' | 'privado'>('compartilhado');
   const [quem, setQuem] = useState<Set<string>>(new Set());
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [indo, setIndo] = useState(false);
   const outros = sala.membros.filter((m) => m.chave !== sala.eu);
   return (
@@ -609,7 +647,7 @@ function NovoTopico({ sala, origem, onClose, onCriado }: { sala: Detalhe; origem
           const sel = outros.filter((m) => quem.has(`${m.tipo}:${m.chave}`));
           try { const r = await api.post<{ id: string }>(`/api/salas/${sala.id}/topicos`, { nome: nome.trim(), visibilidade: vis, ...(origem ? { origem: origem.id } : {}),
             ...(vis === 'privado' ? { pessoas: sel.filter((m) => m.tipo === 'pessoa').map((m) => m.chave), agentes: sel.filter((m) => m.tipo === 'agente').map((m) => m.chave) } : {}) }); onCriado(r.id); }
-          catch (x) { setErr(errMsg(x)); setIndo(false); } }}>
+          catch (x) { setErr(x); setIndo(false); } }}>
         <header className="sala-dialogo__head"><b>{t('conversas.sala.topico.novo')}</b><button type="button" className="icon-btn" onClick={onClose} aria-label={t('conversas.sala.criar.cancelar')}><Icon name="x" /></button></header>
         {origem && <blockquote className="sala-topico__origem"><b>{origem.autor.nome}</b> {origem.content.replace(/\s+/g, ' ').slice(0, 160)}</blockquote>}
         <label className="field"><span>{t('conversas.sala.topico.nome')}</span><input autoFocus value={nome} maxLength={80} onChange={(e) => setNome(e.target.value)} /></label>
@@ -623,7 +661,7 @@ function NovoTopico({ sala, origem, onClose, onCriado }: { sala: Detalhe; origem
                 {m.tipo === 'agente' ? <Icon name="chat" size={12} /> : <Rosto nome={m.nome} size={18} />}{m.nome}</button>); })}
           </fieldset>
         )}
-        {err && <p className="error small" role="alert">{err}</p>}
+        <ErroDaConversa erro={err} />
         <footer className="sala-dialogo__acoes">
           <button type="button" className="btn btn--ghost" onClick={onClose}>{t('conversas.sala.criar.cancelar')}</button>
           <button type="submit" className="btn btn--primary" disabled={!nome.trim() || indo}>{t('conversas.sala.topico.criar')}</button>
@@ -656,7 +694,7 @@ export function AvisosDeSalas() {
 export function CessoesNasSalas() {
   const t = useT();
   const c = useResource<Array<{ id: string; salaId: string; sala: string; pedinte: string; prazo: Prazo; expiraEm: string | null }>>('/api/salas/cessoes', ['salas.changed']);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   if (!c.data?.length) return null;
   return (
     <section className="sala-cessoes" aria-label={t('conversas.sala.cessoes.titulo')}>
@@ -666,11 +704,11 @@ export function CessoesNasSalas() {
           <li key={x.id}>
             <Icon name="key" size={14} />
             <span><b>{t('conversas.sala.cessoes.item', { sala: x.sala, pessoa: x.pedinte })}</b> <small className="muted">{x.expiraEm ? t('conversas.sala.cessoes.ate', { data: fmtData(new Date(x.expiraEm), { day: '2-digit', month: '2-digit' }) }) : t(`conversas.sala.prazo.${x.prazo}`)}</small></span>
-            <button type="button" className="btn btn--sm btn--ghost" onClick={async () => { setErr(null); try { await api.del(`/api/salas/cessoes/${x.id}`); c.reload(); } catch (e) { setErr(errMsg(e)); } }}>{t('conversas.sala.cessoes.retirar')}</button>
+            <button type="button" className="btn btn--sm btn--ghost" onClick={async () => { setErr(null); try { await api.del(`/api/salas/cessoes/${x.id}`); c.reload(); } catch (e) { setErr(e); } }}>{t('conversas.sala.cessoes.retirar')}</button>
           </li>
         ))}
       </ul>
-      {err && <p className="error small" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </section>
   );
 }
@@ -679,8 +717,8 @@ export function CessoesNasSalas() {
 export function SalasGovernanca() {
   const t = useT();
   const g = useResource<{ cessao: boolean; criar: 'admins' | 'todos' }>('/api/salas/governanca', ['salas.changed']);
-  const [err, setErr] = useState<string | null>(null);
-  const mudar = async (b: Record<string, unknown>) => { setErr(null); try { await api.put('/api/salas/governanca', b); g.reload(); } catch (e) { setErr(errMsg(e)); } };
+  const [err, setErr] = useState<unknown>(null);
+  const mudar = async (b: Record<string, unknown>) => { setErr(null); try { await api.put('/api/salas/governanca', b); g.reload(); } catch (e) { setErr(e); } };
   if (!g.data) return null;
   return (
     <div className="sala-gov">
@@ -696,7 +734,7 @@ export function SalasGovernanca() {
           {(['todos', 'admins'] as const).map((k) => <button key={k} type="button" role="radio" aria-checked={g.data!.criar === k} className={`chip ${g.data!.criar === k ? 'chip--on' : ''}`} onClick={() => void mudar({ criar: k })}>{k === 'todos' ? t('conversas.sala.gov.todos') : t('conversas.sala.gov.admins')}</button>)}
         </span>
       </div>
-      {err && <p className="error small" role="alert">{err}</p>}
+      <ErroDaConversa erro={err} />
     </div>
   );
 }
