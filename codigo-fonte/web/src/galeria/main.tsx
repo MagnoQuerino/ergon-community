@@ -5,6 +5,7 @@
 import { createRoot } from 'react-dom/client';
 import '../styles.css';
 import '../padrao/card.css';
+import '../padrao/equipe.css';
 import './galeria.css';
 import { prepararIdioma, setIdioma } from '../i18n/index.ts';
 import { simularServidor, type Registro } from './simular.ts';

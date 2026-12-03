@@ -67,6 +67,7 @@ export const FORA_DA_VARREDURA: readonly string[] = [
   'galeria/main.tsx',
   'galeria/simular.ts',
   'galeria/conexoes-rotinas.tsx', // rc.51: Conexões e Rotinas na galeria, com dados de exemplo
+  'galeria/equipe.tsx', // rc.51: a ficha do agente e a legenda da Cidade na galeria
   // a galeria dos blocos visuais (rc.42): página só de desenvolvimento (web/visuais.html), com dados de exemplo
   'galeria/visuais/main.tsx',
   'galeria/visuais/Pagina.tsx',

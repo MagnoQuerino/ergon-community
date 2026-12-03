@@ -145,6 +145,12 @@ const ROTAS: Array<[RegExp, (m: RegExpMatchArray) => unknown]> = [
   [/^\/api\/ai\/status/, () => ({ executor: 'simulated', available: true, accounts: [], default: { provider: null, model: null, label: '', billing: 'gratis' } })],
   [/^\/api\/recursos/, () => ({ checkpoints: false, codigoInseguro: false, limpeza: false, buscaFerramentas: false, conectores: [], voz: { transcrever: null, falar: 'local' }, navegador: { chromium: false, pronto: false }, escrita: [] })],
   [/^\/api\/decisions/, () => DECISOES],
+  // rc.51: a ficha do agente
+  [/^\/api\/agents\/ag1\/voz$/, () => ({ perfil: { genero: 'm', velocidade: 1 } })],
+  [/^\/api\/agents\/ag1\/memoria$/, () => ({ pronta: true, notas: '- Prefere relatórios curtos\n- Vendas fecha na sexta\n- Cliente principal: Atlas', pessoa: '', pendentes: [{ id: 'p1', criado: null, alvo: 'notas', itens: [{ acao: 'add', texto: 'Usar a planilha nova', antes: '' }] }] })],
+  [/^\/api\/meus-papeis/, () => ({ revisor: { id: 'ag1', nome: 'Aristóteles' }, checador: null, repetidor: null })],
+  [/^\/api\/agents\/ag1$/, () => ({ ...AGENTE, status: 'active', profile: 'coordenacao', run_status: 'running', bio: 'Coordena a equipe e distribui o trabalho.', skills: ['Planejamento', 'Resumo executivo'], model_hint: 'ponta',
+    tools: [{ id: 'web', label: 'Pesquisa na web', kind: 'ergon', status: 'disponível', note: '' }, { id: 'email', label: 'E-mail', kind: 'ergon', status: 'disponível', note: '' }, { id: 'planilhas', label: 'Planilhas', kind: 'ergon', status: 'desligada', note: '' }] })],
   [/^\/api\/tasks\/[\w-]+\/card$/, () => ({ comments: [], subtasks: [], links: [], people: [], members: [], fields: [], values: {}, attachments: [] })],
   [/^\/api\/tasks\/([\w-]+)$/, (m) => CARDS[m[1]] ?? null],
   [/^\/api\/aprovacoes\/pessoas/, () => [{ id: 'u0', nome: 'Alexandre', papel: 'owner' }, { id: 'u1', nome: 'Eduardo Lima', papel: 'editor' }, { id: 'u2', nome: 'Carlos', papel: 'admin' }]],
