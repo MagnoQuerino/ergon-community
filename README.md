@@ -158,5 +158,11 @@ que você escreve.
 Código-fonte disponível sob a [PolyForm Noncommercial 1.0.0](LICENSE): uso pessoal, estudo, pesquisa e entidades sem fins
 lucrativos usam livremente. Uso comercial (numa empresa, para vender, redistribuir ou oferecer como serviço) depende
 de autorização: abra uma [issue](https://github.com/MagnoQuerino/ergon-community/issues) pedindo a licença comercial.
-As versões até a 1.1.0-rc.48 seguem sob a Apache-2.0. Componentes de terceiros e as licenças deles: [NOTICE](NOTICE).
+As versões até a 1.1.0-rc.48 seguem sob a Apache-2.0.
+
+**Pontes.** Um programa que só conversa com o Ergon pela Ponte (a API descrita em `codigo-fonte/ponte/`) não é obra
+derivada do Ergon: o autor escolhe a licença dele, inclusive comercial. Jogar, transmitir ao vivo ou gravar vídeo usando
+uma ponte no seu próprio Ergon é uso pessoal, mesmo com a transmissão monetizada.
+
+Componentes de terceiros e as licenças deles: [NOTICE](NOTICE).
 Encontrou uma falha de segurança? Veja [.github/SECURITY.md](.github/SECURITY.md).

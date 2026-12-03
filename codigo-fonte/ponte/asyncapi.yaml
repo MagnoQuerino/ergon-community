@@ -2,6 +2,8 @@ asyncapi: 3.0.0
 info:
   title: Ponte do Ergon — eventos
   version: "1.0.0"
+  license:
+    name: PolyForm Noncommercial 1.0.0 (o Ergon; veja LICENSE e NOTICE: ponte não é obra derivada)
   description: |
     Os eventos que uma ponte recebe (escopo eventos:ler), por `GET /ponte/v1/eventos?desde=<id>` (lista ou SSE). Cada
     evento tem um id crescente: reconectar com `desde` não perde nem repete. Guardados por 24 horas. Campo desconhecido
