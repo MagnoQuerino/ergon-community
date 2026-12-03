@@ -23,10 +23,12 @@ test('o aviso vai para a tela com o código e os valores; a mensagem de antes (s
   const m = (await req(h, 'GET', `/api/conversations/${conv.id}/messages`, s)).json as Array<{ role: string; content: string; aviso?: { c: string; v: Record<string, unknown> } }>;
   const sis = m.filter((x) => x.role === 'system');
   assert.equal(sis.length, 2);
-  assert.equal(sis[0].content, 'Card #7: plano em 2 etapas');
-  assert.deepEqual(sis[0].aviso, { c: 'planoDoCard', v: { numero: 7, n: 2, quem: 'Hipátia', lista: '1. a\n2. b' } });
-  assert.equal(sis[1].content, 'Aviso antigo, sem código');
-  assert.equal(sis[1].aviso, undefined);
+  // os dois gravados no mesmo instante: a ordem entre eles não importa aqui
+  const novo = sis.find((x) => x.content === 'Card #7: plano em 2 etapas');
+  const antigo = sis.find((x) => x.content === 'Aviso antigo, sem código');
+  assert.deepEqual(novo?.aviso, { c: 'planoDoCard', v: { numero: 7, n: 2, quem: 'Hipátia', lista: '1. a\n2. b' } });
+  assert.ok(antigo);
+  assert.equal(antigo.aviso, undefined);
 });
 
 test('no canal, o fim da resposta que não chegou leva a palavra do estado e o porquê; o resto, o texto de sempre', () => {
