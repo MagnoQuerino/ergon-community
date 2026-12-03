@@ -89,6 +89,12 @@ export function registerSalasRoutes(app: FastifyInstance, d: Deps): void {
   }, async (req) => { const a = auth(req); salas.pedirAnexo(a.workspaceId, a.userId, sid(req), (req.params as { ref: string }).ref); return { ok: true }; });
   app.post('/api/salas/:id/lido', { schema: { params: idParams('cnv') } }, async (req) => { const a = auth(req); salas.lido(a.workspaceId, a.userId, sid(req)); return { ok: true }; });
 
+  // rc.51 (padronização, ponto 11): fixar uma mensagem como decisão da sala (o resumo do que foi decidido, no alto)
+  app.post('/api/salas/:id/mensagens/:msg/decisao', {
+    schema: { params: { type: 'object', required: ['id', 'msg'], properties: { id: S.id('cnv'), msg: S.id('msg') } },
+      body: { type: 'object', additionalProperties: false, required: ['fixar'], properties: { fixar: { type: 'boolean' } } } },
+  }, async (req) => { const a = auth(req); return salas.fixarDecisao(a.workspaceId, a.userId, sid(req), (req.params as { msg: string }).msg, (req.body as { fixar: boolean }).fixar); });
+
   // cartão de tarefa a partir de uma mensagem da sala (vai para Suas tarefas, com o link da sala); leitura não cria
   app.post('/api/salas/:id/mensagens/:msg/tarefa', {
     schema: { params: { type: 'object', required: ['id', 'msg'], properties: { id: S.id('cnv'), msg: S.id('msg') } } },

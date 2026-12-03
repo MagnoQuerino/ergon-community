@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/db.ts';
+import { avisoGravado } from '../../../shared/avisos-conversa.ts';
+import { tipoDoPasso, type TipoDePasso } from '../../../shared/andamento.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../lib/util.ts';
 import { saveArtifact } from './artifacts.ts';
 import { log, scrub } from '../lib/log.ts';
@@ -82,7 +84,7 @@ function toolPhrase(tool: string | undefined, preview?: string): string {
 }
 
 /** Resposta chegando (motor real): o texto até aqui e o que o colega faz agora. Só na memória, nunca no banco. */
-interface LiveRun { text: string; activity: string | null }
+interface LiveRun { text: string; activity: string | null; /** rc.51 (ponto 2): o tipo do passo de agora (a tela traduz) e o que ele busca */ passo?: TipoDePasso | null; detalhe?: string | null }
 
 export interface RunRow {
   id: string; workspace_id: string; agent_id: string; conversation_id: string | null; task_id: string | null;
@@ -242,7 +244,7 @@ export class RunExecutor {
   private live = new Map<string, LiveRun & { abort: AbortController; pub: number; timer: NodeJS.Timeout | null }>();
   /** Execução de card cujo texto a tela acompanha chegando (a revisão de documento): o app liga (revisao-documento.ts). */
   acompanharTexto: ((r: RunRow) => boolean) | null = null;
-  liveOf(runId: string): LiveRun | null { const l = this.live.get(runId); return l ? { text: l.text, activity: l.activity } : null; }
+  liveOf(runId: string): LiveRun | null { const l = this.live.get(runId); return l ? { text: l.text, activity: l.activity, passo: l.passo, detalhe: l.detalhe } : null; }
   onFinish(fn: (r: RunRow, status: RunStatus, output: string | null) => void): void { this.finishListeners.push(fn); }
 
   constructor(db: Db, bus: Bus, cfg: Config, hermes: HermesClient | null | ((workspaceId: string) => HermesClient | null)) {
@@ -721,10 +723,12 @@ export class RunExecutor {
         const content = status === 'succeeded' ? (output ?? '')
           : status === 'cancelled' ? (cur.cancel_requested ? 'Você interrompeu.' : `Parou: ${error ?? 'sem motivo informado'}`)
           : `Não deu certo desta vez: ${error ?? 'o motivo não foi informado'}`;
+        // rc.51 (padronização, ponto 1): o fim que não é resposta vai com o código (a tela traduz; o canal lê o texto)
+        const aviso = status === 'succeeded' ? null : avisoGravado(status === 'cancelled' ? (cur.cancel_requested ? 'interrompeu' : 'parou') : 'falhou', error ? { motivo: clip(error, 2000) } : {});
         this.db.run(
-          `INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, run_id, created_at, aviso) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           id('msg'), r.workspace_id, r.conversation_id, status === 'succeeded' ? 'agent' : 'system', this.db.seal(r.workspace_id, clip(content, 400_000)),
-          status === 'succeeded' ? r.mode : 'local', r.id, now());
+          status === 'succeeded' ? r.mode : 'local', r.id, now(), aviso ? this.db.seal(r.workspace_id, aviso) : null);
       }
       if (r.kind === 'subtask' && r.task_id) {
         audit(this.db, null, {
@@ -752,7 +756,7 @@ export class RunExecutor {
   /** Acompanha a resposta chegando: texto e atividade na memória; a tela é avisada (sem o conteúdo) e busca. */
   private follow(r: RunRow, hermesRunId: string, hermes: HermesClient): void {
     if (!hermes.events || this.live.has(r.id)) return;
-    const l = { text: '', activity: null as string | null, abort: new AbortController(), pub: 0, timer: null as NodeJS.Timeout | null };
+    const l = { text: '', activity: null as string | null, passo: null as TipoDePasso | null, detalhe: null as string | null, abort: new AbortController(), pub: 0, timer: null as NodeJS.Timeout | null };
     this.live.set(r.id, l);
     const announce = () => {
       l.timer = null;
@@ -773,9 +777,11 @@ export class RunExecutor {
       }
       // card: só o registro das ferramentas, salvo o que a tela acompanha ao vivo (a revisão de um documento, rc.42)
       if (r.kind !== 'chat' && !this.acompanharTexto?.(r)) return;
-      if (e.event === 'message.delta' && e.delta) { l.text = clip(l.text + e.delta, 400_000); l.activity = null; }
-      else if (e.event === 'tool.started') l.activity = toolPhrase(e.tool, e.preview);
-      else if (e.event === 'subagent.start') l.activity = 'chamando reforço';
+      if (e.event === 'message.delta' && e.delta) { l.text = clip(l.text + e.delta, 400_000); l.activity = null; l.passo = null; l.detalhe = null; }
+      else if (e.event === 'tool.started') {
+        l.activity = toolPhrase(e.tool, e.preview); l.passo = tipoDoPasso(e.tool);
+        l.detalhe = l.passo === 'busca' && e.preview ? clip(e.preview.replace(/\s+/g, ' ').trim(), 60) : null;
+      } else if (e.event === 'subagent.start') { l.activity = 'chamando reforço'; l.passo = 'reforco'; l.detalhe = null; }
       else return;
       if (l.timer) return;
       l.timer = setTimeout(announce, Math.max(0, 250 - (Date.now() - l.pub)));
@@ -846,7 +852,7 @@ export class RunExecutor {
     this.ajudantes.set(runId, a);
     const r = this.db.get<RunRow>('SELECT * FROM runs WHERE id = ?', runId);
     const l = this.live.get(runId);
-    if (r && l && r.kind === 'chat') { l.activity = 'chamando reforço'; this.bus.publish(r.workspace_id, 'runs.live', { id: r.id, conversationId: r.conversation_id }); }
+    if (r && l && r.kind === 'chat') { l.activity = 'chamando reforço'; l.passo = 'reforco'; this.bus.publish(r.workspace_id, 'runs.live', { id: r.id, conversationId: r.conversation_id }); }
   }
 
   /** Um ajudante terminou (subagent_stop), com o resultado dele. */

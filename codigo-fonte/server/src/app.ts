@@ -12,6 +12,8 @@ import { bloquear, comandosDe, criarComando, desbloquear, estaBloqueado, freio, 
 import { checkPassword } from './security/password.ts';
 import { tipoDaGestao } from './services/cartao-modelo.ts';
 import { tipoDoGrau } from '../../shared/cartao-modelo.ts';
+import { avisarNaConversa } from './services/aviso-conversa.ts';
+import { andamentoDasRespostas, passosDaResposta } from './services/andamento.ts';
 import { GRAUS } from '../../shared/grau.ts';
 import { AJUSTE_MAX, AJUSTES_MAX, type MudancaAjustes } from './services/rotina-ajustes.ts';
 import { explicarValidacao } from './lib/validacao-legivel.ts';
@@ -766,14 +768,14 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       for (const t of owner ? parseTrainRequests(output) : []) {
         const who = db.get<{ id: string; name: string }>("SELECT id, name FROM agents WHERE workspace_id = ? AND status = 'active' AND lower(name) = lower(?)", r.workspace_id, t.agent);
         const conv = r.conversation_id;
-        if (!who) { teamwork.purpose.note(r.workspace_id, conv, `Sistema — não achei ${t.agent} na equipe para aprender “${t.title || t.request.slice(0, 80)}”.`); continue; }
+        if (!who) { teamwork.purpose.note(r.workspace_id, conv, `Sistema — não achei ${t.agent} na equipe para aprender “${t.title || t.request.slice(0, 80)}”.`, { c: 'agenteNaoAchado', v: { agente: t.agent, titulo: t.title || t.request.slice(0, 80) } }); continue; }
         // estudar um link abre o endereço sem clique: só quando a pessoa pediu na conversa e nada de fora chegou antes
         // (o endereço podia ter vindo de um e-mail, de uma rotina ou de uma iniciativa do agente)
         const deVoce = conexoes.origem(r) === 'pessoa';
-        if (t.links?.length && !conexoes.liberarTudo(r.workspace_id, conexoes.quemPediu(r)) && (!deVoce || conexoes.leu(r).deFora)) { teamwork.purpose.note(r.workspace_id, conv, `Sistema — por segurança, ${who.name} não estudou os links: ${deVoce ? 'esta conversa leu conteúdo de fora' : 'o pedido não partiu de você'}. Se os links são seus, peça numa conversa nova.`); continue; }
+        if (t.links?.length && !conexoes.liberarTudo(r.workspace_id, conexoes.quemPediu(r)) && (!deVoce || conexoes.leu(r).deFora)) { teamwork.purpose.note(r.workspace_id, conv, `Sistema — por segurança, ${who.name} não estudou os links: ${deVoce ? 'esta conversa leu conteúdo de fora' : 'o pedido não partiu de você'}. Se os links são seus, peça numa conversa nova.`, { c: 'linksNaoEstudados', v: { nome: who.name, porque: deVoce ? 'deFora' : 'naoFoiVoce' } }); continue; }
         void trainings.start(r.workspace_id, owner!, who.id, { request: t.request, title: t.title || undefined, links: t.links })
-          .then(() => teamwork.purpose.note(r.workspace_id, conv, `Sistema — ${who.name} começou a estudar “${t.title || t.request.slice(0, 80)}”. A competência aparece no perfil dele (aba Treinar) para você aprovar; até lá, nada muda.`))
-          .catch((e: unknown) => teamwork.purpose.note(r.workspace_id, conv, `Sistema — ${who.name} não pôde estudar agora: ${e instanceof Error ? e.message : 'erro'}`));
+          .then(() => teamwork.purpose.note(r.workspace_id, conv, `Sistema — ${who.name} começou a estudar “${t.title || t.request.slice(0, 80)}”. A competência aparece no perfil dele (aba Treinar) para você aprovar; até lá, nada muda.`, { c: 'comecouAEstudar', v: { nome: who.name, titulo: t.title || t.request.slice(0, 80) } }))
+          .catch((e: unknown) => teamwork.purpose.note(r.workspace_id, conv, `Sistema — ${who.name} não pôde estudar agora: ${e instanceof Error ? e.message : 'erro'}`, { c: 'naoPodeEstudar', v: { nome: who.name, motivo: e instanceof Error ? e.message : 'erro' } }));
       }
     }
     if (ag) {
@@ -788,7 +790,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         // o agente escreve a resposta antes de o sistema aplicar: o que falhou é dito com todas as letras, para o
         // "Prontinho, movi" dele não ficar valendo
         const falhas = done.filter((d) => !d.undo && /^(Não |Não deu)/.test(d.text));
-        if (falhas.length) teamwork.purpose.note(r.workspace_id, r.conversation_id, `Sistema — atenção: ${falhas.length === 1 ? 'isto não foi feito' : 'estas ações não foram feitas'}, apesar do que ${ag.name} escreveu acima: ${falhas.map((d) => d.text).join(' ')}`);
+        if (falhas.length) teamwork.purpose.note(r.workspace_id, r.conversation_id, `Sistema — atenção: ${falhas.length === 1 ? 'isto não foi feito' : 'estas ações não foram feitas'}, apesar do que ${ag.name} escreveu acima: ${falhas.map((d) => d.text).join(' ')}`,
+          { c: 'acoesNaoFeitas', v: { n: falhas.length, nome: ag.name, lista: falhas.map((d) => d.text).join('\n') } });
       }
     }
     // conversa direta: o agente não pode atribuir a um colega uma conferência ou revisão que não aconteceu (QA 16/11,
@@ -802,10 +805,11 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         const n = fold(c.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         return new RegExp(`(conferencia|revisao|validacao|checagem|aprovacao)[^.\\n]{0,40}\\b${n}\\b|\\b${n}\\b[^.\\n]{0,40}(conferiu|revisou|validou|checou|aprovou|confirmou)`).test(texto);
       });
-      if (citados.length) teamwork.purpose.note(r.workspace_id, r.conversation_id, `Sistema — ${citados.map((c) => c.name).join(' e ')} não participou desta resposta: nenhuma conferência ou revisão de colega foi feita aqui. Para ter uma, peça "pede para ${citados[0].name} conferir" ou use "Pedir revisão crítica" num card.`);
+      if (citados.length) teamwork.purpose.note(r.workspace_id, r.conversation_id, `Sistema — ${citados.map((c) => c.name).join(' e ')} não participou desta resposta: nenhuma conferência ou revisão de colega foi feita aqui. Para ter uma, peça "pede para ${citados[0].name} conferir" ou use "Pedir revisão crítica" num card.`,
+        { c: 'colegaNaoParticipou', v: { nomes: citados.map((c) => c.name).join(', '), nome: citados[0].name } });
     }
     // [[processar]] é de card: na conversa não roda. A pessoa fica sabendo, em vez de esperar um resultado que não vem
-    if (ag && parseProcessRequests(output).length) teamwork.purpose.note(r.workspace_id, r.conversation_id, `Sistema — ${ag.name} pediu um cálculo que só roda num card, e ele não foi feito aqui. Peça de novo: "faça a conta aqui na conversa", ou use "Enviar à equipe".`);
+    if (ag && parseProcessRequests(output).length) teamwork.purpose.note(r.workspace_id, r.conversation_id, `Sistema — ${ag.name} pediu um cálculo que só roda num card, e ele não foi feito aqui. Peça de novo: "faça a conta aqui na conversa", ou use "Enviar à equipe".`, { c: 'calculoSoNoCard', v: { nome: ag.name } });
     // qualquer agente pode pedir uma ferramenta que executa código: vira cartão na conversa, autorizado com a senha
     if (ag) recordProposals(db, bus, r.workspace_id, { conversationId: r.conversation_id, runId: r.id }, parsePermissionRequests(output, ag.name));
     // lembretes com data: quem tem a ferramenta propõe a tarefa sua com prazo; entra aprovada por você
@@ -826,8 +830,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         if (coord && owner) {
           const label = TOOLS[release.tool]?.label ?? release.tool;
           const conv = createConversation(db, r.workspace_id, owner, coord.id, `Ligar ${label}`);
-          db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)`,
-            newId('msg'), r.workspace_id, conv.id, db.seal(r.workspace_id, `Sistema — ${ag.name} passou o seu pedido: ligar ${label}${release.agent ? ` para ${release.agent}` : ' para a equipe'}. Confirme com a sua senha abaixo.`), now());
+          avisarNaConversa(db, null, r.workspace_id, conv.id, `Sistema — ${ag.name} passou o seu pedido: ligar ${label}${release.agent ? ` para ${release.agent}` : ' para a equipe'}. Confirme com a sua senha abaixo.`,
+            { c: 'pedidoPassado', v: { nome: ag.name, ferramenta: label, para: release.agent ?? '' } });
           recordProposals(db, bus, r.workspace_id, { conversationId: conv.id, runId: null }, [perm(r.conversation_id)]);
           recordProposals(db, bus, r.workspace_id, { conversationId: r.conversation_id, runId: r.id },
             [{ kind: 'handoff', coordinatorId: coord.id, coordinator: coord.name, conversationId: conv.id, agent: release.agent, tool: release.tool }]);
@@ -865,7 +869,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
       updateTask(db, bus, ws, { type: 'user', id: userId }, id, { archived: true });
       teamwork.purpose.closeRequests(ws, id, 'card cancelado', 'rejected');
       const conv = completed ? null : teamwork.purpose.link(ws, id);
-      if (conv) teamwork.purpose.note(ws, conv.conversationId, `Sistema — card #${number} cancelado por você${reason ? `: ${reason}` : ''}. O trabalho parou e não haverá entrega.`);
+      if (conv) teamwork.purpose.note(ws, conv.conversationId, `Sistema — card #${number} cancelado por você${reason ? `: ${reason}` : ''}. O trabalho parou e não haverá entrega.`, { c: 'cardCancelado', v: { numero: number, ...(reason ? { motivo: reason } : {}) } });
       if (depth >= 3) return;
       for (const c of db.all<{ id: string; number: number; completed: number }>('SELECT id, number, completed FROM tasks WHERE parent_task_id = ? AND archived = 0', id)) {
         also.push(c.number);
@@ -2193,10 +2197,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     });
     if (g.status === 'applied') {
       const label = TOOLS[g.tool]?.label ?? g.tool;
-      const note = (conv: string, text: string, runId: string | null) => {
-        db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, run_id, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?, ?)`,
-          newId('msg'), a.workspaceId, conv, db.seal(a.workspaceId, text), runId, now());
-        bus.publish(a.workspaceId, 'messages.changed', { conversationId: conv });
+      const note = (conv: string, text: string, runId: string | null, continua = false) => {
+        avisarNaConversa(db, bus, a.workspaceId, conv, text, { c: continua ? 'autorizouContinua' : 'autorizou', v: { resultado: g.result } }, { runId, limite: 400_000 });
       };
       const agentOf = (conv: string) => db.get<{ agent_id: string }>('SELECT agent_id FROM conversations WHERE id = ? AND workspace_id = ?', conv, a.workspaceId)?.agent_id ?? null;
       // o agente continua de onde parou, na conversa dele: a do pedido (permissão pedida por ele) ou a de onde o
@@ -2211,7 +2213,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
         idempotencyKey: `perm-${pid}`,
       }) : null;
       if (g.conversationId && g.conversationId !== cont) note(g.conversationId, `Sistema — você autorizou: ${g.result}.`, null);
-      if (cont) note(cont, `Sistema — você autorizou: ${g.result}. O agente continua o pedido.`, run?.id ?? null);
+      if (cont) note(cont, `Sistema — você autorizou: ${g.result}. O agente continua o pedido.`, run?.id ?? null, true);
       else if (g.origin && g.origin !== g.conversationId) note(g.origin, `Sistema — você autorizou: ${g.result}.`, null);
     }
     return { status: g.status, result: g.result };
@@ -3230,7 +3232,16 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     if (!r.conversation_id) return { text: '', activity: null, status: r.status };
     getConversation(db, a.workspaceId, a.userId, r.conversation_id);
     const l = executor.liveOf(r.id);
-    return { text: l?.text ?? '', activity: l?.activity ?? null, status: r.status };
+    // rc.51 (padronização, ponto 2): o passo de agora em código e o que ele já fez nesta resposta (a linha de andamento)
+    return { text: l?.text ?? '', activity: l?.activity ?? null, passo: l?.passo ?? null, detalhe: l?.detalhe ?? null, passos: andamentoDasRespostas(db, a.workspaceId, [r.id]).get(r.id) ?? [], status: r.status };
+  });
+  // os passos de uma resposta (o que o agente fez), para a linha de andamento aberta
+  app.get('/api/runs/:id/passos', { schema: { params: idParams('run') } }, async (req) => {
+    const a = auth(req);
+    const r = executor.get(a.workspaceId, (req.params as { id: string }).id);
+    if (!r.conversation_id) throw new HttpError(404, 'not_found', 'resposta não encontrada');
+    getConversation(db, a.workspaceId, a.userId, r.conversation_id);
+    return { passos: passosDaResposta(db, a.workspaceId, r.id) };
   });
 
   // Navegador ao vivo (rc.41, services/navegador.ts): a pessoa vê o navegador do agente e assume o controle. O endereço e o

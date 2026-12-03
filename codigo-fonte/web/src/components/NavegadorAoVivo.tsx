@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, errMsg } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { useLiveEvent } from '../lib/live.ts';
 import { ContaCliques, Toque, lerTecla, minutosAte, modificadores, paraViewport, rodaEmPixels, type MsgMouse, type Tela } from '../lib/navegador.ts';
 import { useSurface } from '../lib/surface.ts';
 import { useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
+import { ErroDaConversa } from './ErroDaConversa.tsx';
 
 interface Estado { runId: string | null; ativo: boolean; controle: 'agente' | 'voce' | 'outra'; quem: string | null; ate: string | null; motivo: string | null }
 const MOTIVOS = ['ocioso', 'teto', 'queda', 'sessao', 'prazo', 'navegador'] as const;
@@ -39,7 +40,7 @@ function Painel({ runId, est, setEst, agente, rebuscar }: { runId: string; est: 
   const [ligacao, setLigacao] = useState('');
   const [temQuadro, setTemQuadro] = useState(false);
   const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState('');
+  const [erro, setErro] = useState<unknown>(null);
   const [nota, setNota] = useState('');
   const [teclado, setTeclado] = useState(false);
   const [, setRelogio] = useState(0);
@@ -133,29 +134,29 @@ function Painel({ runId, est, setEst, agente, rebuscar }: { runId: string; est: 
 
   const mandar = (m: object) => { const s = ws.current; if (s && s.readyState === WebSocket.OPEN && estRef.current.controle === 'voce') s.send(JSON.stringify(m)); };
   const assumir = async () => {
-    setErro(''); setNota(''); setOcupado(true);
+    setErro(null); setNota(''); setOcupado(true);
     try {
       setEst({ ...(await api.post<Estado>(`/api/runs/${runId}/navegador/controle`, { pessoa: true, ligacao })) });
       setAmpliado(true);
-    } catch (e) { setErro(errMsg(e)); void rebuscar(); }
+    } catch (e) { setErro(e); void rebuscar(); }
     setOcupado(false);
   };
   // rc.50 (item 9): devolver com uma instrução (o agente segue dali) e "Encerrar" (o navegador é do trabalho: fica aberto
   // entre as mensagens até a pessoa encerrar ou 30 min sem uso)
   const [instrucao, setInstrucao] = useState('');
   const encerrar = async () => {
-    setErro(''); setOcupado(true);
-    try { await api.post(`/api/runs/${runId}/navegador/encerrar`); } catch (e) { setErro(errMsg(e)); }
+    setErro(null); setOcupado(true);
+    try { await api.post(`/api/runs/${runId}/navegador/encerrar`); } catch (e) { setErro(e); }
     setOcupado(false);
   };
   const devolver = async () => {
-    setErro(''); setOcupado(true);
+    setErro(null); setOcupado(true);
     try {
       const r = await api.post<Estado & { senhas: number }>(`/api/runs/${runId}/navegador/controle`, { pessoa: false, ...(instrucao.trim() ? { instrucao: instrucao.trim() } : {}) });
       setInstrucao('');
       setEst(r);
       setNota(r.senhas > 0 ? t('conversas.navegador.devolvidoSenhas', { nome: agente }) : t('conversas.navegador.devolvido', { nome: agente }));
-    } catch (e) { setErro(errMsg(e)); }
+    } catch (e) { setErro(e); }
     setOcupado(false);
   };
 
@@ -273,7 +274,7 @@ function Painel({ runId, est, setEst, agente, rebuscar }: { runId: string; est: 
   const avisos = () => (
     <>
       {!euControlo && nota && <p className="navv__nota" role="status">{nota}</p>}
-      {erro && <p className="error navv__nota" role="alert">{erro}</p>}
+      <ErroDaConversa erro={erro} className="navv__nota" />
     </>
   );
 

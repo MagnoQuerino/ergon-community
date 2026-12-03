@@ -219,7 +219,7 @@ export class Teamwork {
     if (!a || !isCoordinator(a)) return;
     // o aviso vai para a conversa de onde o card é (onde a pessoa acompanha e recebe a entrega); card sem conversa: a
     // desta rodada. A troca fica sempre no histórico do card.
-    const notes = new Map<string, string[]>();
+    const notes = new Map<string, Array<{ texto: string; linha: string }>>();
     // proteção depois de ler (rc.25): a rodada que leu conteúdo de fora (e-mail, mensagem de terceiros) só renomeia
     // card desta mesma conversa (ou da cadeia dela), e esse card passa a ser tratado como lido de fora (o título some
     // das instruções das outras conversas). Card de outro lugar não muda: um texto lido não escreve no quadro inteiro.
@@ -238,13 +238,14 @@ export class Teamwork {
       if (res.result === 'renomeado' && res.taskId) {
         if (lido.deFora) marcarEm(this.db, r.workspace_id, [`task:${res.taskId}`], { privado: lido.privado, motivo: 'título dado depois de ler conteúdo de fora' });
         const where = this.db.get<{ c: string | null }>('SELECT conversation_id AS c FROM tasks WHERE id = ?', res.taskId)?.c ?? r.conversation_id;
-        if (where) notes.set(where, [...(notes.get(where) ?? []), `card #${x.number} agora se chama “${res.to}” (antes: “${res.from}”)`]);
+        if (where) notes.set(where, [...(notes.get(where) ?? []), { texto: `card #${x.number} agora se chama “${res.to}” (antes: “${res.from}”)`, linha: `#${x.number}: “${res.from}” → “${res.to}”` }]);
       } else if (res.result === 'pessoa' && res.taskId) {
         audit(this.db, null, { workspaceId: r.workspace_id, actorType: 'agent', actorId: r.agent_id, action: 'task.title_kept', targetType: 'task', targetId: res.taskId,
           evidence: { sugerido: x.title, por: a.name }, result: `${a.name} sugeriu outro título (“${clip(x.title, 120)}”); fica o que a pessoa escolheu` });
       } else if (res.result === 'vago' && res.taskId) refuse(res.taskId, x.title, 'não diz do que se trata, e fica o título de agora');
     }
-    for (const [conversationId, done] of notes) this.purpose.note(r.workspace_id, conversationId, `Sistema — ${done.join('; ')}.`);
+    for (const [conversationId, done] of notes) this.purpose.note(r.workspace_id, conversationId, `Sistema — ${done.map((d) => d.texto).join('; ')}.`,
+      { c: 'cardsRenomeados', v: { n: done.length, lista: done.map((d) => d.linha).join('\n') } });
   }
 
   /** Cria os cards de ajuda pedidos por um agente (o repasse fica no log de cada card). */
@@ -278,7 +279,8 @@ export class Teamwork {
     }
     if (made.length) {
       if (r.conversation_id) {
-        this.purpose.note(ws, r.conversation_id, `Sistema — ${from} pediu ajuda (${made.length}):\n${made.map((m) => `card #${m.number} para ${m.to}`).join('\n')}\nAs respostas voltam aqui e ${from} entrega.`);
+        this.purpose.note(ws, r.conversation_id, `Sistema — ${from} pediu ajuda (${made.length}):\n${made.map((m) => `card #${m.number} para ${m.to}`).join('\n')}\nAs respostas voltam aqui e ${from} entrega.`,
+          { c: 'pediuAjuda', v: { quem: from, n: made.length, lista: made.map((m) => `#${m.number} → ${m.to}`).join('\n') } });
       }
       this.bus.publish(ws, 'tasks.changed', {});
     }
@@ -743,10 +745,11 @@ export class Teamwork {
       const name = (n: number) => made.find((x) => x.number === n);
       const lines = made.map((m) => {
         const deps = this.db.all<{ number: number }>('SELECT p.number FROM task_deps d JOIN tasks p ON p.id = d.after_id WHERE d.task_id = ?', m.taskId).map((d) => `#${d.number}`);
-        return `#${m.number} ${clip(m.title, 90)}${deps.length ? ` (depois do ${deps.join(', ')})` : ''}`;
+        return { texto: `#${m.number} ${clip(m.title, 90)}${deps.length ? ` (depois do ${deps.join(', ')})` : ''}`, linha: `#${m.number} ${clip(m.title, 90)}${deps.length ? ` (← ${deps.join(', ')})` : ''}` };
       });
       void name;
-      this.purpose.note(ws, r.conversation_id, `Sistema — ${made.length} cards abertos, nesta ordem na fila:\n${lines.join('\n')}\nCada um entrega aqui quando ficar pronto.`);
+      this.purpose.note(ws, r.conversation_id, `Sistema — ${made.length} cards abertos, nesta ordem na fila:\n${lines.map((l) => l.texto).join('\n')}\nCada um entrega aqui quando ficar pronto.`,
+        { c: 'cardsAbertos', v: { n: made.length, lista: lines.map((l) => l.linha).join('\n') } });
     }
     this.bus.publish(ws, 'tasks.changed', {});
     // os livres começam (até o limite de trabalhos ao mesmo tempo); o resto espera a vez em "A fazer"

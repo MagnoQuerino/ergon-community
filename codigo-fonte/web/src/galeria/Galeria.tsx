@@ -13,6 +13,7 @@ import { PainelDetalhes } from '../components/PainelDetalhes.tsx';
 import { OQueMuda } from '../components/OQueMuda.tsx';
 import { ESTADOS } from '../lib/estados.ts';
 import { compararCampos } from '../lib/o-que-muda.ts';
+import './conversas.tsx'; // rc.51: as telas da conversa (monta-se sozinha no fim da página)
 
 type Largura = 'larga' | '380';
 const nada = () => { /* a galeria não navega */ };

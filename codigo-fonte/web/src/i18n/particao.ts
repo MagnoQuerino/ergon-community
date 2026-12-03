@@ -21,7 +21,9 @@ export const PARTICAO: { readonly [A in NomeDaArea]: readonly string[] } = {
   // o card aberto
   tarefa: ['components/TaskDetail.tsx', 'components/EntregaDetalhes.tsx', 'components/CartaoExtras.tsx', 'components/TaskWork.tsx', 'lib/tarefa-tela.ts'],
   // as conversas
-  conversas: ['components/ChatPanel.tsx', 'components/ChatCards.tsx', 'components/Comandos.tsx', 'components/ConversationDock.tsx', 'lib/conversations.ts', 'components/GravadorDeVoz.tsx', 'lib/gravador.ts', 'components/ConversaPorVoz.tsx', 'lib/conversa-voz.ts', 'components/NavegadorAoVivo.tsx', 'lib/navegador.ts', 'components/Salas.tsx', 'lib/mencoes.ts'],
+  conversas: ['components/ChatPanel.tsx', 'components/ChatCards.tsx', 'components/Comandos.tsx', 'components/ConversationDock.tsx', 'lib/conversations.ts', 'components/GravadorDeVoz.tsx', 'lib/gravador.ts', 'components/ConversaPorVoz.tsx', 'lib/conversa-voz.ts', 'components/NavegadorAoVivo.tsx', 'lib/navegador.ts', 'components/Salas.tsx', 'lib/mencoes.ts',
+    // rc.51 (padronização): os avisos do sistema, o andamento do agente, o erro da conversa e o que as Salas mostram
+    'components/AvisoNaConversa.tsx', 'lib/avisos-conversa.ts', 'components/LinhaAndamento.tsx', 'lib/andamento.ts', 'components/ErroDaConversa.tsx', 'lib/salas-tela.ts'],
   // a Equipe e criar agentes
   equipe: [
     'views/AgentesView.tsx', 'components/AgentProfile.tsx', 'components/NewAgentDialog.tsx', 'components/NewGroupDialog.tsx',
@@ -61,6 +63,7 @@ export const FORA_DA_VARREDURA: readonly string[] = [
   'legal/aviso-dpdp.ts', // rc.47: o aviso da Lei DPDP nos idiomas da tela (texto legal com versão própria: services/dpdp.ts no servidor)
   // a galeria dos cartões (rc.28): página só de desenvolvimento (web/galeria.html), com dados de exemplo; não vai para a versão publicada
   'galeria/Galeria.tsx',
+  'galeria/conversas.tsx', // rc.51: o exemplo das telas da conversa na galeria (dados de exemplo)
   'galeria/main.tsx',
   'galeria/simular.ts',
   // a galeria dos blocos visuais (rc.42): página só de desenvolvimento (web/visuais.html), com dados de exemplo

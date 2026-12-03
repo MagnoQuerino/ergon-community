@@ -6,6 +6,7 @@
  */
 import { docsComoTexto } from '../../../shared/caminhos.ts';
 import type { Db } from '../db/db.ts';
+import { avisarNaConversa } from './aviso-conversa.ts';
 import { HttpError, clip, fold, id, notFound, now } from '../lib/util.ts';
 import type { Bus } from './bus.ts';
 import { getConversation, titleFrom } from './chat.ts';
@@ -68,8 +69,7 @@ export function forkFrom(db: Db, bus: Bus, workspaceId: string, userId: string, 
   db.run(
     'INSERT INTO conversations (id, workspace_id, agent_id, owner_user_id, title, hermes_session_key, created_at, forked_from, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     cid, workspaceId, c.agent_id, userId, db.seal(workspaceId, `↳ ${title}`), `ergon:${workspaceId}:user:${userId}:agent:${c.agent_id}:conv:${cid}`, now(), m.id, now());
-  db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, content, mode, created_at) VALUES (?, ?, ?, 'system', ?, 'local', ?)`,
-    id('msg'), workspaceId, cid, db.seal(workspaceId, `Sistema — novo assunto a partir de: “${clip(plainOf(m.content), 600)}”`), now());
+  avisarNaConversa(db, null, workspaceId, cid, `Sistema — novo assunto a partir de: “${clip(plainOf(m.content), 600)}”`, { c: 'novoAssunto', v: { trecho: clip(plainOf(m.content), 600) } });
   // a mensagem vai junto para o colega (forkContext): o conteúdo de fora que a conversa de origem leu vem com ela
   const lido = lidoEm(db, [`conv:${c.id}`, sessionKeyFor({ workspace_id: workspaceId, agent_id: c.agent_id, conversation_id: c.id, task_id: null })]);
   if (lido.deFora) marcarEm(db, workspaceId, [`conv:${cid}`], { privado: lido.privado, motivo: 'assunto aberto de outra conversa' });

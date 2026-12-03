@@ -86,7 +86,7 @@ export const MENSAGENS = {
     hi: '{quem} आपके जवाब की प्रतीक्षा में है: यहीं जवाब दें।',
   },
   'canal.esperaResposta': { 'pt-BR': '{quem} espera uma resposta sua', en: '{quem} is waiting for your reply', 'zh-CN': '{quem} 在等你回复', hi: '{quem} आपके जवाब की प्रतीक्षा में है' },
-  'canal.precisaDeVoce': { 'pt-BR': 'Precisa de você', en: 'Needs you', 'zh-CN': '需要你', hi: 'आपकी ज़रूरत है' },
+  'canal.precisaDeVoce': { 'pt-BR': 'Esperando você', en: 'Waiting for you', 'zh-CN': '等待你', hi: 'आपकी प्रतीक्षा' },
   'canal.card.info': { 'pt-BR': 'precisa de uma informação sua', en: 'needs some information from you', 'zh-CN': '需要你提供信息', hi: 'आपसे कुछ जानकारी चाहिए' },
   'canal.card.review': { 'pt-BR': 'está pronto para você revisar', en: 'is ready for your review', 'zh-CN': '已可供你复核', hi: 'आपकी समीक्षा के लिए तैयार है' },
   'canal.card.approval': { 'pt-BR': 'espera a sua aprovação', en: 'is waiting for your approval', 'zh-CN': '在等你批准', hi: 'आपकी मंज़ूरी की प्रतीक्षा में है' },
@@ -107,7 +107,7 @@ export const MENSAGENS = {
   // rc.45: a linha final do cartão decidido, no idioma de quem recebe (a hora no formato do idioma)
   'canal.aprovadoAs': { 'pt-BR': 'Aprovado por você às {hora}.', en: 'Approved by you at {hora}.', 'zh-CN': '你已于 {hora} 批准。', hi: 'आपने {hora} बजे मंज़ूर किया।' },
   'canal.recusadoAs': { 'pt-BR': 'Recusado por você às {hora}.', en: 'Declined by you at {hora}.', 'zh-CN': '你已于 {hora} 拒绝。', hi: 'आपने {hora} बजे अस्वीकार किया।' },
-  'canal.aprovadoFalhou': { 'pt-BR': 'Aprovado, mas não deu certo: {motivo}', en: 'Approved, but it did not work: {motivo}', 'zh-CN': '已批准，但没有成功：{motivo}', hi: 'मंज़ूर हुआ, पर काम नहीं हुआ: {motivo}' },
+  'canal.aprovadoFalhou': { 'pt-BR': 'Aprovado · Falhou: {motivo}', en: 'Approved · Failed: {motivo}', 'zh-CN': '已批准 · 失败：{motivo}', hi: 'मंज़ूर · विफल: {motivo}' },
   'canal.jaDecididoLinha': { 'pt-BR': 'Já decidido no Ergon.', en: 'Already decided in Ergon.', 'zh-CN': '已在 Ergon 中决定。', hi: 'Ergon में पहले ही तय हो चुका है।' },
   // rc.45: Feishu e DingTalk não têm botões pelo gateway: o cartão diz onde decidir
   'canal.decidaNoApp': {
@@ -116,6 +116,24 @@ export const MENSAGENS = {
     'zh-CN': '如需批准或拒绝，请打开 Ergon：在此渠道中需在应用内做决定。',
     hi: 'मंज़ूर या अस्वीकार करने के लिए Ergon खोलें: इस चैनल पर फ़ैसला ऐप में होता है।',
   },
+  // ——— rc.51 (padronização, ponto 15): as onze palavras de estado da tela (web/src/lib/estados.ts), iguais nos canais ———
+  'estado.fila': { 'pt-BR': 'Na fila', en: 'Queued', 'zh-CN': '排队中', hi: 'कतार में' },
+  'estado.andamento': { 'pt-BR': 'Em andamento', en: 'In progress', 'zh-CN': '进行中', hi: 'जारी है' },
+  'estado.voce': { 'pt-BR': 'Esperando você', en: 'Waiting for you', 'zh-CN': '等待你', hi: 'आपकी प्रतीक्षा' },
+  'estado.revisao': { 'pt-BR': 'Em revisão', en: 'In review', 'zh-CN': '审核中', hi: 'समीक्षा में' },
+  'estado.feito': { 'pt-BR': 'Feito', en: 'Done', 'zh-CN': '已完成', hi: 'पूरा' },
+  'estado.falhou': { 'pt-BR': 'Falhou', en: 'Failed', 'zh-CN': '失败', hi: 'विफल' },
+  'estado.pausado': { 'pt-BR': 'Pausado', en: 'Paused', 'zh-CN': '已暂停', hi: 'रुका हुआ' },
+  'estado.desligado': { 'pt-BR': 'Desligado', en: 'Off', 'zh-CN': '已关闭', hi: 'बंद' },
+  'estado.bloqueado': { 'pt-BR': 'Bloqueado', en: 'Blocked', 'zh-CN': '已锁定', hi: 'अवरुद्ध' },
+  'estado.conectado': { 'pt-BR': 'Conectado', en: 'Connected', 'zh-CN': '已连接', hi: 'जुड़ा हुआ' },
+  'estado.cancelado': { 'pt-BR': 'Cancelado', en: 'Cancelled', 'zh-CN': '已取消', hi: 'रद्द' },
+  'canal.esperandoNoErgon': { 'pt-BR': '{estado} no Ergon', en: '{estado} in Ergon', 'zh-CN': '{estado}（在 Ergon 中）', hi: 'Ergon में {estado}' },
+  'canal.esperandoNoErgonN': { 'pt-BR': '{estado} no Ergon ({n})', en: '{estado} in Ergon ({n})', 'zh-CN': '{estado}（在 Ergon 中，{n}）', hi: 'Ergon में {estado} ({n})' },
+  // o fim da resposta que não chegou, no canal: a palavra do estado e o porquê
+  'canal.comMotivo': { 'pt-BR': '{estado}: {motivo}', en: '{estado}: {motivo}', 'zh-CN': '{estado}：{motivo}', hi: '{estado}: {motivo}' },
+  'canal.voceInterrompeu': { 'pt-BR': 'você interrompeu.', en: 'you stopped it.', 'zh-CN': '你中断了。', hi: 'आपने रोक दिया।' },
+  'canal.semMotivo': { 'pt-BR': 'sem motivo informado.', en: 'no reason given.', 'zh-CN': '未说明原因。', hi: 'कोई कारण नहीं बताया गया।' },
   'pdf.pagina': { 'pt-BR': '{pagina} / {total}', en: '{pagina} / {total}', 'zh-CN': '第 {pagina} / {total} 页', hi: '{pagina} / {total}' },
 } as const satisfies Record<string, Texto4>;
 

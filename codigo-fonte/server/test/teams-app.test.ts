@@ -215,7 +215,7 @@ describe('Conversar pelo Teams: com o serviço', () => {
     await new Promise((r) => setTimeout(r, 300));
     const avisos = rele.enviados.filter((e) => e.purpose === 'notice');
     assert.equal(avisos.length, 1, '5 itens em pouco tempo → uma mensagem');
-    assert.match(textoDo(avisos[0].card), /Precisa de você no Ergon \(5\)/);
+    assert.match(textoDo(avisos[0].card), /Esperando você no Ergon \(5\)/);
     assert.equal(botoes(avisos[0].card).length, 10, 'Aprovar e Recusar para cada um');
     // aprovar um pelo aviso atualiza o mesmo cartão (os outros seguem com botões)
     rele.clica(b, botoes(avisos[0].card)[0].data, avisos[0].activityId);

@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { attachToMessage, attachmentLine, attachmentsOf, type AttachmentInfo } from '../attachments.ts';
 import { openArtifact, saveArtifact } from '../artifacts.ts';
 import { audit, type Bus } from '../bus.ts';
+import { lerAviso } from '../../../../shared/avisos-conversa.ts';
 import { instructionsFor, type RunExecutor, type RunRow, type RunStatus } from '../runs.ts';
 import { getSetting, setSetting } from '../sectors.ts';
 import { VOZ_NOTE, titleFrom } from '../chat.ts';
@@ -42,6 +43,8 @@ const NOME_MAX = 80;
 /** mensagens por sala neste aparelho (a sala é longa; a lista mostra as últimas) e por vez na tela */
 const SALA_MAX_MSGS = 20_000;
 const PAGINA = 200;
+/** Presença na sala: visto no app há menos que isto (a tela avisa a presença ao abrir e ao mexer). */
+const PRESENCA_MS = 5 * 60_000;
 /** frequência: mensagens por pessoa por sala num minuto, e salas novas por pessoa por hora */
 const POR_MINUTO = 30;
 const SALAS_POR_HORA = 30;
@@ -429,15 +432,50 @@ export class Salas {
     const { sala, eu, admin } = this.daPessoa(ws, userId, convId);
     const papel = this.papel(ws, eu);
     const pai = sala.sala_pai ? this.row(ws, sala.sala_pai) : null;
-    return { id: sala.id, nome: sala.title, arquivada: !!sala.archived_at, eu, admin, papel, membros: this.membros(convId),
+    return { id: sala.id, nome: sala.title, arquivada: !!sala.archived_at, eu, admin, papel, membros: this.comPresenca(this.membros(convId)), decisoes: this.decisoes(ws, convId),
       ...(pai ? { topico: { pai: pai.id, paiNome: pai.title, visibilidade: sala.topico_visivel ?? 'compartilhado', origem: sala.topico_origem } } : {}),
       governanca: { cessao: this.governanca(ws).cessao }, cessoes: this.minhasCessoes(ws, userId, convId) };
   }
 
+  /**
+   * Quem está na sala agora (rc.51, padronização, ponto 11): a pessoa daqui com o app aberto há pouco (a presença que a
+   * tela já avisa, /api/presence). A pessoa de outro aparelho (conta do World) fica sem a marca: aqui não se sabe.
+   */
+  private comPresenca<T extends Membro>(membros: T[]): Array<T & { agora?: boolean }> {
+    const desde = new Date(this.agora() - PRESENCA_MS).toISOString();
+    return membros.map((m) => {
+      if (m.tipo !== 'pessoa' || !m.chave.startsWith('usr:')) return m;
+      const visto = this.db.get<{ x: number }>('SELECT 1 AS x FROM presence WHERE user_id = ? AND last_seen_at >= ? LIMIT 1', m.chave.slice(4), desde);
+      return { ...m, agora: !!visto };
+    });
+  }
+
+  /** O que foi decidido na sala: as mensagens fixadas como decisão, da mais nova para a mais antiga. */
+  private decisoes(ws: string, convId: string) {
+    return this.db.all<{ message_id: string; content: string; autor_nome: string | null; created_at: string; por_nome: string; fixada_em: string }>(
+      `SELECT d.message_id, m.content, m.autor_nome, m.created_at, d.por_nome, d.created_at AS fixada_em FROM salas_decisoes d
+         JOIN messages m ON m.id = d.message_id WHERE d.conversation_id = ? AND d.workspace_id = ? ORDER BY d.created_at DESC LIMIT 20`, convId, ws)
+      .map((d) => ({ messageId: d.message_id, texto: clip(semControle(d.content).replace(/\s+/g, ' ').trim(), 280), autor: d.autor_nome, em: d.created_at, por: d.por_nome, fixadaEm: d.fixada_em }));
+  }
+
+  /** Fixar (ou soltar) uma mensagem da sala como decisão. Leitura não fixa. */
+  fixarDecisao(ws: string, userId: string, convId: string, messageId: string, fixar: boolean): { ok: true } {
+    const { sala, eu } = this.daPessoa(ws, userId, convId);
+    const papel = this.papel(ws, eu);
+    if (!papel || papel === 'viewer') throw new HttpError(403, 'forbidden', 'O seu papel neste workspace é de leitura.');
+    if (sala.archived_at) throw new HttpError(409, 'arquivada', 'A sala está arquivada.');
+    if (!this.db.get("SELECT 1 AS x FROM messages WHERE id = ? AND conversation_id = ? AND workspace_id = ? AND role != 'system'", messageId, convId, ws)) throw new HttpError(404, 'not_found', 'mensagem não encontrada');
+    if (fixar) this.db.run('INSERT OR IGNORE INTO salas_decisoes (conversation_id, message_id, workspace_id, por_chave, por_nome, created_at) VALUES (?, ?, ?, ?, ?, ?)', convId, messageId, ws, eu, this.nomeLocal(userId), now());
+    else this.db.run('DELETE FROM salas_decisoes WHERE conversation_id = ? AND message_id = ? AND workspace_id = ?', convId, messageId, ws);
+    audit(this.db, this.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: fixar ? 'sala.decisao.fixada' : 'sala.decisao.solta', targetType: 'conversation', targetId: convId, evidence: { mensagem: messageId }, result: fixar ? 'decisão fixada na sala' : 'decisão solta da sala' });
+    this.bus.publish(ws, 'salas.changed', { id: convId });
+    return { ok: true };
+  }
+
   mensagens(ws: string, userId: string, convId: string, antes?: string | null) {
     this.daPessoa(ws, userId, convId);
-    const rows = this.db.all<{ id: string; role: string; content: string; created_at: string; run_id: string | null; run_status: string | null; autor_chave: string | null; autor_nome: string | null; marcas: string | null; pedinte_chave: string | null; reply_to: string | null }>(
-      `SELECT * FROM (SELECT m.id, m.role, m.content, m.created_at, COALESCE(m.run_id, x.run_id) AS run_id, r.status AS run_status, m.autor_chave, m.autor_nome, m.marcas, m.pedinte_chave, m.reply_to
+    const rows = this.db.all<{ id: string; role: string; content: string; created_at: string; run_id: string | null; run_status: string | null; autor_chave: string | null; autor_nome: string | null; marcas: string | null; pedinte_chave: string | null; reply_to: string | null; aviso: string | null }>(
+      `SELECT * FROM (SELECT m.id, m.role, m.content, m.created_at, COALESCE(m.run_id, x.run_id) AS run_id, r.status AS run_status, m.autor_chave, m.autor_nome, m.marcas, m.pedinte_chave, m.reply_to, m.aviso
          FROM messages m
          -- a mensagem da pessoa leva a 1ª resposta que ela pediu (a tela acompanha o turno: o canal de voz fala a resposta)
          LEFT JOIN salas_fila x ON x.id = (SELECT f.id FROM salas_fila f WHERE f.origem_id = m.id AND f.profundidade = 0 AND f.cedida = 0 ORDER BY f.created_at, f.rowid LIMIT 1)
@@ -454,6 +492,7 @@ export class Salas {
     // tópicos que nasceram de mensagens desta sala: só os que a pessoa vê (o privado de outros não aparece nem pelo nome)
     const topicos = new Map<string, { id: string; nome: string; respostas: number; arquivado: boolean; privado: boolean }>();
     for (const t of this.topicosVisiveis(ws, userId, convId)) if (t.origem) topicos.set(t.origem, { id: t.id, nome: t.nome, respostas: t.respostas, arquivado: t.arquivado, privado: t.privado });
+    const decididas = new Set(this.db.all<{ message_id: string }>('SELECT message_id FROM salas_decisoes WHERE conversation_id = ? AND workspace_id = ?', convId, ws).map((d) => d.message_id));
     const fila = this.db.all<{ agent_id: string; status: string; nome: string }>("SELECT f.agent_id, f.status, a.name AS nome FROM salas_fila f JOIN agents a ON a.id = f.agent_id WHERE f.conversation_id = ? AND f.status IN ('esperando', 'rodando') ORDER BY f.created_at", convId);
     // o turno de cada mensagem da pessoa (o canal de voz fala cada resposta assim que chega): as execuções que ela pediu,
     // quantas ainda faltam e se ainda espera a transcrição para saber quem chamou
@@ -474,7 +513,7 @@ export class Salas {
         return { id: r.id, role: r.role, content: r.role === 'agent' ? semControle(r.content) : r.content, created_at: r.created_at, autor: { chave: r.autor_chave, nome: r.autor_nome },
           marcas, pedinte: r.pedinte_chave, reply_to: r.reply_to, run_id: r.run_id, run_status: r.run_status, ...(files.has(r.id) ? { attachments: files.get(r.id) } : {}),
           ...(remotos.has(r.id) ? { remotos: remotos.get(r.id) } : {}), ...(topicos.has(r.id) ? { topico: topicos.get(r.id) } : {}),
-          ...(r.role === 'user' ? { turno: turnos.get(r.id) ?? { runs: [], faltam: 0, roteando: false } } : {}) };
+          ...(r.role === 'user' ? { turno: turnos.get(r.id) ?? { runs: [], faltam: 0, roteando: false } } : {}), ...(decididas.has(r.id) ? { decidida: true } : {}), ...(r.aviso && lerAviso(r.aviso) ? { aviso: lerAviso(r.aviso) } : {}) };
       }),
       // quem está respondendo agora e quem vem depois (a tela mostra "Pensando…" no rosto de quem é a vez)
       respondendo: fila.map((f) => ({ agentId: f.agent_id, nome: f.nome, status: f.status })),
