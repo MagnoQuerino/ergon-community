@@ -25,10 +25,11 @@ RUN apt-get update \
 #    `python -m piper`, com o texto pela entrada padrão e o WAV de volta), nunca o provedor "piper" do Hermes, que
 #    importaria o pacote no processo do motor. Ver o NOTICE ("Componentes GPL e onde obter o código"). As vozes
 #    (pt_BR-cadu-medium, en_US-ljspeech-medium) são baixadas no primeiro uso, como o modelo do Whisper.
-#  - kokoro-onnx (rc.50, item 5: uma voz diferente de verdade para cada agente), MIT, com o modelo Kokoro-82M (Apache A 0.4.7 é a última com o Python da imagem do Hermes (as 0.4.8+ pedem menos de 3.14).
+#  - kokoro-onnx (rc.50, item 5: uma voz diferente de verdade para cada agente), MIT, com o modelo Kokoro-82M (Apache
 #    2.0) baixado no primeiro uso (~120 MB, conferido por SHA-256 em plugins/ergon_bridge/kokoro_processo.py). Ele usa o
 #    phonemizer (GPL-3.0) e o espeakng-loader (que traz o espeak-ng, GPL-3.0): como o Piper, roda sempre num processo
 #    próprio (kokoro_processo.py), nunca importado no processo do motor. Ver o NOTICE.
+#    A 0.4.7 é a última que instala no Python da imagem do Hermes (as 0.4.8 em diante pedem menos de 3.14).
 # O ambiente do Hermes não traz o pip: entra só para esta instalação e sai em seguida. A última linha confere que os
 # pacotes ficaram importáveis pela mesma conferência do Hermes (pm/extras.py, available): se não, a imagem não é
 # construída. Sem eles, cada opção aparece no Ergon e diz que chega com a próxima atualização da equipe.
