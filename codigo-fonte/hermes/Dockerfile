@@ -25,7 +25,7 @@ RUN apt-get update \
 #    `python -m piper`, com o texto pela entrada padrão e o WAV de volta), nunca o provedor "piper" do Hermes, que
 #    importaria o pacote no processo do motor. Ver o NOTICE ("Componentes GPL e onde obter o código"). As vozes
 #    (pt_BR-cadu-medium, en_US-ljspeech-medium) são baixadas no primeiro uso, como o modelo do Whisper.
-#  - kokoro-onnx (rc.50, item 5: uma voz diferente de verdade para cada agente), MIT, com o modelo Kokoro-82M (Apache
+#  - kokoro-onnx (rc.50, item 5: uma voz diferente de verdade para cada agente), MIT, com o modelo Kokoro-82M (Apache A 0.4.7 é a última com o Python da imagem do Hermes (as 0.4.8+ pedem menos de 3.14).
 #    2.0) baixado no primeiro uso (~120 MB, conferido por SHA-256 em plugins/ergon_bridge/kokoro_processo.py). Ele usa o
 #    phonemizer (GPL-3.0) e o espeakng-loader (que traz o espeak-ng, GPL-3.0): como o Piper, roda sempre num processo
 #    próprio (kokoro_processo.py), nunca importado no processo do motor. Ver o NOTICE.
@@ -34,7 +34,7 @@ RUN apt-get update \
 # construída. Sem eles, cada opção aparece no Ergon e diz que chega com a próxima atualização da equipe.
 RUN /opt/hermes/.venv/bin/python -m ensurepip \
  && /opt/hermes/.venv/bin/python -m pip install --no-cache-dir "ddgs==9.16.0" "edge-tts==7.2.7" "faster-whisper==1.2.1" "piper-tts==1.8.0" \
-    "kokoro-onnx==0.6.1" "phonemizer==3.6.0" "espeakng-loader==0.2.4" \
+    "kokoro-onnx==0.4.7" "phonemizer==3.6.0" "espeakng-loader==0.2.4" \
  && /opt/hermes/.venv/bin/python -m pip uninstall -y pip \
  && cd /opt/hermes && /opt/hermes/.venv/bin/python -c "import ddgs, edge_tts, faster_whisper; from pm.extras import available; assert all(available(x) for x in ('ddgs', 'edge-tts', 'stt-whisper', 'piper'))" \
  && /opt/hermes/.venv/bin/python -m piper --help > /dev/null \
