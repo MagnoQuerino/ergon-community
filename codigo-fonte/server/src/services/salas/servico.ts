@@ -37,6 +37,8 @@ export interface PessoaDoWorkspace { chave: string; nome: string; papel: Papel; 
 /** Uma sala como viaja entre os aparelhos dos membros (world/sync-salas.ts). */
 export interface PSala { id: string; nome: string; arquivada: boolean; at: string; criadaEm: string; membros: Array<{ tipo: 'pessoa' | 'agente'; chave: string; nome: string; admin: boolean }>;
   /** tópico: a sala-mãe, a visibilidade e a mensagem de origem */ pai?: string; visibilidade?: 'privado' | 'compartilhado'; origem?: string | null }
+/** Uma decisão fixada (ou solta) numa sala, como viaja entre os aparelhos (rc.54). */
+export interface PDecisao { salaId: string; messageId: string; por: string; porNome: string; fixadaEm: string; soltaEm: string | null; at: string }
 export interface PSalaMsg { id: string; salaId: string; role: 'user' | 'agent' | 'system'; autorChave: string; autorNome: string; pedinteChave: string | null; content: string; marcas: unknown; anexos: Array<{ ref?: string; filename: string; mime: string; size: number; sha256?: string }>; createdAt: string }
 
 const NOME_MAX = 80;
@@ -454,7 +456,7 @@ export class Salas {
   private decisoes(ws: string, convId: string) {
     return this.db.all<{ message_id: string; content: string; autor_nome: string | null; created_at: string; por_nome: string; fixada_em: string }>(
       `SELECT d.message_id, m.content, m.autor_nome, m.created_at, d.por_nome, d.created_at AS fixada_em FROM salas_decisoes d
-         JOIN messages m ON m.id = d.message_id WHERE d.conversation_id = ? AND d.workspace_id = ? ORDER BY d.created_at DESC LIMIT 20`, convId, ws)
+         JOIN messages m ON m.id = d.message_id WHERE d.conversation_id = ? AND d.workspace_id = ? AND d.solta_em IS NULL ORDER BY d.created_at DESC LIMIT 20`, convId, ws)
       .map((d) => ({ messageId: d.message_id, texto: clip(semControle(d.content).replace(/\s+/g, ' ').trim(), 280), autor: d.autor_nome, em: d.created_at, por: d.por_nome, fixadaEm: d.fixada_em }));
   }
 
@@ -465,8 +467,12 @@ export class Salas {
     if (!papel || papel === 'viewer') throw new HttpError(403, 'forbidden', 'O seu papel neste workspace é de leitura.');
     if (sala.archived_at) throw new HttpError(409, 'arquivada', 'A sala está arquivada.');
     if (!this.db.get("SELECT 1 AS x FROM messages WHERE id = ? AND conversation_id = ? AND workspace_id = ? AND role != 'system'", messageId, convId, ws)) throw new HttpError(404, 'not_found', 'mensagem não encontrada');
-    if (fixar) this.db.run('INSERT OR IGNORE INTO salas_decisoes (conversation_id, message_id, workspace_id, por_chave, por_nome, created_at) VALUES (?, ?, ?, ?, ?, ?)', convId, messageId, ws, eu, this.nomeLocal(userId), now());
-    else this.db.run('DELETE FROM salas_decisoes WHERE conversation_id = ? AND message_id = ? AND workspace_id = ?', convId, messageId, ws);
+    // soltar marca a linha (não apaga): o "soltei" também viaja para os aparelhos dos outros membros
+    const agora = now();
+    if (fixar) this.db.run(`INSERT INTO salas_decisoes (conversation_id, message_id, workspace_id, por_chave, por_nome, created_at, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (conversation_id, message_id) DO UPDATE SET por_chave = excluded.por_chave, por_nome = excluded.por_nome, created_at = excluded.created_at, at = excluded.at, solta_em = NULL
+      WHERE salas_decisoes.solta_em IS NOT NULL`, convId, messageId, ws, eu, this.nomeLocal(userId), agora, agora);
+    else this.db.run('UPDATE salas_decisoes SET solta_em = ?, at = ?, por_chave = ?, por_nome = ? WHERE conversation_id = ? AND message_id = ? AND workspace_id = ? AND solta_em IS NULL', agora, agora, eu, this.nomeLocal(userId), convId, messageId, ws);
     audit(this.db, this.bus, { workspaceId: ws, actorType: 'user', actorId: userId, action: fixar ? 'sala.decisao.fixada' : 'sala.decisao.solta', targetType: 'conversation', targetId: convId, evidence: { mensagem: messageId }, result: fixar ? 'decisão fixada na sala' : 'decisão solta da sala' });
     this.bus.publish(ws, 'salas.changed', { id: convId });
     return { ok: true };
@@ -492,7 +498,7 @@ export class Salas {
     // tópicos que nasceram de mensagens desta sala: só os que a pessoa vê (o privado de outros não aparece nem pelo nome)
     const topicos = new Map<string, { id: string; nome: string; respostas: number; arquivado: boolean; privado: boolean }>();
     for (const t of this.topicosVisiveis(ws, userId, convId)) if (t.origem) topicos.set(t.origem, { id: t.id, nome: t.nome, respostas: t.respostas, arquivado: t.arquivado, privado: t.privado });
-    const decididas = new Set(this.db.all<{ message_id: string }>('SELECT message_id FROM salas_decisoes WHERE conversation_id = ? AND workspace_id = ?', convId, ws).map((d) => d.message_id));
+    const decididas = new Set(this.db.all<{ message_id: string }>('SELECT message_id FROM salas_decisoes WHERE conversation_id = ? AND workspace_id = ? AND solta_em IS NULL', convId, ws).map((d) => d.message_id));
     const fila = this.db.all<{ agent_id: string; status: string; nome: string }>("SELECT f.agent_id, f.status, a.name AS nome FROM salas_fila f JOIN agents a ON a.id = f.agent_id WHERE f.conversation_id = ? AND f.status IN ('esperando', 'rodando') ORDER BY f.created_at", convId);
     // o turno de cada mensagem da pessoa (o canal de voz fala cada resposta assim que chega): as execuções que ela pediu,
     // quantas ainda faltam e se ainda espera a transcrição para saber quem chamou
@@ -960,6 +966,31 @@ export class Salas {
     // a mensagem de origem de um tópico pode chegar depois do tópico (no mesmo pacote): liga agora
     for (const t of (p.salas ?? []).filter((x) => x.pai && x.origem)) this.db.run('UPDATE conversations SET topico_origem = ? WHERE id = ? AND sala_pai = ? AND topico_origem IS NULL AND EXISTS (SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?)', t.origem!, t.id, t.pai!, t.origem!, t.pai!);
     for (const s of mexidas) { this.bus.publish(ws, 'salas.changed', { id: s }); this.bus.publish(ws, 'messages.changed', { conversationId: s }); }
+    return n;
+  }
+  // ------------------------------------------------------------------------------------------------ decisões fixadas, entre os aparelhos (rc.54)
+  /** As decisões que a pessoa daqui fixou ou soltou nesta sala (cada aparelho manda só o que a pessoa dele fez). */
+  decisoesParaSync(ws: string, salaId: string): PDecisao[] {
+    const u = this.pessoaLocal(ws); if (!u) return [];
+    const minhas = this.chavesDe(ws, u);
+    return this.db.all<{ message_id: string; por_chave: string; por_nome: string; created_at: string; solta_em: string | null; at: string | null }>(
+      `SELECT message_id, por_chave, por_nome, created_at, solta_em, at FROM salas_decisoes WHERE workspace_id = ? AND conversation_id = ? AND por_chave IN (${minhas.map(() => '?').join(',') || "''"}) ORDER BY created_at DESC LIMIT 200`, ws, salaId, ...minhas)
+      .map((d) => ({ salaId, messageId: d.message_id, por: d.por_chave, porNome: d.por_nome, fixadaEm: d.created_at, soltaEm: d.solta_em, at: d.at ?? d.created_at }));
+  }
+  /** As decisões vindas de um aparelho da conta `de`: só as que ela mesma fixou ou soltou, numa sala em que ela está; vale a mais nova. */
+  aplicarDecisoes(ws: string, de: string, lista: PDecisao[]): number {
+    let n = 0; const mexidas = new Set<string>();
+    this.db.tx(() => {
+      for (const d of lista) {
+        if (d.por !== de || !this.row(ws, d.salaId) || !this.membroAtivo(d.salaId, 'pessoa', [de])) continue;
+        const r = this.db.run(`INSERT INTO salas_decisoes (conversation_id, message_id, workspace_id, por_chave, por_nome, created_at, solta_em, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (conversation_id, message_id) DO UPDATE SET por_chave = excluded.por_chave, por_nome = excluded.por_nome, created_at = excluded.created_at, solta_em = excluded.solta_em, at = excluded.at
+          WHERE COALESCE(salas_decisoes.at, salas_decisoes.created_at) < excluded.at`,
+          d.salaId, d.messageId, ws, d.por, clip(d.porNome, NOME_MAX), d.fixadaEm, d.soltaEm, d.at);
+        if (r.changes) { n++; mexidas.add(d.salaId); }
+      }
+    });
+    for (const s of mexidas) this.bus.publish(ws, 'salas.changed', { id: s });
     return n;
   }
   // ------------------------------------------------------------------------------------------------ cessões já dadas, entre os aparelhos da pessoa

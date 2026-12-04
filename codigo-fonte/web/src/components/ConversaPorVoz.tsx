@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useT } from '../i18n/index.ts';
+import { useIdioma, useT } from '../i18n/index.ts';
+import { erroNaTela } from '../lib/erro-tela.ts';
 import { idiomaAtual } from '../i18n/index.ts';
-import { ApiError, api, errMsg, requestId, uploadFile } from '../lib/api.ts';
+import { ApiError, api, requestId, uploadFile } from '../lib/api.ts';
 import { falarMensagem, idiomaDaFala, lerInteira, temFalaDoSistema, type Fala } from '../lib/fala.ts';
 import {
   VAD_ESCUTA, VAD_INTERRUPCAO, VAD_PARADO, abaixarParaOuvir, conversaVoz, vadNoModo, microfoneLigado, modoDoVad, nivelNoMedidor, nivelRms, turnoDaMensagem, vad, vadDeNovo, voz0,
@@ -53,6 +54,7 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
   turnoDe?: (msgs: readonly MensagemDoTurno[], id: string) => Turno<MensagemDoTurno>;
 }) {
   const t = useT();
+  const idioma = useIdioma();
   // a voz da equipe, ou a do próprio sistema: toda resposta é falada onde houver uma das duas
   const podeFalar = vozDaEquipe || temFalaDoSistema();
   const [e, setE] = useState<EstadoVoz>(() => voz0(!podeFalar));
@@ -71,7 +73,8 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
   /** as mensagens que já estavam na conversa (ou já tratadas): um texto novo da pessoa, fora delas, é adotado como turno */
   const conhecidas = useRef<Set<string> | null>(null);
   if (conhecidas.current === null) conhecidas.current = new Set(mensagens.map((m) => m.id));
-  const [detalhe, setDetalhe] = useState<string | null>(null);
+  // o que a API jogou no envio: vira o porquê em palavras de gente, e o técnico fica recolhido (modelo de erro, rc.54)
+  const [detalhe, setDetalhe] = useState<unknown>(null);
 
   const raiz = useRef<HTMLSpanElement>(null);
   const fluxo = useRef<MediaStream | null>(null);
@@ -176,7 +179,7 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
       de.current.recarregar();
     } catch (err) {
       if (ac.signal.aborted) return;
-      setDetalhe(errMsg(err));
+      setDetalhe(err);
       despachar({ tipo: 'envio_falhou' });
     } finally { if (envio.current === ac) envio.current = null; }
   };
@@ -355,6 +358,7 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
   const falando = e.fase === 'falando' || e.fase === 'preparando';
   // o estado curto, só para o leitor de tela (a tela mostra no próprio botão); no erro, a linha do erro
   const estadoCurto = e.fase === 'erro' ? '' : t(`conversas.voz.fase.${e.fase === 'fechado' ? 'pausado' : e.fase}`);
+  const erroDoEnvio = detalhe ? erroNaTela(detalhe, idioma) : null;
   const linha = e.fase === 'erro'
     ? t(e.erro === 'negado' ? 'conversas.voz.erro.negado' : e.erro === 'sem_microfone' ? 'conversas.voz.erro.semMicrofone' : e.erro === 'sem_suporte' ? 'conversas.voz.erro.semSuporte'
       : e.erro === 'sem_transcricao' ? 'conversas.voz.erro.semTranscricao' : e.erro === 'sem_motor' ? 'conversas.voz.erro.semMotor' : 'conversas.voz.erro.falhou')
@@ -362,7 +366,7 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
     : !e.aviso ? null
     : e.aviso === 'ninguem' ? t('conversas.voz.aviso.ninguem')
     : e.aviso === 'voz_falhou' ? t('conversas.voz.aviso.vozFalhou')
-    : e.aviso === 'envio_falhou' ? t('conversas.voz.aviso.envioFalhou', { motivo: detalhe ?? t('conversas.voz.aviso.semDetalhe') })
+    : e.aviso === 'envio_falhou' ? t('conversas.voz.aviso.envioFalhou', { motivo: erroDoEnvio ? erroDoEnvio.porque ?? t(`geral.erro.${erroDoEnvio.porqueCodigo}`) : t('conversas.voz.aviso.semDetalhe') })
     : e.aviso === 'transcricao_falhou' ? t('conversas.voz.aviso.transcricaoFalhou', { nome })
     : e.aviso === 'resposta_falhou' ? t('conversas.voz.aviso.respostaFalhou')
     : e.aviso === 'resposta_parada' ? t('conversas.voz.aviso.respostaParada')
@@ -372,10 +376,11 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
   const [linhaVista, setLinhaVista] = useState<string | null>(null);
   useEffect(() => {
     setLinhaVista(linha);
-    if (!linha || e.fase === 'erro' || e.fase === 'preparando') return;
+    // o envio que falhou com detalhes técnicos fica até a próxima fala: dá tempo de abrir os detalhes
+    if (!linha || e.fase === 'erro' || e.fase === 'preparando' || (e.aviso === 'envio_falhou' && erroDoEnvio?.tecnico)) return;
     const id = window.setTimeout(() => setLinhaVista(null), 6000);
     return () => window.clearTimeout(id);
-  }, [linha, e.fase]);
+  }, [linha, e.fase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <span ref={raiz} className={`vozc vozc--${e.fase} ${esperando || e.fase === 'enviando' ? 'vozc--espera' : ''} ${semSom && microfone ? 'vozc--sem-som' : ''}`} data-fase={e.fase} data-microfone={microfone ? 'aberto' : 'fechado'}>
@@ -399,6 +404,9 @@ export function ConversaPorVoz({ agente, mensagens, podeFalar: vozDaEquipe, prep
         <span className={`vozc__linha ${e.fase === 'erro' ? 'vozc__linha--erro' : ''}`} role={e.fase === 'erro' ? 'alert' : 'status'}>
           <Icon name="alert" size={13} /><span>{linhaVista}</span>
           {e.fase === 'erro' && <button type="button" className="linkish" onClick={() => despachar({ tipo: 'retomar' })}>{t('conversas.voz.tentar')}</button>}
+          {e.aviso === 'envio_falhou' && erroDoEnvio?.tecnico && (
+            <details className="vozc__tecnico"><summary>{t('geral.erro.detalhes')}</summary><pre>{erroDoEnvio.tecnico}</pre></details>
+          )}
         </span>
       )}
     </span>

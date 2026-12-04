@@ -13,13 +13,14 @@
  *   próxima vez que o aparelho dele sincronizar; quem saiu não recebe mais nada (só a versão da sala que diz que saiu).
  * - A governança das salas (cessão de conexões, quem cria) vai no corpo comum (não é segredo) e só vale vinda de quem
  *   administra o workspace.
+ * - As decisões fixadas vão com o que a pessoa daqui fixou ou soltou; entre duas versões, vale a mais nova (rc.54).
  * - Nunca viajam: cessões, avisos, leituras, a fila de agentes e credenciais (ficam no aparelho de quem são).
  * Aparelho na versão anterior ignora os campos novos (parseContent de lá reconstrói o corpo sem eles).
  */
 import crypto from 'node:crypto';
 import type { Db } from '../db/db.ts';
 import { now } from '../lib/util.ts';
-import type { PSala, PSalaMsg, Salas } from '../services/salas/servico.ts';
+import type { PDecisao, PSala, PSalaMsg, Salas } from '../services/salas/servico.ts';
 import { openForDevice, sealForDevice } from './sync-crypto.ts';
 
 export interface Anuncio { deviceId: string; x25519Public: string }
@@ -100,9 +101,9 @@ function checarMsg(x: Record<string, unknown>): PSalaMsg | null {
 }
 
 interface Eu { deviceId: string; x25519Public: string; abrir: (sealed: string, a: { ws: string; from: string }) => Buffer }
-interface Registro { device: string; kind: 'sala' | 'msg' | 'cessao'; id: string; hash: string }
+interface Registro { device: string; kind: 'sala' | 'msg' | 'cessao' | 'decisao'; id: string; hash: string }
 /** o que vai dentro de um pacote (aberto só pelo aparelho de destino) */
-interface Corpo { salas: PSala[]; mensagens: PSalaMsg[]; pedidos?: Array<{ ref: string; salaId: string }>; partes?: Array<{ ref: string; parte: number; total: number; dados: string }>; cessoes?: ReturnType<Salas['cessoesParaSync']> }
+interface Corpo { salas: PSala[]; mensagens: PSalaMsg[]; decisoes?: PDecisao[]; pedidos?: Array<{ ref: string; salaId: string }>; partes?: Array<{ ref: string; parte: number; total: number; dados: string }>; cessoes?: ReturnType<Salas['cessoesParaSync']> }
 
 export class SalasSync {
   readonly db: Db; readonly salas: Salas;
@@ -141,12 +142,19 @@ export class SalasSync {
         const sairam = new Set(this.db.all<{ chave: string }>("SELECT chave FROM salas_membros WHERE conversation_id IN (?, ?) AND tipo = 'pessoa' AND removed_at IS NOT NULL", s.id, s.pai ?? s.id).map((r) => r.chave));
         if (s.pai && s.visibilidade === 'privado') for (const c of [...sairam]) if (!s.membros.some((m) => m.chave === c)) sairam.delete(c); // o tópico privado não vai a quem nunca foi convidado
         const hs = sha(JSON.stringify(s)); const ts = JSON.stringify(s).length;
-        let msgs: PSalaMsg[] | null = null;
+        let msgs: PSalaMsg[] | null = null; let decs: PDecisao[] | null = null;
         for (const d of aparelhos) {
           const conta = `acc:${d.account_id}`;
           if (!ativos.has(conta) && !sairam.has(conta)) continue;
           if (enviados.get(`${d.device_id}|sala|${s.id}`) !== hs && cabe(ts)) { const p = pac(d.device_id); p.salas.push(s); p.tamanho += ts; total += ts; regs.push({ device: d.device_id, kind: 'sala', id: s.id, hash: hs }); }
           if (!ativos.has(conta)) continue;
+          // as decisões que a pessoa daqui fixou ou soltou (rc.54): vão de novo só quando mudam
+          decs ??= this.salas.decisoesParaSync(ws, s.id);
+          for (const dc of decs) {
+            const id = `${dc.salaId}|${dc.messageId}`; const h = sha(JSON.stringify(dc)); const n = JSON.stringify(dc).length;
+            if (enviados.get(`${d.device_id}|decisao|${id}`) === h || !cabe(n)) continue;
+            const p = pac(d.device_id); (p.decisoes ??= []).push(dc); p.tamanho += n; total += n; regs.push({ device: d.device_id, kind: 'decisao', id, hash: h });
+          }
           msgs ??= this.salas.mensagensParaSync(ws, s.id);
           for (const m of msgs) {
             if (enviados.has(`${d.device_id}|msg|${m.id}`)) continue;
@@ -176,7 +184,7 @@ export class SalasSync {
         ao.push(x.marcar);
       }
       const pacotes: Pacote[] = [];
-      for (const [dev, p] of [...porAparelho].filter(([, p]) => p.salas.length || p.mensagens.length || p.pedidos?.length || p.partes?.length || p.cessoes?.length).slice(0, PACOTES_MAX)) {
+      for (const [dev, p] of [...porAparelho].filter(([, p]) => p.salas.length || p.mensagens.length || p.decisoes?.length || p.pedidos?.length || p.partes?.length || p.cessoes?.length).slice(0, PACOTES_MAX)) {
         const d = aparelhos.find((x) => x.device_id === dev)!;
         const { tamanho: _t, ...corpo } = p;
         try { pacotes.push({ para: dev, selado: sealForDevice(Buffer.from(JSON.stringify(corpo)), d.x25519_public, { ws: sws, from: eu.deviceId, to: dev }) }); }
@@ -226,6 +234,13 @@ export class SalasSync {
       const n = this.salas.aplicarDoSync(ws, `acc:${x.accountId}`, { salas: salas as PSala[], mensagens: mensagens as PSalaMsg[] }, x.deviceId);
       if (n.salas || n.mensagens) this.log({ ws, de: x.deviceId, ...n }, 'salas: recebido de outro aparelho');
       const c = corpo as Record<string, unknown>;
+      // as decisões fixadas (rc.54), depois das mensagens do mesmo pacote; fora do formato, só elas ficam de fora
+      if (Array.isArray(c.decisoes)) {
+        const ok = (c.decisoes as Array<Record<string, unknown>>).slice(0, 500).filter((v) => v && isId(v.salaId, 'cnv') && isId(v.messageId, 'msg') && str(v.por, 200, 1) && CHAVE.test(String(v.por))
+          && str(v.porNome, 200) && date(v.fixadaEm) && (v.soltaEm === null || date(v.soltaEm)) && date(v.at));
+        const n = this.salas.aplicarDecisoes(ws, `acc:${x.accountId}`, ok as unknown as PDecisao[]);
+        if (n) this.log({ ws, de: x.deviceId, decisoes: n }, 'salas: decisões recebidas de outro aparelho');
+      }
       // pedidos de anexo: o arquivo daqui vai, em partes, só a quem está na sala (o serviço confere)
       if (Array.isArray(c.pedidos)) for (const p of c.pedidos.slice(0, 20) as Array<Record<string, unknown>>) {
         if (p && isId(p.ref, 'art') && isId(p.salaId, 'cnv')) this.salas.receberPedidoDeAnexo(ws, `acc:${x.accountId}`, x.deviceId, { ref: p.ref as string, salaId: p.salaId as string });
