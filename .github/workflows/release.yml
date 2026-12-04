@@ -76,6 +76,8 @@ jobs:
 
       - name: Imagem do Ergon (amd64 + arm64)
         uses: docker/build-push-action@v6
+        env:
+          ERGON_BUILD_SIGNING_KEY: ${{ secrets.ERGON_BUILD_SIGNING_KEY }}
         with:
           context: codigo-fonte
           target: runtime
@@ -83,9 +85,12 @@ jobs:
           build-args: ERGON_BUILD=${{ env.BUILD }}
           # segredo do app público do Google (cliente de app instalado): vira /app/google-app.secret na imagem
           # e a chave Ed25519 da release (rc.51): assina o manifesto da build, o selo "Build oficial ✓" da Ajuda. Sem ela, "sem verificação"
+          # a chave PEM tem várias linhas: na lista `secrets` cada linha vira uma entrada e só o cabeçalho chegava.
+          # Por variável de ambiente (secret-envs) ela chega inteira.
           secrets: |
             google_app=${{ secrets.ERGON_GOOGLE_APP_SECRET }}
-            build_key=${{ secrets.ERGON_BUILD_SIGNING_KEY }}
+          secret-envs: |
+            build_key=ERGON_BUILD_SIGNING_KEY
           # cache entre versões: camada que não mudou sai com o MESMO digest e quem atualiza não baixa de novo
           cache-from: type=gha,scope=ergon
           cache-to: type=gha,scope=ergon,mode=max

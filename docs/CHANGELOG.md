@@ -1,6 +1,6 @@
 # Novidades
 
-## 1.1.0-rc.52 (pré-versão de teste)
+## 1.1.0-rc.53 (pré-versão de teste)
 
 - **Pontes:** leve a equipe para um jogo, um robô, o carro ou o Claude e o ChatGPT. Conexões › Pontes pareia por código; pela ponte vale o que vale no app, como se fosse você. Pagamento, senha e apagar de vez pedem o PIN digitado na tela da ponte (ou "Sem PIN", que você confirma no app). "Ergon, bloquear sistema" trava tudo de qualquer ponte. Mexer na segurança, só no app.
 - **Jeitos de conectar:** REST, eventos (lista, SSE e WebSocket), MCP com OAuth (conector do claude.ai e do ChatGPT), compatível com OpenAI (Home Assistant, Open WebUI) e webhooks assinados (n8n, Node-RED, Zapier). Kit para criar a sua: SDK em JavaScript e Python, um Ergon falso para testar e exemplos.
