@@ -112,6 +112,23 @@ test('partição: as mesmas áreas do dicionário e cada arquivo numa área só'
   for (const a of Object.keys(PT)) for (const l of ['pt', 'en']) assert.ok(existe(`i18n/${l}/${a}.ts`), `falta i18n/${l}/${a}.ts`);
 });
 
+test('partição: toda tela que usa uma área do dicionário está numa área (rc.54)', () => {
+  const listados = new Set([...Object.values(PARTICAO).flat(), ...FORA_DA_VARREDURA]);
+  const areas = Object.keys(PT).join('|');
+  const usa = new RegExp(`\\b(?:t|tn)\\(\\s*['"\`](?:${areas})\\.`);
+  const fora: string[] = [];
+  const andar = (dir: string) => {
+    for (const e of fs.readdirSync(new URL(dir, SRC), { withFileTypes: true })) {
+      const rel = dir + e.name;
+      if (e.isDirectory()) { if (!['i18n', 'galeria'].includes(e.name)) andar(rel + '/'); continue; }
+      if (!/\.tsx?$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || listados.has(rel)) continue;
+      if (usa.test(fs.readFileSync(new URL(rel, SRC), 'utf8'))) fora.push(rel);
+    }
+  };
+  andar('');
+  assert.deepEqual(fora, [], 'ponha cada uma na área de PARTICAO (i18n/particao.ts)');
+});
+
 // ——— os idiomas parciais (rc.44): chinês, hindi e o inglês da Índia ———
 // Cada um traz só as chaves já traduzidas; o resto cai na reserva (o inglês), nunca na chave crua. Aqui: as chaves e os
 // tipos batem com o português, os marcadores também, nada vazio nem em português, a marca de revisão por nativo está

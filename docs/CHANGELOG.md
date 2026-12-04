@@ -1,5 +1,10 @@
 # Novidades
 
+## 1.1.0-rc.54 (pré-versão de teste)
+
+- **Salas:** a decisão fixada numa sala aparece também no Ergon dos outros membros, e soltar vale em todos. Se duas pessoas mudarem a mesma decisão, fica a mudança mais nova.
+- **Conversa por voz:** quando a fala não é enviada, a tela diz o porquê em palavras simples; o técnico fica em "Detalhes técnicos".
+
 ## 1.1.0-rc.53 (pré-versão de teste)
 
 - **Pontes:** leve a equipe para um jogo, um robô, o carro ou o Claude e o ChatGPT. Conexões › Pontes pareia por código; pela ponte vale o que vale no app, como se fosse você. Pagamento, senha e apagar de vez pedem o PIN digitado na tela da ponte (ou "Sem PIN", que você confirma no app). "Ergon, bloquear sistema" trava tudo de qualquer ponte. Mexer na segurança, só no app.

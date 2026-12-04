@@ -109,6 +109,27 @@ test('a sala e as mensagens chegam só aos membros (Ana sim, Caio não), e o Wor
   assert.ok(!pcRog.db.get("SELECT 1 AS x FROM salas_enviados WHERE device_id = ? AND kind = 'msg'", devCaio), 'nada foi selado para o aparelho do Caio');
 });
 
+test('decisão fixada na sala chega aos aparelhos dos membros; soltar também; o Caio, fora da sala, não recebe (rc.54)', async () => {
+  const msg = (await req(pcRog, 'GET', `/api/salas/${sala}/mensagens`, rog)).json.mensagens.find((m: { content: string }) => m.content.startsWith('Bom dia!')).id as string;
+  assert.equal((await req(pcRog, 'POST', `/api/salas/${sala}/mensagens/${msg}/decisao`, rog, { fixar: true })).status, 200);
+  await push(pcRog, rog); await pull(pcAna, ana); await pull(pcCaio, caio);
+  const naAna = (await req(pcAna, 'GET', `/api/salas/${sala}`, ana)).json.decisoes as Array<{ messageId: string; por: string }>;
+  assert.equal(naAna.length, 1, 'a decisão do Rogério aparece no Ergon da Ana');
+  assert.equal(naAna[0].messageId, msg);
+  assert.ok(!pcCaio.db.get('SELECT 1 AS x FROM salas_decisoes WHERE conversation_id = ?', sala), 'nada chega a quem está fora da sala');
+  // a Ana solta no Ergon dela: o Rogério vê a decisão sair
+  assert.equal((await req(pcAna, 'POST', `/api/salas/${sala}/mensagens/${msg}/decisao`, ana, { fixar: false })).status, 200);
+  await push(pcAna, ana); await pull(pcRog, rog);
+  assert.deepEqual((await req(pcRog, 'GET', `/api/salas/${sala}`, rog)).json.decisoes, []);
+  // uma versão velha que chega depois não volta a fixar (vale a mais nova)
+  const velha = pcRog.db.get<{ at: string }>('SELECT at FROM salas_decisoes WHERE conversation_id = ? AND message_id = ?', sala, msg)!;
+  const n = pcRog.salas.aplicarDecisoes(rog.workspaceId, `acc:${acc('ana@exemplo.test')}`, [{ salaId: sala, messageId: msg, por: `acc:${acc('ana@exemplo.test')}`, porNome: 'Ana', fixadaEm: '2020-01-01T00:00:00.000Z', soltaEm: null, at: '2020-01-01T00:00:00.000Z' }]);
+  assert.equal(n, 0);
+  assert.ok(velha.at > '2020');
+  // e ninguém fixa em nome de outra pessoa
+  assert.equal(pcRog.salas.aplicarDecisoes(rog.workspaceId, `acc:${acc('ana@exemplo.test')}`, [{ salaId: sala, messageId: msg, por: `acc:${acc('caio@exemplo.test')}`, porNome: 'Caio', fixadaEm: new Date().toISOString(), soltaEm: null, at: new Date(Date.now() + 60_000).toISOString() }]), 0);
+});
+
 test('@Ana: a menção avisa a Ana no Ergon dela (sino); a resposta da Ana volta ao Rogério', async () => {
   const idAna = `acc:${acc('ana@exemplo.test')}`;
   const t = '@Ana, você confere os números?';

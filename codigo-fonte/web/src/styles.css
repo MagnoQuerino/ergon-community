@@ -2392,12 +2392,14 @@ body:has(.ent-dlg) .cdock { display: none; }
 .vozc[data-microfone="aberto"] .vozc__rec { display: block; }
 .vozc__parar { color: var(--gold-ink); }
 /* a linha curta (aviso ou erro), por cima da barra, sem empurrar nada */
-.vozc__linha { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 5; display: inline-flex; align-items: center; gap: 6px; width: max-content; max-width: min(340px, calc(100vw - 40px));
+.vozc__linha { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 5; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; width: max-content; max-width: min(340px, calc(100vw - 40px));
   padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); font-size: 12.5px; line-height: 1.35; color: var(--ink); animation: fadein .18s ease; }
 .vozc__linha > svg { flex: none; color: var(--warn); }
 .vozc__linha--erro { border-color: var(--err); }
 .vozc__linha--erro > svg { color: var(--err); }
 .vozc__linha .linkish { white-space: nowrap; font-weight: 600; }
+.vozc__tecnico { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.vozc__tecnico pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
 @keyframes vozc-onda { from { transform: scale(1); opacity: .8; } to { transform: scale(1.55); opacity: 0; } }
 @keyframes vozc-respira { 50% { transform: scale(1.12); opacity: .25; } }
 @keyframes vozc-ponto { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
