@@ -72,7 +72,67 @@
 .sala-evento .evento, .sala-aviso-linha .evento { margin: 2px 8px; }
 .sala-evento--cedeu .evento { border-left-color: var(--dourado-borda); }
 
+/* rc.55 (capilaridade): o cartão compartilhado na mensagem, o botão Compartilhar, escolher mensagens e as particulares */
+.ccard { margin: 6px 0 2px; max-width: 560px; border: 1px solid var(--line); border-left: 3px solid var(--info-texto); border-radius: 10px; background: var(--panel); color: var(--ink); font-size: 13px; overflow: hidden; }
+.ccard--tarefa, .ccard--entrega { border-left-color: var(--sucesso-borda-forte); }
+.ccard--rotina, .ccard--execucao, .ccard--ajuste { border-left-color: var(--atencao-texto); }
+.ccard--decisao { border-left-color: var(--sucesso-texto); }
+.ccard--sumiu { opacity: .8; border-style: dashed; }
+.ccard--retirado { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-left-color: var(--line); color: var(--muted); font-style: italic; }
+.ccard__cab { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; }
+.ccard--ajuste .ccard__cab { cursor: default; }
+.ccard__cab:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
+.ccard__icone { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--info-suave); color: var(--info-texto); flex: none; }
+.ccard__txt { display: grid; min-width: 0; flex: 1; }
+.ccard__txt small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.ccard__txt b { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ccard__estado { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--neutro-suave); color: var(--neutro-texto); }
+.ccard__estado--concluida, .ccard__estado--succeeded, .ccard__estado--approved, .ccard__estado--fixada { background: var(--sucesso-suave); color: var(--sucesso-texto); }
+.ccard__estado--falha, .ccard__estado--failed, .ccard__estado--rejected { background: var(--perigo-suave); color: var(--perigo-texto); }
+.ccard__vida { display: block; padding: 0 10px 6px 46px; font-size: 11px; }
+.ccard__corpo { padding: 4px 10px 10px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.ccard__campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 4px 0 0; }
+.ccard__campos dt { font-size: 11px; color: var(--muted); }
+.ccard__campos dd { margin: 0; overflow-wrap: anywhere; }
+.ccard__texto { max-height: 320px; overflow: auto; }
+.ccard__itens, .ccard__msgs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.ccard__itens li { display: flex; gap: 6px; align-items: baseline; }
+.ccard__itens li.is-feito { color: var(--muted); text-decoration: line-through; }
+.ccard__msgs { max-height: 360px; overflow: auto; }
+.ccard__msgs li { display: grid; gap: 2px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ccard__msgs li:last-child { border-bottom: 0; }
+.ccard__msgs time { margin-left: 6px; }
+.ccard__acoes { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.ccard__corpo .ccard__acoes { padding: 0; }
+.ccomp { position: relative; display: inline-flex; }
+.ccomp__menu { position: absolute; top: 100%; right: 0; z-index: 30; min-width: 220px; }
+.ccomp__dialogo { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; display: grid; gap: 10px; }
+.ccomp__previa .ccard { max-width: none; margin: 0; }
+.ccomp__busca { width: 100%; }
+.ccomp__lista { display: grid; gap: 2px; max-height: 300px; overflow: auto; padding: 2px; border: 1px solid var(--line); border-radius: 10px; }
+.ccomp__grupo { display: grid; gap: 2px; }
+.ccomp__grupo > .ccomp__opcao + .ccomp__opcao { padding-left: 28px; }
+.ccomp__secao { padding: 6px 8px 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ccomp__opcao { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
+.ccomp__opcao small { margin-left: auto; }
+.ccomp__opcao:hover { background: var(--neutro-suave); }
+.ccomp__opcao.is-on { background: var(--info-suave); color: var(--info-texto); box-shadow: inset 0 0 0 1px var(--info-texto); }
+.ccomp__opcao:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
+.ccomp__quem { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--atencao-suave); color: var(--atencao-texto); font-size: 13px; }
+.ccomp__onde { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 16px; }
+.sala__selecao { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+.sala__selecao > span { margin-right: auto; font-weight: 600; }
+.smsg--escolhendo, .msg--escolhendo { cursor: pointer; }
+.smsg.smsg--escolhendo { grid-template-columns: 22px 36px minmax(0, 1fr); }
+.smsg--escolhida, .msg--escolhida { background: var(--info-suave); box-shadow: inset 3px 0 0 var(--info-texto); }
+.smsg__marca { display: inline-grid; place-items: center; width: 22px; height: 22px; align-self: start; margin-top: 6px; border-radius: 50%; border: 1px solid var(--borda-forte); color: var(--muted); }
+.smsg--escolhida .smsg__marca { background: var(--info-texto); border-color: var(--info-texto); color: var(--panel); }
+.particulares__escolha { position: static; display: grid; margin: 4px 0; }
+
 @media (max-width: 560px) {
   .andamento__frase { white-space: normal; }
   .sala-decisoes { margin: 6px 8px 2px; }
+  .ccomp__menu { right: auto; left: 0; }
+  .ccard__vida { padding-left: 10px; }
+  .smsg.smsg--escolhendo { grid-template-columns: 22px 30px minmax(0, 1fr); }
 }

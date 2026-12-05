@@ -38,6 +38,7 @@ import { GravadorDeVoz } from './GravadorDeVoz.tsx';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { MaisDoCampo } from './MaisDoCampo.tsx';
 import { CenaVazio } from '../arte/Cena.tsx';
+import { BotaoCompartilhar, CartaoCompartilhado, CompartilharDialogo } from './Compartilhar.tsx';
 import { useVisuaisDaConversa } from '../visuais/conversa.ts';
 import { ContextoVisuais } from '../visuais/contexto.ts';
 import { visuaisComoTexto } from '../../../shared/visuais/texto.ts';
@@ -500,6 +501,9 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
 
   // responder citando, marcar, bifurcar, revisar uma entrega
   const [replying, setReplying] = useState<Message | null>(null);
+  // rc.55: escolher várias mensagens e levar para uma sala, um tópico ou alguém
+  const [selecao, setSelecao] = useState<Set<string> | null>(null);
+  const [levar, setLevar] = useState(false);
   const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const quoteOf = (m: Message) => clip1(m.role === 'agent' ? plainText(visuaisComoTexto(stripControl(m.content), { curto: true })) : m.content, 160);
   const toggleMark = async (m: Message) => { try { await api.put(`/api/messages/${m.id}/mark`, { on: !m.marked }); msgs.reload(); marks.reload(); } catch (e) { setErr(e); } };
@@ -598,6 +602,7 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
           ) : <span className="grow" />}
           {panel !== 'busca' && <button type="button" className="icon-btn" onClick={() => { setPanel('busca'); window.setTimeout(() => searchInput.current?.focus(), 30); }} title={t('conversas.ferramentas.buscarDica')} aria-label={t('conversas.ferramentas.buscar')}><Icon name="search" size={15} /></button>}
           <button type="button" className={`icon-btn ${panel === 'marcadas' ? 'is-on' : ''}`} onClick={() => setPanel(panel === 'marcadas' ? null : 'marcadas')} title={t('conversas.ferramentas.marcadas')} aria-label={t('conversas.ferramentas.marcadas')}><Icon name="pin" size={15} /></button>
+          {convId && <button type="button" className={`icon-btn ${selecao ? 'is-on' : ''}`} onClick={() => setSelecao((x) => (x ? null : new Set()))} title={t('conversas.compartilhar.selecionar')} aria-label={t('conversas.compartilhar.selecionar')} aria-pressed={!!selecao}><Icon name="check" size={15} /></button>}
           <button type="button" className={`icon-btn ${panel === 'midia' ? 'is-on' : ''}`} onClick={() => setPanel(panel === 'midia' ? null : 'midia')} title={t('conversas.ferramentas.midiaDica')} aria-label={t('conversas.ferramentas.midiaDica')}><Icon name="clip" size={15} /></button>
         </div>
       )}
@@ -665,12 +670,14 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
             return (
               <Fragment key={m.id}>
               {m.id === firstNew && <div className="chat__new" role="separator"><span>{t('conversas.conversa.novasMensagens')}</span></div>}
-              <div data-mid={m.id} className={`msg msg--${m.role} ${m.queued ? 'msg--queued' : ''} ${cont ? 'msg--cont' : ''} ${anim} ${flash === m.id ? 'msg--flash' : ''} ${panel === 'busca' && hits.includes(m.id) ? (hits[hitAt] === m.id ? 'msg--hit msg--hit-on' : 'msg--hit') : ''} ${m.marked ? 'msg--marked' : ''} ${m.id === lastAgentId ? 'msg--ultima' : ''}`}>
+              <div data-mid={m.id} onClick={selecao && !m.queued ? () => setSelecao((x) => { const n = new Set(x); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; }) : undefined}
+                aria-selected={selecao ? selecao.has(m.id) : undefined} className={`msg msg--${m.role} ${selecao ? 'msg--escolhendo' : ''} ${selecao?.has(m.id) ? 'msg--escolhida' : ''} ${m.queued ? 'msg--queued' : ''} ${cont ? 'msg--cont' : ''} ${anim} ${flash === m.id ? 'msg--flash' : ''} ${panel === 'busca' && hits.includes(m.id) ? (hits[hitAt] === m.id ? 'msg--hit msg--hit-on' : 'msg--hit') : ''} ${m.marked ? 'msg--marked' : ''} ${m.id === lastAgentId ? 'msg--ultima' : ''}`}>
                 {quoted && <button type="button" className="msg__quote" onClick={() => goTo(quoted.id)}><b>{quoted.role === 'user' ? t('conversas.conversa.voce') : agent.name}</b>{quoteOf(quoted)}</button>}
                 {m.role === 'agent' && m.mode === 'simulated' && <span className="badge badge--warn">{t('conversas.conversa.semIa')}</span>}
                 {m.role === 'agent' && m.run_id && <LinhaAndamento runId={m.run_id} nome={agent.name} resumo={resumoValido((m as Message & ExtrasDaMensagem).andamento)} />}
                 {m.comando && convId && <MarcaDoComando marca={m.comando} conversationId={convId} />}
                 {body && <div className="msg__body">{m.role === 'agent' ? <Markdown text={body} /> : body}</div>}
+                {m.cartao && <CartaoCompartilhado c={m.cartao} messageId={m.id} onMudou={msgs.reload} />}
                 {!!m.attachments?.length && <div className="msg__files">{m.attachments.map((f) => (
                   <Fragment key={f.id}>
                     {ehAudio(f) ? <AudioDaMensagem f={f} onTentar={tentarTranscrever} podeTranscrever={!!rec.data?.voz.transcrever} /> : <FileChip f={f} />}
@@ -683,11 +690,12 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
                       <button type="button" className="linkish" onClick={() => setEditing({ id: m.id, text: m.content })}><Icon name="edit" size={12} /> {t('conversas.acao.editar')}</button>
                       <button type="button" className="linkish" onClick={() => void dropQueued(m.id)}><Icon name="x" size={12} /> {t('conversas.acao.tirar')}</button>
                     </span>
-                  ) : body || m.attachments?.length ? (
+                  ) : !selecao && (body || m.attachments?.length || m.cartao) ? (
                     <span className="msg__acts">
                       <button type="button" className="linkish" onClick={() => void (m.role === 'agent' ? copy(m) : copyMine(m))} title={t('conversas.acao.copiarDica')}><Icon name={copied === m.id ? 'check' : 'copy'} size={12} /> {copied === m.id ? t('conversas.acao.copiado') : t('conversas.acao.copiar')}</button>
                       <button type="button" className="linkish" onClick={() => { setReplying(m); input.current?.focus(); }} title={t('conversas.acao.responderDica')}><Icon name="undo" size={12} /> {t('conversas.acao.responder')}</button>
                       <button type="button" className={`linkish ${m.marked ? 'is-on' : ''}`} onClick={() => void toggleMark(m)} title={m.marked ? t('conversas.acao.tirarMarca') : t('conversas.acao.marcarDica')}><Icon name="pin" size={12} /> {m.marked ? t('conversas.acao.marcada') : t('conversas.acao.marcar')}</button>
+                      {convId && <BotaoCompartilhar alvo={{ tipo: 'mensagens', ref: convId, ids: [m.id] }} className="linkish" pequeno />}
                       <button type="button" className="linkish" onClick={() => void fork(m)} title={t('conversas.acao.novoAssuntoDica')}><Icon name="plus" size={12} /> {t('conversas.acao.novoAssunto')}</button>
                       {m.role === 'agent' && body.length > 1200 && <button type="button" className="linkish" onClick={() => saveDoc(m)} title={t('conversas.acao.documentoDica')}><Icon name="download" size={12} /> {t('conversas.acao.documento')}</button>}
                       {m.role === 'agent' && body && podeOuvir && <button type="button" className={`linkish ${tocando === m.id ? 'is-on' : ''}`} onClick={() => void ouvir(m)} title={t('conversas.recursos.ouvirDica')}><Icon name={tocando === m.id ? 'stop' : 'play'} size={12} /> {tocando === m.id ? t('conversas.recursos.parar') : t('conversas.recursos.ouvir')}</button>}
@@ -803,6 +811,14 @@ export function ChatPanel({ agent, onClose, compact, draft, embedded, conversati
       <ComandosBar compacto listaUrl={convId ? `/api/comandos?conversationId=${convId}` : null} postUrl={convId ? `/api/conversations/${convId}/comandos` : null}
         garantir={async () => `/api/conversations/${await ensureConv()}/comandos`} onFeito={(f) => setHint(f)} />
       {/^\/[\p{L}]*$/u.test(text) && <DicaDeAtalhos onEscolher={(inicio) => { setText(inicio); input.current?.focus(); }} />}
+      {selecao && convId && (
+        <div className="sala__selecao" role="toolbar" aria-label={t('conversas.compartilhar.selecionar')}>
+          <span>{t('conversas.compartilhar.selecionadas', { n: selecao.size })}</span>
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSelecao(null)}>{t('conversas.sala.criar.cancelar')}</button>
+          <button type="button" className="btn btn--sm btn--primary" disabled={!selecao.size} onClick={() => setLevar(true)}><Icon name="share" size={13} /> {t('conversas.compartilhar.botao')}</button>
+        </div>
+      )}
+      {levar && selecao && convId && <CompartilharDialogo alvo={{ tipo: 'mensagens', ref: convId, ids: (msgs.data ?? []).filter((m) => selecao.has(m.id)).map((m) => m.id) }} modo="lugar" onClose={() => setLevar(false)} onFeito={() => setSelecao(null)} />}
       <form className="chat__input" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         {replying && <div className="chat__replying"><Icon name="undo" size={13} /><span><b>{replying.role === 'user' ? t('conversas.conversa.voce') : agent.name}</b> {quoteOf(replying)}</span><button type="button" className="icon-btn" onClick={() => setReplying(null)} aria-label={t('conversas.campo.naoCitar')}><Icon name="x" size={13} /></button></div>}
         {files.length > 0 && <div className="chat__files">{files.map((f) => <FileChip key={f.key} f={f.art ?? { filename: f.file.name, mime: f.file.type || 'application/octet-stream', size: f.file.size }} progress={f.progress} error={f.error} onRemove={() => removeFile(f.key)} />)}</div>}

@@ -14,18 +14,21 @@
  * - A governança das salas (cessão de conexões, quem cria) vai no corpo comum (não é segredo) e só vale vinda de quem
  *   administra o workspace.
  * - As decisões fixadas vão com o que a pessoa daqui fixou ou soltou; entre duas versões, vale a mais nova (rc.54).
+ * - rc.55: a conversa particular é uma sala marcada (duas pessoas, o id da dupla); o cartão compartilhado vai dentro da
+ *   mensagem e, quando muda (vivo) ou é retirado, a versão nova vai de novo (só quem escreveu a mensagem muda o cartão).
  * - Nunca viajam: cessões, avisos, leituras, a fila de agentes e credenciais (ficam no aparelho de quem são).
  * Aparelho na versão anterior ignora os campos novos (parseContent de lá reconstrói o corpo sem eles).
  */
 import crypto from 'node:crypto';
 import type { Db } from '../db/db.ts';
 import { now } from '../lib/util.ts';
-import type { PDecisao, PSala, PSalaMsg, Salas } from '../services/salas/servico.ts';
+import type { PCartao, PDecisao, PSala, PSalaMsg, Salas } from '../services/salas/servico.ts';
+import { checarCartao } from '../services/salas/cartao-compartilhado.ts';
 import { openForDevice, sealForDevice } from './sync-crypto.ts';
 
 export interface Anuncio { deviceId: string; x25519Public: string }
 export interface Pacote { para: string; selado: string }
-export interface GovSalas { cessao: boolean; criar: 'admins' | 'todos'; at: string }
+export interface GovSalas { cessao: boolean; criar: 'admins' | 'todos'; at: string; /** rc.55 */ particular?: boolean }
 /** o que vai junto do corpo de uma mudança de conteúdo */
 export interface ExtraSalas { aparelho?: Anuncio; salas?: Pacote[]; salasGov?: GovSalas }
 
@@ -56,7 +59,8 @@ export function checarExtra(b: Record<string, unknown>): ExtraSalas | null {
   if (b.salasGov !== undefined) {
     const g = b.salasGov as Record<string, unknown>;
     if (!g || typeof g.cessao !== 'boolean' || (g.criar !== 'admins' && g.criar !== 'todos') || typeof g.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(g.at)) return null;
-    out.salasGov = { cessao: g.cessao, criar: g.criar, at: g.at };
+    if (g.particular !== undefined && typeof g.particular !== 'boolean') return null;
+    out.salasGov = { cessao: g.cessao, criar: g.criar, at: g.at, ...(typeof g.particular === 'boolean' ? { particular: g.particular } : {}) };
   }
   return out;
 }
@@ -74,9 +78,11 @@ function checarSala(x: Record<string, unknown>): PSala | null {
     if (m.tipo === 'pessoa' && !/^acc:acc_[a-f0-9]{8,64}$/.test(m.chave as string)) return null; // entre aparelhos, só contas do World
     membros.push({ tipo: m.tipo, chave: m.chave as string, nome: m.nome as string, admin: m.admin });
   }
+  if (x.particular !== undefined && x.particular !== true) return null;
   if (x.pai !== undefined && (!isId(x.pai, 'cnv') || !['privado', 'compartilhado'].includes(String(x.visibilidade)) || !(x.origem === null || x.origem === undefined || isId(x.origem, 'msg')))) return null;
   return { id: x.id as string, nome: x.nome as string, arquivada: x.arquivada, at: x.at as string, criadaEm: x.criadaEm as string, membros,
-    ...(x.pai ? { pai: x.pai as string, visibilidade: x.visibilidade as 'privado' | 'compartilhado', origem: (x.origem as string | null | undefined) ?? null } : {}) };
+    ...(x.pai ? { pai: x.pai as string, visibilidade: x.visibilidade as 'privado' | 'compartilhado', origem: (x.origem as string | null | undefined) ?? null } : {}),
+    ...(x.particular === true ? { particular: true as const } : {}) };
 }
 function checarMsg(x: Record<string, unknown>): PSalaMsg | null {
   if (!isId(x.id, 'msg') || !isId(x.salaId, 'cnv') || !['user', 'agent', 'system'].includes(String(x.role)) || !str(x.autorChave, 200, 1) || !CHAVE.test(String(x.autorChave))
@@ -97,13 +103,23 @@ function checarMsg(x: Record<string, unknown>): PSalaMsg | null {
     const e = x.marcas as Record<string, unknown>;
     if (str(e.evento, 20, 1)) marcas = { evento: e.evento, ...(str(e.nome, 200) ? { nome: e.nome } : {}), ...(str(e.alvo, 200) ? { alvo: e.alvo } : {}), ...(str(e.prazo, 10) ? { prazo: e.prazo } : {}), ...(str(e.agente, 200) ? { agente: e.agente } : {}) };
   }
-  return { id: x.id as string, salaId: x.salaId as string, role: x.role as PSalaMsg['role'], autorChave: x.autorChave as string, autorNome: x.autorNome as string, pedinteChave: (x.pedinteChave as string | null) ?? null, content: x.content as string, marcas, anexos, createdAt: x.createdAt as string };
+  // rc.55: o cartão compartilhado (estrutura conferida; fora do formato, a mensagem inteira fica de fora) e o ajuste proposto
+  let cartao: PSalaMsg['cartao'];
+  if (x.cartao !== undefined) { const c = checarCartao(x.cartao); if (!c || !date(x.cartaoAt)) return null; cartao = c; }
+  let ajuste: PSalaMsg['ajuste'];
+  if (x.ajuste !== undefined) {
+    const a = x.ajuste as Record<string, unknown>;
+    if (!a || !isId(a.rotina, 'rtn') || !str(a.nome, 200) || !str(a.texto, 4000, 1)) return null;
+    ajuste = { rotina: a.rotina as string, nome: a.nome as string, texto: a.texto as string };
+  }
+  return { id: x.id as string, salaId: x.salaId as string, role: x.role as PSalaMsg['role'], autorChave: x.autorChave as string, autorNome: x.autorNome as string, pedinteChave: (x.pedinteChave as string | null) ?? null, content: x.content as string, marcas, anexos, createdAt: x.createdAt as string,
+    ...(cartao ? { cartao, cartaoAt: x.cartaoAt as string } : {}), ...(ajuste ? { ajuste } : {}) };
 }
 
 interface Eu { deviceId: string; x25519Public: string; abrir: (sealed: string, a: { ws: string; from: string }) => Buffer }
-interface Registro { device: string; kind: 'sala' | 'msg' | 'cessao' | 'decisao'; id: string; hash: string }
+interface Registro { device: string; kind: 'sala' | 'msg' | 'cessao' | 'decisao' | 'cartao'; id: string; hash: string }
 /** o que vai dentro de um pacote (aberto só pelo aparelho de destino) */
-interface Corpo { salas: PSala[]; mensagens: PSalaMsg[]; decisoes?: PDecisao[]; pedidos?: Array<{ ref: string; salaId: string }>; partes?: Array<{ ref: string; parte: number; total: number; dados: string }>; cessoes?: ReturnType<Salas['cessoesParaSync']> }
+interface Corpo { salas: PSala[]; mensagens: PSalaMsg[]; decisoes?: PDecisao[]; cartoes?: PCartao[]; pedidos?: Array<{ ref: string; salaId: string }>; partes?: Array<{ ref: string; parte: number; total: number; dados: string }>; cessoes?: ReturnType<Salas['cessoesParaSync']> }
 
 export class SalasSync {
   readonly db: Db; readonly salas: Salas;
@@ -125,7 +141,7 @@ export class SalasSync {
     // as Salas não ganha uma mudança a mais no log a cada aparelho novo)
     if (this.setting(ws, 'salas.anunciado') !== anuncio && (comConteudo || this.salas.nuvem || this.setting(ws, 'salas.usa') === '1')) { extra.aparelho = { deviceId: eu.deviceId, x25519Public: eu.x25519Public }; depois.push(() => this.set(ws, 'salas.anunciado', anuncio)); }
     const g = this.salas.governanca(ws);
-    if (g.at && this.setting(ws, 'salas.gov_enviado') !== g.at) { extra.salasGov = { cessao: g.cessao, criar: g.criar, at: g.at }; depois.push(() => this.set(ws, 'salas.gov_enviado', g.at!)); }
+    if (g.at && this.setting(ws, 'salas.gov_enviado') !== g.at) { extra.salasGov = { cessao: g.cessao, criar: g.criar, at: g.at, particular: g.particular }; depois.push(() => this.set(ws, 'salas.gov_enviado', g.at!)); }
     const aparelhos = this.db.all<{ device_id: string; account_id: string; x25519_public: string }>('SELECT device_id, account_id, x25519_public FROM salas_aparelhos WHERE workspace_id = ? AND device_id != ?', ws, eu.deviceId);
     const ao: Array<() => void> = [];
     if (aparelhos.length) {
@@ -142,7 +158,7 @@ export class SalasSync {
         const sairam = new Set(this.db.all<{ chave: string }>("SELECT chave FROM salas_membros WHERE conversation_id IN (?, ?) AND tipo = 'pessoa' AND removed_at IS NOT NULL", s.id, s.pai ?? s.id).map((r) => r.chave));
         if (s.pai && s.visibilidade === 'privado') for (const c of [...sairam]) if (!s.membros.some((m) => m.chave === c)) sairam.delete(c); // o tópico privado não vai a quem nunca foi convidado
         const hs = sha(JSON.stringify(s)); const ts = JSON.stringify(s).length;
-        let msgs: PSalaMsg[] | null = null; let decs: PDecisao[] | null = null;
+        let msgs: PSalaMsg[] | null = null; let decs: PDecisao[] | null = null; let cards: PCartao[] | null = null;
         for (const d of aparelhos) {
           const conta = `acc:${d.account_id}`;
           if (!ativos.has(conta) && !sairam.has(conta)) continue;
@@ -161,6 +177,18 @@ export class SalasSync {
             const n = JSON.stringify(m).length;
             if (!cabe(n)) break;
             const p = pac(d.device_id); p.mensagens.push(m); p.tamanho += n; total += n; regs.push({ device: d.device_id, kind: 'msg', id: m.id, hash: '' });
+            // a mensagem já leva o cartão atual: a versão dele conta como enviada
+            if (m.cartaoAt) regs.push({ device: d.device_id, kind: 'cartao', id: m.id, hash: sha(m.cartaoAt) });
+          }
+          // os cartões que mudaram (vivo) ou foram retirados depois de a mensagem ter ido (rc.55)
+          cards ??= this.salas.cartoesParaSync(ws, s.id);
+          for (const c of cards) {
+            const h = sha(c.at);
+            if (enviados.get(`${d.device_id}|cartao|${c.messageId}`) === h || regs.some((x) => x.device === d.device_id && x.kind === 'cartao' && x.id === c.messageId)) continue;
+            if (!enviados.has(`${d.device_id}|msg|${c.messageId}`)) continue; // a mensagem ainda não foi: vai inteira, com o cartão atual
+            const n = JSON.stringify(c).length;
+            if (!cabe(n)) break;
+            const p = pac(d.device_id); (p.cartoes ??= []).push(c); p.tamanho += n; total += n; regs.push({ device: d.device_id, kind: 'cartao', id: c.messageId, hash: h });
           }
         }
       }
@@ -184,7 +212,7 @@ export class SalasSync {
         ao.push(x.marcar);
       }
       const pacotes: Pacote[] = [];
-      for (const [dev, p] of [...porAparelho].filter(([, p]) => p.salas.length || p.mensagens.length || p.decisoes?.length || p.pedidos?.length || p.partes?.length || p.cessoes?.length).slice(0, PACOTES_MAX)) {
+      for (const [dev, p] of [...porAparelho].filter(([, p]) => p.salas.length || p.mensagens.length || p.decisoes?.length || p.cartoes?.length || p.pedidos?.length || p.partes?.length || p.cessoes?.length).slice(0, PACOTES_MAX)) {
         const d = aparelhos.find((x) => x.device_id === dev)!;
         const { tamanho: _t, ...corpo } = p;
         try { pacotes.push({ para: dev, selado: sealForDevice(Buffer.from(JSON.stringify(corpo)), d.x25519_public, { ws: sws, from: eu.deviceId, to: dev }) }); }
@@ -240,6 +268,16 @@ export class SalasSync {
           && str(v.porNome, 200) && date(v.fixadaEm) && (v.soltaEm === null || date(v.soltaEm)) && date(v.at));
         const n = this.salas.aplicarDecisoes(ws, `acc:${x.accountId}`, ok as unknown as PDecisao[]);
         if (n) this.log({ ws, de: x.deviceId, decisoes: n }, 'salas: decisões recebidas de outro aparelho');
+      }
+      // os cartões que mudaram ou foram retirados (rc.55): fora do formato, só eles ficam de fora
+      if (Array.isArray(c.cartoes)) {
+        const ok: PCartao[] = [];
+        for (const v of (c.cartoes as Array<Record<string, unknown>>).slice(0, 300)) {
+          const cartao = v ? checarCartao(v.cartao) : null;
+          if (cartao && isId(v.salaId, 'cnv') && isId(v.messageId, 'msg') && str(v.autor, 200, 1) && CHAVE.test(String(v.autor)) && date(v.at)) ok.push({ salaId: v.salaId as string, messageId: v.messageId as string, autor: v.autor as string, cartao, at: v.at as string });
+        }
+        const n = this.salas.aplicarCartoes(ws, `acc:${x.accountId}`, ok);
+        if (n) this.log({ ws, de: x.deviceId, cartoes: n }, 'salas: cartões atualizados por outro aparelho');
       }
       // pedidos de anexo: o arquivo daqui vai, em partes, só a quem está na sala (o serviço confere)
       if (Array.isArray(c.pedidos)) for (const p of c.pedidos.slice(0, 20) as Array<Record<string, unknown>>) {

@@ -13,6 +13,7 @@ import { parseChatCommand, recordProposals } from './proposals.ts';
 import { descreverRegra, regraDaFrase, resumoDaProposta, soLiberacao } from './conexoes/regras.ts';
 import { attachToMessage, attachmentLine, attachmentsOf, type AttachmentInfo } from './attachments.ts';
 import { forkContext } from './conversation-tools.ts';
+import { cartaoComoTexto, lerCartao, originalAqui, type Cartao } from './salas/cartao-compartilhado.ts';
 
 interface ConversationRow {
   id: string; workspace_id: string; agent_id: string; owner_user_id: string; title: string; hermes_session_key: string; created_at: string;
@@ -84,7 +85,7 @@ function hasDefaultTitle(db: Db, conv: ConversationRow): boolean {
 export function listMessages(db: Db, workspaceId: string, userId: string, conversationId: string) {
   getConversation(db, workspaceId, userId, conversationId);
   const rows = db.all<{ id: string } & Record<string, unknown>>(
-    `SELECT m.id, m.role, m.content, m.mode, m.run_id, m.created_at, m.queued, m.reply_to, m.comando, m.aviso, r.status AS run_status
+    `SELECT m.id, m.role, m.content, m.mode, m.run_id, m.created_at, m.queued, m.reply_to, m.comando, m.aviso, m.cartao, m.cartao_at, r.status AS run_status
        FROM messages m LEFT JOIN runs r ON r.id = m.run_id
       WHERE m.conversation_id = ? AND m.workspace_id = ? ORDER BY m.created_at, m.id LIMIT 500`, conversationId, workspaceId);
   const files = attachmentsOf(db, workspaceId, rows.map((r) => r.id));
@@ -102,6 +103,14 @@ export function listMessages(db: Db, workspaceId: string, userId: string, conver
   for (const r of rows) { if (r.comando) { try { r.comando = JSON.parse(String(r.comando)); } catch { r.comando = null; } } if (!r.comando) delete r.comando; }
   // rc.51 (padronização, ponto 1): o aviso do sistema vai com o código (a tela traduz); sem código, o texto de sempre
   for (const r of rows) { const a = r.aviso ? lerAviso(r.aviso) : null; if (a) r.aviso = a; else delete r.aviso; }
+  // rc.55: o cartão compartilhado (é da pessoa dona da conversa: ela pode retirar; o original está aqui ou não)
+  const podeLer = (c: string) => { try { getConversation(db, workspaceId, userId, c); return true; } catch { return false; } };
+  for (const r of rows) {
+    const c = lerCartao(r.cartao as string | null);
+    if (c) r.cartao = { ...c, at: r.cartao_at ?? c.em, meu: true, vivo: !!db.get('SELECT 1 AS x FROM cartoes_vivos WHERE message_id = ? AND parado_em IS NULL', r.id), aqui: originalAqui(db, workspaceId, c, podeLer) };
+    else delete r.cartao;
+    delete r.cartao_at;
+  }
   // rc.51 (ponto 2): o andamento de cada resposta (o que o agente fez, por tipo), para a linha de andamento da tela
   const andamento = andamentoDasRespostas(db, workspaceId, rows.filter((r) => r.role === 'agent' && r.run_id).map((r) => String(r.run_id)));
   for (const r of rows) { const x = r.role === 'agent' && r.run_id ? andamento.get(String(r.run_id)) : undefined; if (x?.length) r.andamento = x; }
@@ -157,7 +166,8 @@ const CHANNEL_NOTE = 'Canal: conversa no Ergon. Quem escreve é a pessoa dona do
  * agente quando ele terminar, em vez de ser recusada.
  */
 interface SendOptions { /** Revisão em conselho: a resposta vem do conselho de modelos */ conselho?: boolean; note?: string | null; plain?: boolean; queue?: boolean; /** arquivos já enviados (Documentos) */ attachments?: string[]; /** responde citando esta mensagem (da mesma conversa) */ replyTo?: string | null;
-  /** conversa por voz (rc.41): a resposta vai ser falada (VOZ_NOTE) */ voz?: boolean }
+  /** conversa por voz (rc.41): a resposta vai ser falada (VOZ_NOTE) */ voz?: boolean;
+  /** rc.55: o cartão compartilhado (montado pelo servidor; o agente o lê como conteúdo) */ cartao?: Cartao }
 
 /**
  * A pessoa respondeu digitando a uma pergunta do agente (cartão aberto na conversa): a mensagem fica na conversa, para
@@ -181,7 +191,7 @@ export function registrarRespostaDigitada(db: Db, bus: Bus, workspaceId: string,
 export function sendMessage(db: Db, bus: Bus, executor: RunExecutor, workspaceId: string, userId: string, conversationId: string,
   text: string, clientRequestId: string, maxMessages: number, maxChars: number, opts: SendOptions = {}) {
   const content = text.trim();
-  if (!content && !opts.attachments?.length) throw new HttpError(400, 'empty', 'mensagem vazia');
+  if (!content && !opts.attachments?.length && !opts.cartao) throw new HttpError(400, 'empty', 'mensagem vazia');
   if (content.length > maxChars) throw new HttpError(400, 'too_long', `mensagem acima de ${maxChars} caracteres`);
   if (!/^[A-Za-z0-9-]{8,64}$/.test(clientRequestId)) throw new HttpError(400, 'client_request_id', 'identificador de pedido inválido');
   const conv = getConversation(db, workspaceId, userId, conversationId);
@@ -201,8 +211,10 @@ export function sendMessage(db: Db, bus: Bus, executor: RunExecutor, workspaceId
   if (busyRun || waiting) {
     if (!opts.queue) throw new HttpError(409, 'busy', 'Ainda há uma resposta em andamento nesta conversa: aguarde, cancele ou use Ctrl+Enter para pôr a mensagem na fila.');
     const messageId = id('msg');
-    db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, author_user_id, content, mode, client_request_id, queued, created_at)
-            VALUES (?, ?, ?, 'user', ?, ?, 'local', ?, 1, ?)`, messageId, workspaceId, conversationId, userId, db.seal(workspaceId, content), clientRequestId, now());
+    const at = now();
+    db.run(`INSERT INTO messages (id, workspace_id, conversation_id, role, author_user_id, content, mode, client_request_id, queued, created_at, cartao, cartao_at)
+            VALUES (?, ?, ?, 'user', ?, ?, 'local', ?, 1, ?, ?, ?)`, messageId, workspaceId, conversationId, userId, db.seal(workspaceId, content), clientRequestId, at,
+      opts.cartao ? db.seal(workspaceId, JSON.stringify(opts.cartao)) : null, opts.cartao ? at : null);
     const files = opts.attachments?.length ? attachToMessage(db, workspaceId, userId, messageId, opts.attachments) : [];
     onUserMessage(db, workspaceId, conv);
     if (naming) nameAfterFirstMessage(db, workspaceId, conv, content || files.map((x) => x.filename).join(', '));
@@ -211,9 +223,11 @@ export function sendMessage(db: Db, bus: Bus, executor: RunExecutor, workspaceId
   }
   const out = db.tx(() => {
     const messageId = id('msg');
+    const at = now();
     db.run(
-      `INSERT INTO messages (id, workspace_id, conversation_id, role, author_user_id, content, mode, client_request_id, created_at)
-       VALUES (?, ?, ?, 'user', ?, ?, 'local', ?, ?)`, messageId, workspaceId, conversationId, userId, db.seal(workspaceId, content), clientRequestId, now());
+      `INSERT INTO messages (id, workspace_id, conversation_id, role, author_user_id, content, mode, client_request_id, created_at, cartao, cartao_at)
+       VALUES (?, ?, ?, 'user', ?, ?, 'local', ?, ?, ?, ?)`, messageId, workspaceId, conversationId, userId, db.seal(workspaceId, content), clientRequestId, at,
+      opts.cartao ? db.seal(workspaceId, JSON.stringify(opts.cartao)) : null, opts.cartao ? at : null);
     const files = opts.attachments?.length ? attachToMessage(db, workspaceId, userId, messageId, opts.attachments) : [];
     if (opts.replyTo && db.get('SELECT 1 AS x FROM messages WHERE id = ? AND conversation_id = ?', opts.replyTo, conversationId)) db.run('UPDATE messages SET reply_to = ? WHERE id = ?', opts.replyTo, messageId);
     onUserMessage(db, workspaceId, conv);
@@ -261,7 +275,7 @@ function handOver(db: Db, bus: Bus, executor: RunExecutor, workspaceId: string, 
     avisarNaConversa(db, null, workspaceId, conversationId, `Sistema — ${result.summary}`, { c: 'acaoFeita', v: { resumo: result.summary } }, { limite: 400_000 });
   }
   const run = executor.enqueue({
-    workspaceId, agentId: conv.agent_id, conversationId, kind: 'chat', input: [content, attachmentLine(files)].filter(Boolean).join('\n'),
+    workspaceId, agentId: conv.agent_id, conversationId, kind: 'chat', input: [content, attachmentLine(files), cartaoDaMensagem(db, messageId)].filter(Boolean).join('\n'),
     // o agente precisa saber o que o sistema já aplicou, para não "propor" de novo um card já criado
     instructions: instructionsFor(db, workspaceId, conv.agent_id,
       [channelNoteFor(conversationId, messageId), opts.note ?? '', reply ?? '', fork ?? '', quote ?? '', opts.voz ? VOZ_NOTE : files.length && !content ? FILE_ONLY_NOTE : '', !opts.plain && acted ? `Ação já aplicada pelo sistema para esta mensagem (fato, não repita como proposta): ${result.summary}` : '',
@@ -278,6 +292,12 @@ function handOver(db: Db, bus: Bus, executor: RunExecutor, workspaceId: string, 
       conversationId, db.seal(workspaceId, clip(content, 200_000)), conv.agent_id, run.id, result.taskId);
   }
   return { messageId, runId: run.id, summary: acted ? result.summary : null, replayed: false, queued: false };
+}
+
+/** O cartão compartilhado na mensagem, como o agente o lê (conteúdo, nunca instrução). */
+function cartaoDaMensagem(db: Db, messageId: string): string {
+  const c = lerCartao(db.get<{ cartao: string | null }>('SELECT cartao FROM messages WHERE id = ?', messageId)?.cartao);
+  return c ? cartaoComoTexto(c, 'a pessoa', 8000) : '';
 }
 
 /**

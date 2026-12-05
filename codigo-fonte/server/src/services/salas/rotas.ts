@@ -37,8 +37,8 @@ export function registerSalasRoutes(app: FastifyInstance, d: Deps): void {
   // governança (quem administra o workspace): cessão de conexões nas salas e quem cria salas
   app.get('/api/salas/governanca', async (req) => { const a = auth(req); return salas.governanca(a.workspaceId); });
   app.put('/api/salas/governanca', {
-    schema: { body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { cessao: { type: 'boolean' }, criar: { enum: ['admins', 'todos'] } } } },
-  }, async (req) => { const a = auth(req); return salas.setGovernanca(a.workspaceId, a.userId, req.body as { cessao?: boolean; criar?: 'admins' | 'todos' }); });
+    schema: { body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { cessao: { type: 'boolean' }, criar: { enum: ['admins', 'todos'] }, particular: { type: 'boolean' } } } },
+  }, async (req) => { const a = auth(req); return salas.setGovernanca(a.workspaceId, a.userId, req.body as { cessao?: boolean; criar?: 'admins' | 'todos'; particular?: boolean }); });
 
   // avisos (menção e pedido de cessão) e as cessões que a pessoa deu
   app.get('/api/salas/avisos', async (req) => { const a = auth(req); return salas.avisos(a.workspaceId, a.userId); });

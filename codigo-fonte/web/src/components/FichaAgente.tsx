@@ -14,6 +14,7 @@ import { modelName } from './AgentProfile.tsx';
 import { ErroCartao } from './ErroCartao.tsx';
 import { Estado } from './Estado.tsx';
 import { Icon } from './Icon.tsx';
+import { BotaoCompartilhar } from './Compartilhar.tsx';
 
 /** Uma linha da ficha: o rótulo com o ícone do catálogo e o valor. */
 function Linha({ icone, rotulo, children }: { icone: string; rotulo: string; children: ReactNode }) {
@@ -163,6 +164,7 @@ export function FichaAgente({ agentId, lite, cabecalho, acoes, onMemoria, onClos
             <strong>{cab.name}</strong>
             <span className="ficha-agente__estado">{desligado ? <Estado e="desligado" /> : run ? <Estado e={run} /> : null}</span>
           </div>
+          <BotaoCompartilhar alvo={{ tipo: 'agente', ref: agentId }} />
           {onClose && <button className="icon-btn" onClick={onClose} aria-label={t('agente.ficha.fechar')} title={t('agente.ficha.fechar')}><Icon name="x" /></button>}
         </header>
       )}

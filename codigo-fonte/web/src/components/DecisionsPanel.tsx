@@ -12,6 +12,8 @@ import { agruparPorTrabalho, avisosDaCentral, filtroValido, tiposPresentes, type
 import { useT } from '../i18n/index.ts';
 import { Loading } from '../brand/Brand.tsx';
 import { Icon } from './Icon.tsx';
+import { BotaoCompartilhar } from './Compartilhar.tsx';
+import { PEDIDOS_QUE_NAO_SAEM } from '../lib/compartilhar-tela.ts';
 import { TextoLongo } from './TextoLongo.tsx';
 import { CartaoModelo } from './CartaoModelo.tsx';
 import { EscolhaLiberar, extraDeLiberar, TextoDaAprovacao, type Liberar } from './CartaoAprovacao.tsx';
@@ -167,6 +169,7 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
       <div className={FILEIRA}>
         <button className={ACAO.principal} aria-busy={vai(p.id, 'apply')} onClick={() => void proposal(p.id, 'apply')}>{vai(p.id, 'apply') ? t('servidor.decisoes.aplicando') : p.kind === 'routine' ? t('servidor.decisoes.ativar') : t('servidor.decisoes.aprovar')}</button>
         <button className={ACAO.secundario} aria-busy={vai(p.id, 'reject')} onClick={() => void proposal(p.id, 'reject')}>{vai(p.id, 'reject') ? t('servidor.decisoes.recusando') : t('servidor.decisoes.recusar')}</button>
+        {p.conversation_id && <BotaoCompartilhar alvo={{ tipo: 'aprovacao', ref: p.id }} discutir className={ACAO.leve} />}
         {conv(p) && <button className={`${ACAO.leve} card-acts__fim`} onClick={conv(p)}>{t('servidor.decisoes.conversarSobre')}</button>}
       </div>
     </article>
@@ -189,6 +192,7 @@ export function DecisionsPanel({ onClose, inline, sob }: { onClose?: () => void;
             <button className={ACAO.principal} aria-busy={vai(p.id, 'apply')} onClick={() => void proposal(p.id, 'apply', p.kind === 'aprovacao' && p.liberavel ? extraDeLiberar(liberarDe[p.id]) : {})}>{vai(p.id, 'apply') ? (p.kind === 'aprovacao' ? t('servidor.decisoes.aprovando') : t('servidor.decisoes.enviando')) : p.kind === 'aprovacao' ? t('servidor.decisoes.aprovar') : t('servidor.decisoes.confirmar')}</button>
             {p.kind === 'aprovacao' && p.liberavel && <EscolhaLiberar valor={liberarDe[p.id] ?? 'uma'} onChange={(v) => setLiberarDe((x) => ({ ...x, [p.id]: v }))} />}
             <button className={ACAO.secundario} aria-busy={vai(p.id, 'reject')} onClick={() => void proposal(p.id, 'reject')}>{vai(p.id, 'reject') ? t('servidor.decisoes.recusando') : t('servidor.decisoes.recusar')}</button>
+            {p.conversation_id && !PEDIDOS_QUE_NAO_SAEM.includes(p.kind) && <BotaoCompartilhar alvo={{ tipo: 'aprovacao', ref: p.id }} discutir className={ACAO.leve} />}
           </>}
       </div>} />
   ) : (

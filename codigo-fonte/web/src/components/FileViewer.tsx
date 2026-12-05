@@ -5,6 +5,7 @@ import { useSurface } from '../lib/surface.ts';
 import { size } from '../lib/files.ts';
 import { previaDe } from '../lib/tarefa-tela.ts';
 import { Icon } from './Icon.tsx';
+import { BotaoCompartilhar } from './Compartilhar.tsx';
 import { Documento } from './Documento.tsx';
 import { useT } from '../i18n/index.ts';
 
@@ -56,6 +57,7 @@ function Visualizador({ file, onClose }: { file: { id: string; filename: string;
         <header className="dlg__head">
           <h3 id={`fview-${file.id}`} className="fview__name" title={file.filename}>{file.filename}</h3>
           <div className="row">
+            {file.id.startsWith('art_') && <BotaoCompartilhar alvo={{ tipo: 'documento', ref: file.id }} />}
             <a className="btn btn--sm" href={url} download={file.filename}><Icon name="download" size={13} /> {t('geral.arquivo.baixar', { tamanho: size(file.size) })}</a>
             <button className="icon-btn" onClick={onClose} aria-label={t('geral.comum.fechar')} title={t('geral.comum.fechar')}><Icon name="x" /></button>
           </div>

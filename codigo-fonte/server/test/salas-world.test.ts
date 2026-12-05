@@ -327,3 +327,65 @@ test('tirada da sala, a Ana deixa de receber e não lê mais; as cessões dela n
   assert.ok(!pcAna.db.get("SELECT 1 AS x FROM messages WHERE conversation_id = ? AND content LIKE '%não vê%'", sala), 'a mensagem depois da saída não chegou');
   assert.ok(!pcAna.db.get('SELECT 1 AS x FROM salas_cessoes WHERE conversation_id = ? AND revogada_em IS NULL', sala));
 });
+
+test('conversa particular entre computadores: uma por dupla, chega só à Ana; cartão vai junto, muda (vivo) e sai quando retirado (rc.55)', async () => {
+  const chaveAna = `acc:${acc('ana@exemplo.test')}`; const chaveRog = `acc:${acc('rogerio@exemplo.test')}`;
+  const r = await req(pcRog, 'POST', '/api/salas/particulares', rog, { chave: chaveAna });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const dm = r.json.id as string;
+  assert.equal((await req(pcRog, 'POST', '/api/salas/particulares', rog, { chave: chaveAna })).json.id, dm, 'a mesma conversa de novo');
+  // não é sala: não aparece na lista de salas, não aceita agente nem tópico
+  assert.ok(!(await req(pcRog, 'GET', '/api/salas', rog)).json.salas.some((x: { id: string }) => x.id === dm));
+  const mb = await req(pcRog, 'POST', `/api/salas/${dm}/membros`, rog, { tipo: 'agente', chave: AGENTE }); assert.equal(mb.status, 409, JSON.stringify(mb.json));
+  const tp = await req(pcRog, 'POST', `/api/salas/${dm}/topicos`, rog, { visibilidade: 'compartilhado', nome: 'x' });
+  assert.equal(tp.status, 409, JSON.stringify(tp.json));
+  // uma tarefa do Rogério vai como cartão na conversa particular
+  const t = (await req(pcRog, 'POST', '/api/tasks', rog, { title: 'Renovar o contrato do galpão', description: 'Vence em 15/12.' })).json as { id: string };
+  const c = await req(pcRog, 'POST', '/api/compartilhar', rog, { alvo: { tipo: 'tarefa', ref: t.id }, destino: { tipo: 'particular', chave: chaveAna }, comentario: 'Consegue ver isso?', clientRequestId: crid() });
+  assert.equal(c.status, 201, JSON.stringify(c.json));
+  assert.equal(c.json.conversa, dm);
+  await push(pcRog, rog); await pull(pcAna, ana); await pull(pcCaio, caio);
+  const lAna = (await req(pcAna, 'GET', '/api/salas/particulares', ana)).json.particulares as Array<{ id: string; com: { chave: string; nome: string }; naoLidas: number; ultima: { cartao?: { tipo: string } } }>;
+  assert.equal(lAna.length, 1);
+  assert.equal(lAna[0].id, dm);
+  assert.equal(lAna[0].com.chave, chaveRog);
+  assert.equal(lAna[0].ultima.cartao?.tipo, 'tarefa');
+  const naAna = (await req(pcAna, 'GET', `/api/salas/${dm}/mensagens`, ana)).json.mensagens as Array<{ id: string; cartao?: { titulo: string; corpo: string; aqui: boolean; meu: boolean; retirado?: boolean } }>;
+  const card = naAna.find((m) => m.cartao)!;
+  assert.equal(card.cartao!.titulo, 'Renovar o contrato do galpão');
+  assert.equal(card.cartao!.corpo, 'Vence em 15/12.', 'a Ana lê o conteúdo sem ter a tarefa');
+  assert.equal(card.cartao!.meu, false);
+  assert.equal((await req(pcAna, 'DELETE', `/api/compartilhar/${card.id}`, ana)).status, 404, 'só quem compartilhou retira');
+  assert.equal((await req(pcCaio, 'GET', '/api/salas/particulares', caio)).json.particulares.length, 0, 'o Caio não recebe');
+  assert.equal(pcCaio.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?', dm)!.n, 0);
+  // a Ana responde; a mesma conversa nos dois computadores (o id é o da dupla)
+  assert.equal((await req(pcAna, 'POST', '/api/salas/particulares', ana, { chave: chaveRog })).json.id, dm);
+  assert.equal((await req(pcAna, 'POST', `/api/salas/${dm}/mensagens`, ana, { texto: 'Vi, vou cuidar.', clientRequestId: crid() })).status, 201);
+  await push(pcAna, ana); await pull(pcRog, rog);
+  assert.ok(((await req(pcRog, 'GET', `/api/salas/${dm}/mensagens`, rog)).json.mensagens as Array<{ content: string }>).some((m) => m.content === 'Vi, vou cuidar.'));
+  // vivo: o Rogério muda a tarefa; o cartão novo chega à Ana
+  assert.equal((await req(pcRog, 'PATCH', `/api/tasks/${t.id}`, rog, { title: 'Renovar o contrato do galpão (urgente)' })).status, 200);
+  pcRog.db.run('UPDATE cartoes_vivos SET conferido_em = NULL');
+  assert.equal(pcRog.compartilhar.conferir(), 1);
+  await push(pcRog, rog); await pull(pcAna, ana);
+  const vivo = ((await req(pcAna, 'GET', `/api/salas/${dm}/mensagens`, ana)).json.mensagens as typeof naAna).find((m) => m.id === card.id)!;
+  assert.equal(vivo.cartao!.titulo, 'Renovar o contrato do galpão (urgente)');
+  // retirado: some do computador da Ana
+  assert.equal((await req(pcRog, 'DELETE', `/api/compartilhar/${card.id}`, rog)).status, 200);
+  await push(pcRog, rog); await pull(pcAna, ana);
+  const ret = ((await req(pcAna, 'GET', `/api/salas/${dm}/mensagens`, ana)).json.mensagens as typeof naAna).find((m) => m.id === card.id)!;
+  assert.equal(ret.cartao!.retirado, true);
+  assert.ok(!pcAna.db.get<{ cartao: string }>('SELECT cartao FROM messages WHERE id = ?', card.id)!.cartao.includes('galpão'));
+  // ninguém muda o cartão de outra pessoa pela sincronia
+  assert.equal(pcAna.salas.aplicarCartoes(ana.workspaceId, `acc:${acc('caio@exemplo.test')}`, [{ salaId: dm, messageId: card.id, autor: `acc:${acc('caio@exemplo.test')}`, cartao: { v: 1, tipo: 'tarefa', ref: t.id, titulo: 'forjado', campos: [], em: new Date(Date.now() + 60_000).toISOString() }, at: new Date(Date.now() + 60_000).toISOString() }]), 0);
+  // uma "particular" forjada com outro id (ou outras pessoas) não entra
+  const n = pcAna.salas.aplicarDoSync(ana.workspaceId, chaveRog, { salas: [{ id: 'cnv_0123456789abcdef0123456789abcdef', nome: 'x', arquivada: false, at: new Date().toISOString(), criadaEm: new Date().toISOString(), particular: true,
+    membros: [{ tipo: 'pessoa', chave: chaveRog, nome: 'R', admin: true }, { tipo: 'pessoa', chave: chaveAna, nome: 'A', admin: true }] }] });
+  assert.equal(n.salas, 0);
+  // a gestão desliga as particulares: ninguém abre uma nova
+  assert.equal((await req(pcRog, 'PUT', '/api/salas/governanca', rog, { particular: false })).status, 200);
+  assert.equal((await req(pcRog, 'POST', '/api/salas/particulares', rog, { chave: `acc:${acc('caio@exemplo.test')}` })).status, 403);
+  await push(pcRog, rog); await pull(pcAna, ana);
+  assert.equal((await req(pcAna, 'GET', '/api/salas/particulares', ana)).json.ligada, false, 'a governança chega aos outros');
+  assert.equal((await req(pcRog, 'PUT', '/api/salas/governanca', rog, { particular: true })).status, 200);
+});

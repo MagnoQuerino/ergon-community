@@ -99,5 +99,14 @@ export function chamadaDoAgente(saida: string | null | undefined): { agente: str
   const m = CHAMAR.exec(saida ?? '');
   return m ? { agente: m[1].trim(), pedido: (m[2] ?? '').trim() } : null;
 }
+/**
+ * O ajuste de rotina que o agente propõe na sala (rc.55), com a rotina de um cartão compartilhado ali:
+ * [[ajuste rotina="rtn_..." texto="..."]]. Só a proposta: quem aplica é o dono da rotina, no aparelho dele.
+ */
+const AJUSTE = /\[\[ajuste\s+rotina="(rtn_[A-Za-z0-9]{8,64})"\s+texto="([^"\]]{1,4000})"\s*\]\]/;
+export function ajusteDoAgente(saida: string | null | undefined): { rotina: string; texto: string } | null {
+  const m = AJUSTE.exec(saida ?? '');
+  return m ? { rotina: m[1], texto: m[2].trim() } : null;
+}
 /** A resposta sem as linhas de controle das salas. */
-export const semControle = (s: string): string => s.replace(/\[\[chamar\s+[^\]]*\]\]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+export const semControle = (s: string): string => s.replace(/\[\[(?:chamar|ajuste)\s+[^\]]*\]\]/g, '').replace(/\n{3,}/g, '\n\n').trim();
