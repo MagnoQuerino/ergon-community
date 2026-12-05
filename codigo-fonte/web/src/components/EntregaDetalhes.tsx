@@ -8,6 +8,7 @@ import { api, errMsg } from '../lib/api.ts';
 import { useSurface } from '../lib/surface.ts';
 import { useT } from '../i18n/index.ts';
 import { Icon } from './Icon.tsx';
+import { BotaoCompartilhar } from './Compartilhar.tsx';
 import { Markdown } from './Markdown.tsx';
 import { ACAO, FILEIRA } from '../lib/cartoes-acoes.ts';
 
@@ -150,6 +151,7 @@ export function EntregaDetalhes({ taskId, modelo, pode, onClose, onChanged }: { 
           <span className="row">
             {feito && <span className={`badge badge--${SELO[feito].tom} ent-feito`} role="status"><Icon name={SELO[feito].icone} size={13} /> {t(`tarefa.entrega.${feito}`)}</span>}
             {modelo.minimo && !feito && <span className="badge">{t('tarefa.entrega.automatico')}</span>}
+            <BotaoCompartilhar alvo={{ tipo: 'entrega', ref: taskId }} discutir />
             <button className="icon-btn" onClick={onClose} aria-label={t('tarefa.entrega.fechar')} title={t('tarefa.entrega.fechar')}><Icon name="x" /></button>
           </span>
         </header>

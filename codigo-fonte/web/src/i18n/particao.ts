@@ -30,6 +30,8 @@ export const PARTICAO: { readonly [A in NomeDaArea]: readonly string[] } = {
     'components/AvisoNaConversa.tsx', 'lib/avisos-conversa.ts', 'components/LinhaAndamento.tsx', 'lib/andamento.ts', 'components/ErroDaConversa.tsx', 'lib/salas-tela.ts',
     // rc.54: telas que já usavam a área e não estavam aqui
     'components/AudioDaMensagem.tsx', 'components/AvisoDevolvido.tsx', 'components/CartaoAprovacao.tsx', 'components/CartaoModelo.tsx', 'components/FluxoAprovacao.tsx', 'components/MaisDoCampo.tsx',
+    // rc.55: capilaridade
+    'components/Compartilhar.tsx', 'lib/compartilhar-tela.ts',
   ],
   // a Equipe e criar agentes
   equipe: [

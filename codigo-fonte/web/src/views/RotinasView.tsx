@@ -8,6 +8,7 @@ import type { TeamAgent } from '../lib/teamData.ts';
 import { Loading, PhraseLoader } from '../brand/Brand.tsx';
 import { ChatPanel } from '../components/ChatPanel.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { BotaoCompartilhar } from '../components/Compartilhar.tsx';
 import { useHashParam } from '../lib/route.ts';
 import { alternarConta, contaMarcada, gruposDaRotina, nomeNaTela } from '../lib/contas.ts';
 import { pushRecent } from '../lib/recents.ts';
@@ -402,6 +403,7 @@ export function RoutineCard({ r, coord, onOpenAgent, onSetup, onEdit, reload }: 
         {r.status !== 'setup' && <button className="btn btn--sm" disabled={busy} onClick={() => act(() => api.patch(`/api/routines/${r.id}`, { status: r.status === 'active' ? 'paused' : 'active', tz: TZ }))}>{r.status === 'active' ? t('rotinas.cartao.pausar') : t('rotinas.cartao.retomar')}</button>}
         {nuvem.item && <button className="btn btn--sm" disabled={nuvem.item.disabled} title={nuvem.item.motivo} onClick={nuvem.item.onClick}><Icon name={nuvem.item.icon} size={13} /> {nuvem.item.label}</button>}
         <button className="btn btn--sm" onClick={onEdit}><Icon name="edit" size={13} /> {t('rotinas.cartao.editar')}</button>
+        {!r.remote && r.status !== 'setup' && <BotaoCompartilhar alvo={{ tipo: 'rotina', ref: r.id }} discutir className="btn btn--sm" />}
         {r.conversationId && r.agentId && <button className="btn btn--sm" onClick={() => onOpenAgent(r.agentId!, 'conversa', null, r.conversationId)}><Icon name="chat" size={13} /> {t('rotinas.cartao.conversa')}</button>}
         {coord && <button className="btn btn--sm btn--ghost" onClick={() => (r.hasSetup ? onSetup() : onOpenAgent(coord.id, 'conversa', t('rotinas.rascunho.ajustar', { nome: r.name })))}>{t('rotinas.cartao.ajustarCom', { nome: coord.name })}</button>}
         <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => act(() => api.post(`/api/routines/${r.id}/duplicate`))}>{t('rotinas.cartao.duplicar')}</button>
@@ -724,6 +726,7 @@ function RunDetail({ id, onOpenAgent, agentId }: { id: string; onOpenAgent: Open
         {x.deliverables.map((dl) => dl.type === 'arquivo'
           ? <a key={dl.id} className="btn btn--sm" href={`/api/artifacts/${dl.id}/download`}><Icon name="folder" size={13} /> {dl.name}</a>
           : agentId ? <button key={dl.id} className="btn btn--sm" onClick={() => onOpenAgent(agentId, 'conversa', null, dl.id)}><Icon name="chat" size={13} /> {t('rotinas.detalhe.abrirConversa')}</button> : null)}
+        <BotaoCompartilhar alvo={{ tipo: 'execucao', ref: x.id ?? id }} discutir className="btn btn--sm" />
       </div>
       {x.checks && (
         <div className="rt-checks">

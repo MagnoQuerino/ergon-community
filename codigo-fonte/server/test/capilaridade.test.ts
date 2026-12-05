@@ -131,6 +131,13 @@ test('fora da lista não sai; quem não lê o original não compartilha (nem de 
   assert.equal((await req(h, 'POST', '/api/compartilhar/previa', outra, { alvo: { tipo: 'mensagens', ref: sala, conversa: sala, ids: [m.id] } })).status, 404);
   const sua = (await req(h, 'POST', '/api/tasks', outra, { title: 'Tarefa da Bia' })).json.id as string;
   assert.equal((await req(h, 'POST', '/api/compartilhar', outra, { alvo: { tipo: 'tarefa', ref: sua }, destino: { tipo: 'sala', id: sala }, clientRequestId: crid() })).status, 404);
+  // pedido que toca segredo ou conexão não vira cartão, mesmo para quem lê a conversa
+  const conv = h.db.get<{ id: string }>('SELECT id FROM conversations WHERE workspace_id = ? AND sala = 0 LIMIT 1', s.workspaceId)!;
+  for (const kind of ['segredo', 'conexao']) {
+    const id = `prp_${kind}0123456789abcdef`;
+    h.db.run("INSERT INTO agent_proposals (id, workspace_id, conversation_id, kind, payload, summary, status, created_at) VALUES (?, ?, ?, ?, '{}', 'x', 'proposed', ?)", id, s.workspaceId, conv.id, kind, new Date().toISOString());
+    assert.equal((await req(h, 'POST', '/api/compartilhar/previa', s, { alvo: { tipo: 'aprovacao', ref: id } })).status, 403, kind);
+  }
 });
 
 test('rotina na sala: o agente propõe o ajuste; só o dono aplica, uma vez; rotina não compartilhada não vale', async () => {

@@ -1,5 +1,6 @@
 import { limparCaminhos } from '../../../shared/caminhos.ts';
 import type { TeamAgent } from './teamData.ts';
+import type { CartaoTela } from './compartilhar-tela.ts';
 import { t, type Chave, type Idioma } from '../i18n/index.ts';
 
 interface Floor { id: string; building_id: string; level: number; name: string; slots: number; active: number; origin: 'base' | 'simulated' | 'entitlement' }
@@ -246,7 +247,8 @@ export interface Message { id: string; role: 'user' | 'agent' | 'system'; conten
   /** entrega de cards: os cards dela (estado e rodada), para Revisar ali mesmo */ cards?: Array<{ id: string; number: number; title: string; completed: number; work_state: string | null; review_round: number }>;
   /** marcada por você */ marked?: number;
   /** rc.50 (itens 4 e 7): a marca do comando que gerou esta mensagem (quem executou, a rodada, o veredito) */
-  comando?: MarcaComando }
+  comando?: MarcaComando;
+  /** rc.55: o conteúdo compartilhado nesta mensagem (o cartão) */ cartao?: CartaoTela }
 export interface MarcaComando { cmd: string; tipo: 'meta' | 'repetir' | 'checagem' | 'revisao'; rodada?: number; total?: number; quem?: string; veredito?: 'aprovado' | 'ajustar' | 'refazer' | null; falhou?: boolean }
 /** purpose: conversa aberta por uma rotina ("routine:<id>", "routine-recommend"); null = conversa comum com o agente */
 export interface Conversation { id: string; agent_id: string; title: string; created_at: string; last_at: string | null; purpose?: string | null; read_at?: string | null; archived_at?: string | null; pinned_at?: string | null }

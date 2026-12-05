@@ -11,7 +11,7 @@ import { useAgentList, type TeamAgent } from '../lib/teamData.ts';
 import type { AgentLite, RecentConversation } from '../lib/types.ts';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { ChatPanel } from './ChatPanel.tsx';
-import { SalaPanel, SalasSecao } from './Salas.tsx';
+import { ParticularesSecao, SalaPanel, SalasSecao } from './Salas.tsx';
 import { Icon } from './Icon.tsx';
 import { ErroDaConversa } from './ErroDaConversa.tsx';
 import { VirtualGrid } from './VirtualGrid.tsx';
@@ -285,6 +285,7 @@ export function ConversationsDialog({ coordinator, scope, initial, onClose, onOp
           ) : (
             <>
               <SalasSecao atual={sala} onAbrir={(id) => { setSala(id); setFocoSala(null); setTopicoSala(null); setQ(''); }} />
+              <ParticularesSecao atual={sala} onAbrir={(id) => { setSala(id); setFocoSala(null); setTopicoSala(null); setQ(''); }} />
               {sections.map(({ s, items }) => (
                 <div key={s} className="convs__section">
                   <span className="convs__section-name">{t(SECTION_LABEL[s])}</span>

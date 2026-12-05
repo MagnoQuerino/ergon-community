@@ -14,6 +14,7 @@ import { DICA_NOME_PROVISORIO, motivoDaFalha } from '../lib/textos-tela.ts';
 import { gravarNome } from '../lib/titulo-card.ts';
 import { fmtDataHora, tn, useT } from '../i18n/index.ts';
 import { Loading } from '../brand/Brand.tsx';
+import { BotaoCompartilhar, EmDiscussao } from './Compartilhar.tsx';
 import { Icon } from './Icon.tsx';
 import { NavegadorAoVivo } from './NavegadorAoVivo.tsx';
 import { OrientarCampo } from './AjustesEquipe.tsx';
@@ -750,6 +751,7 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
               <span className="badge">{mode === 'mirror' ? (SOURCE_LABEL[source ?? ''] ?? t('tarefa.origem.mirror')) : origemDoCard}</span>
               {tk.de_fora && <span className="badge badge--warn" title={t('quadro.selo.deForaDica', { origem: tk.de_fora })}>{t('quadro.selo.deFora')}</span>}
               <span className="drawer__saved" role="status">{savedNow ? <><Icon name="check" size={12} /> {t('tarefa.salvo')}</> : ''}</span>
+              {mode !== 'mirror' && <BotaoCompartilhar alvo={{ tipo: 'tarefa', ref: tk.id }} discutir />}
               {fechar}
             </header>
             <label className="field tdet__titulo-campo">{t('tarefa.editavel.campoTitulo')}<input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => void saveText()} maxLength={200} /></label>
@@ -776,12 +778,14 @@ export function TaskDetail({ taskId, columns: askedColumns, mode: asked, source:
                 {/* a dica fica embaixo do título, na mesma coluna: ao lado, ela tomava a largura e o título virava uma letra por linha */}
                 {mode === 'team' && naming === null && tk.title_source === 'provisorio' && <p className="hint tdet__hint">{DICA_NOME_PROVISORIO}</p>}
               </div>
+              <BotaoCompartilhar alvo={{ tipo: 'tarefa', ref: tk.id }} discutir />
               {mode === 'team' && <MaisAcoes items={menu} />}
               {fechar}
             </header>
           </>
         )}
         {linhaDoEstado}
+        {mode !== 'mirror' && d.data && <EmDiscussao tipo="tarefa" id={d.data.task.id} />}
         {feedback}
         <div className="painel-detalhes__abas tdet__abas" role="tablist" aria-label={t('tarefa.abas.rotulo')}>
           {abas.map((a, i) => (

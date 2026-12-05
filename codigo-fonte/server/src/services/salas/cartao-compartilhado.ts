@@ -62,6 +62,8 @@ const parse = <T>(s: string | null | undefined, d: T): T => { try { return s ? J
 const campo = (k: string, v: string | number | null | undefined): CampoCartao | null => (v === null || v === undefined || v === '' ? null : { k, v: clip(String(v), 400) });
 const campos = (...l: Array<CampoCartao | null>): CampoCartao[] => l.filter((c): c is CampoCartao => !!c).slice(0, CAMPOS_MAX);
 const nao = (): never => { throw new HttpError(404, 'not_found', 'conteúdo não encontrado'); };
+/** Pedidos que tocam conexões, credenciais, chaves ou a gestão da segurança: nunca viram cartão. */
+export const PEDIDOS_QUE_NAO_SAEM: readonly string[] = ['segredo', 'conexao', 'gestao', 'permission', 'tools', 'canal_externo'];
 
 /** Monta o cartão do original. 404 quando não existe ou a pessoa não o vê (sem dizer qual). */
 export function montarCartao(c: Ctx, alvo: AlvoCartao): Cartao {
@@ -151,6 +153,7 @@ export function montarCartao(c: Ctx, alvo: AlvoCartao): Cartao {
       const p = db.get<{ conversation_id: string | null; kind: string; summary: string | null; status: string; created_at: string; payload: string | null }>(
         'SELECT conversation_id, kind, summary, status, created_at, payload FROM agent_proposals WHERE id = ? AND workspace_id = ?', alvo.ref, ws);
       if (!p || !p.conversation_id || !c.podeLerConversa(p.conversation_id)) return nao();
+      if (PEDIDOS_QUE_NAO_SAEM.includes(p.kind)) throw new HttpError(403, 'nao_compartilhavel', 'este pedido não se compartilha');
       const pl = parse<{ risco?: string; risk?: string; resumo?: string; reason?: string }>(p.payload, {});
       const agente = db.get<{ name: string }>('SELECT a.name FROM conversations c JOIN agents a ON a.id = c.agent_id WHERE c.id = ?', p.conversation_id)?.name ?? null;
       return { ...base, titulo: linha(p.summary ?? pl.resumo ?? p.kind, 200) || p.kind, estado: p.status,

@@ -15,6 +15,7 @@ import { ErgonMarca } from '../brand/Brand.tsx';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { useEscuro, varsDaCor } from '../lib/cores-agentes.ts';
 import { Icon } from './Icon.tsx';
+import { BotaoCompartilhar } from './Compartilhar.tsx';
 import { inl } from './Markdown.tsx';
 import { MudancaDaVersao, RevisarDocumento } from './RevisarDocumento.tsx';
 import { ErroCartao } from './ErroCartao.tsx';
@@ -124,6 +125,7 @@ export function Documento({ fonte, modo = 'dialogo', onClose, revisar = true, mo
   const carregando = artId && !doc.data;
   const barra = (
     <div className="doc__barra" role="toolbar" aria-label={titulo}>
+      {artId && <BotaoCompartilhar alvo={{ tipo: 'documento', ref: artId }} />}
       {artId && lista.data && (
         <label className="doc__modelo" title={t('documentos.doc.modelo')}>
           <Icon name="palette" size={14} />

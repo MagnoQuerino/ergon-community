@@ -8,7 +8,7 @@ import type { Agent, AgentLite, AppState, BoardSummary, BoardView, RecentConvers
 import { contactsOf } from '../lib/conversations.ts';
 import { Marks } from '../components/ConversationDock.tsx';
 import { ChatPanel } from '../components/ChatPanel.tsx';
-import { SalaPanel, SalasSecao } from '../components/Salas.tsx';
+import { ParticularesSecao, SalaPanel, SalasSecao } from '../components/Salas.tsx';
 import { DecisionsPanel } from '../components/DecisionsPanel.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { ErroCartao } from '../components/ErroCartao.tsx';
@@ -158,7 +158,8 @@ export function FocoView({ state, selectedId, onSelect, onOpenAgent, onAskCoordi
         ) : (
           <>
             {coord && <div className="foco__group"><span className="foco__group-name">{t('cidade.foco.coordenador')}</span>{chip(coord, true)}</div>}
-            <div className="foco__group foco__salas"><SalasSecao atual={sala?.id ?? null} onAbrir={(id) => { setSala({ id, topico: null, foco: null }); if (size === 'narrow') setPane('conversa'); }} /></div>
+            <div className="foco__group foco__salas"><SalasSecao atual={sala?.id ?? null} onAbrir={(id) => { setSala({ id, topico: null, foco: null }); if (size === 'narrow') setPane('conversa'); }} />
+            <ParticularesSecao atual={sala?.id ?? null} onAbrir={(id) => { setSala({ id, topico: null, foco: null }); if (size === 'narrow') setPane('conversa'); }} /></div>
             {talked.length > 0 && <div className="foco__group"><span className="foco__group-name">{t('cidade.foco.conversas')}</span>{talked.map((a) => chip(a))}</div>}
             {sectors.data?.items.map((s) => {
               const shown = s.sample.filter((a) => a.id !== coord?.id);

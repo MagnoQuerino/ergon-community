@@ -29,13 +29,14 @@ import { MaisDoCampo } from './MaisDoCampo.tsx';
 import { ContextoVisuais, type VisuaisContexto } from '../visuais/contexto.ts';
 import { votosDe } from '../visuais/conversa.ts';
 import { cercaVoto, votoDe } from '../../../shared/visuais/cercas.ts';
+import { AjusteNaSala, BotaoCompartilhar, CartaoCompartilhado, CompartilharDialogo, type CartaoTela } from './Compartilhar.tsx';
 
 type Prazo = 'vez' | '24h' | '7d' | '30d' | 'sempre';
 const PRAZOS: Prazo[] = ['vez', '24h', '7d', '30d', 'sempre']; // i18n-ok: os códigos dos prazos (o servidor), não texto de tela
 interface SalaLinha { id: string; nome: string; arquivada: boolean; ultimaEm: string | null; naoLidas: number; mencao: boolean; cessao: boolean; ultima: { nome: string | null; texto: string } | null }
 interface ListaSalas { salas: SalaLinha[]; podeCriar: boolean; avisos: number }
 interface Membro { tipo: 'pessoa' | 'agente'; chave: string; nome: string; admin: boolean; /** rc.51: a pessoa daqui com o app aberto há pouco */ agora?: boolean }
-interface Detalhe { id: string; nome: string; arquivada: boolean; eu: string; admin: boolean; papel: string | null; membros: Membro[]; /** rc.51: o que foi decidido (fixado) */ decisoes?: DecisaoDaSala[];
+interface Detalhe { id: string; nome: string; arquivada: boolean; eu: string; admin: boolean; papel: string | null; membros: Membro[]; /** rc.55: conversa particular entre duas pessoas */ particular?: true; /** rc.51: o que foi decidido (fixado) */ decisoes?: DecisaoDaSala[];
   /** é um tópico: a sala-mãe e a visibilidade */ topico?: { pai: string; paiNome: string; visibilidade: 'privado' | 'compartilhado'; origem: string | null } }
 interface TopicoLinha { id: string; nome: string; arquivado: boolean; privado: boolean; origem: string | null; respostas: number; ultimaEm: string | null; naoLidas: number }
 interface AgenteDisp { chave: string; nome: string; id: string; role: string; color: string; char_key: string | null }
@@ -45,6 +46,7 @@ interface Msg { id: string; role: 'user' | 'agent' | 'system'; content: string; 
   /** rc.51: fixada como decisão; o aviso do sistema com código */ decidida?: boolean; aviso?: unknown;
   /** a execução da resposta e, na mensagem da pessoa, o turno (as execuções pedidas: o canal de voz e o "ouvir" sozinho) */ run_id?: string | null; turno?: { runs: string[]; faltam: number; roteando: boolean };
   /** o tópico que nasceu desta mensagem (só se a pessoa o vê) */ topico?: { id: string; nome: string; respostas: number; arquivado: boolean; privado: boolean };
+  /** rc.55: o cartão compartilhado e a proposta de ajuste de rotina de um agente */ cartao?: CartaoTela; ajuste?: { rotina: string; nome: string; texto: string; aplicadoEm: string | null; aqui: boolean };
   /** anexos que nasceram em outro computador: a ficha, até alguém baixar */ remotos?: Array<{ ref: string; filename: string; mime: string; size: number; estado: 'remoto' | 'baixando' | 'grande' }> }
 interface Mensagens { mensagens: Msg[]; respondendo: Array<{ agentId: string; nome: string; status: string }> }
 export interface AvisoSala { id: string; conversation_id: string; message_id: string; tipo: 'mencao' | 'cessao'; de_nome: string; agente: string | null; created_at: string; sala: string; texto: string | null }
@@ -92,6 +94,67 @@ export function SalasSecao({ atual, onAbrir }: { atual: string | null; onAbrir: 
         ))}
       </ul>
       {criando && <NovaSala onClose={() => setCriando(false)} onCriada={(id) => { setCriando(false); l.reload(); onAbrir(id); }} />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ conversas particulares
+interface Particular { id: string; com: { chave: string; nome: string } | null; ultimaEm: string | null; naoLidas: number; ultima: { nome: string | null; texto: string; cartao?: { tipo: string; titulo: string } } | null }
+
+/** Abre (ou reabre) a conversa particular com uma pessoa e mostra; uma só por dupla. */
+export async function abrirParticular(chave: string): Promise<void> {
+  const r = await api.post<{ id: string }>('/api/salas/particulares', { chave });
+  openSala(r.id);
+}
+
+/** Particulares (rc.55): conversa entre duas pessoas, logo abaixo das salas. "+" escolhe com quem. */
+export function ParticularesSecao({ atual, onAbrir }: { atual: string | null; onAbrir: (id: string) => void }) {
+  const t = useT();
+  const l = useResource<{ particulares: Particular[]; ligada: boolean }>('/api/salas/particulares', EVENTOS);
+  const [escolhendo, setEscolhendo] = useState(false);
+  const d = useResource<Disponiveis>(escolhendo ? '/api/salas/disponiveis' : null, []);
+  const [err, setErr] = useState<unknown>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!escolhendo) return;
+    const fora = (e: PointerEvent) => { if (!(e.target instanceof Node && ref.current?.contains(e.target))) setEscolhendo(false); };
+    window.addEventListener('pointerdown', fora);
+    return () => window.removeEventListener('pointerdown', fora);
+  }, [escolhendo]);
+  if (!l.data || (!l.data.ligada && !l.data.particulares.length)) return null;
+  const abrir = async (chave: string) => { setErr(null); try { const r = await api.post<{ id: string }>('/api/salas/particulares', { chave }); setEscolhendo(false); l.reload(); onAbrir(r.id); } catch (e) { setErr(e); } };
+  return (
+    <div className="convs__section sala-secao particulares" ref={ref}>
+      <span className="convs__section-name sala-secao__head">
+        {t('conversas.particular.secao')}
+        {l.data.ligada && <button type="button" className="icon-btn sala-secao__nova" aria-expanded={escolhendo} onClick={() => setEscolhendo((x) => !x)} aria-label={t('conversas.particular.nova')} title={t('conversas.particular.nova')}><Icon name="plus" size={14} /></button>}
+      </span>
+      {escolhendo && (
+        <div className="scampo__sugestoes particulares__escolha" role="menu" aria-label={t('conversas.particular.nova')}>
+          {!d.data && <span className="muted small">{t('conversas.sala.carregando')}</span>}
+          {d.data && !d.data.pessoas.some((p) => !p.eu) && <span className="muted small">{t('conversas.sala.criar.soVoce')}</span>}
+          {d.data?.pessoas.filter((p) => !p.eu).map((p) => <button key={p.chave} type="button" role="menuitem" onClick={() => void abrir(p.chave)}><Rosto nome={p.nome} size={20} /><b>{p.nome}</b></button>)}
+        </div>
+      )}
+      <ErroDaConversa erro={err} />
+      <ul>
+        {l.data.particulares.map((p) => {
+          const nome = p.com?.nome ?? '?';
+          const ultima = p.ultima ? (p.ultima.cartao ? t('conversas.particular.compartilhou', { titulo: p.ultima.cartao.titulo }) : p.ultima.texto) : '';
+          return (
+            <li key={p.id}>
+              <button type="button" className={`convs__item sala-item ${p.id === atual ? 'is-on' : ''} ${p.naoLidas ? 'is-unread' : ''}`} aria-current={p.id === atual ? 'true' : undefined} onClick={() => onAbrir(p.id)}
+                aria-label={[nome, p.naoLidas ? t('conversas.marca.naoLidas', { n: p.naoLidas }) : ''].filter(Boolean).join(', ')}>
+                <Rosto nome={nome} size={30} />
+                <span className="convs__txt">
+                  <span className="convs__line"><b>{nome}</b>{p.ultimaEm && <time className="muted small">{fmtHora(new Date(p.ultimaEm))}</time>}</span>
+                  <span className="convs__line"><small>{ultima || ' '}</small>{p.naoLidas > 0 && <span className="unread">{p.naoLidas > 9 ? '9+' : p.naoLidas}</span>}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -258,6 +321,7 @@ function Membros({ sala, onClose }: { sala: Detalhe; onClose: () => void }) {
               <li key={`${m.tipo}:${m.chave}`}>
                 {m.tipo === 'agente' ? (a ? <AgentAvatar agent={{ ...a, name: a.nome, look_seed: null }} size={28} /> : <span className="sala-rosto sala-rosto--marca" style={{ width: 28, height: 28 }}><Icon name="chat" size={14} /></span>) : <Rosto nome={m.nome} size={28} agora={m.agora} />}
                 <span className="sala-membros__nome"><b>{m.nome}</b>{m.chave === sala.eu && <small className="muted"> · {t('conversas.sala.voce')}</small>}{m.agora && m.chave !== sala.eu && <small className="sala-membros__agora"> · {t('conversas.sala.aquiAgora')}</small>}{m.tipo === 'agente' && <small className="muted"> · {t('conversas.sala.agente')}</small>}{m.admin && <small className="sala-membros__admin">{t('conversas.sala.membros.admin')}</small>}</span>
+                {m.tipo === 'pessoa' && m.chave !== sala.eu && <button type="button" className="icon-btn" onClick={() => void abrirParticular(m.chave).then(onClose).catch((e: unknown) => setErr(e))} aria-label={t('conversas.particular.com', { nome: m.nome })} title={t('conversas.particular.com', { nome: m.nome })}><Icon name="lock" size={14} /></button>}
                 {sala.admin && m.chave !== sala.eu && <button type="button" className="icon-btn" onClick={() => void fazer(`/api/salas/${sala.id}/membros/remover`, { tipo: m.tipo, chave: m.chave })} aria-label={t('conversas.sala.membros.tirar', { nome: m.nome })} title={t('conversas.sala.membros.tirar', { nome: m.nome })}><Icon name="x" size={14} /></button>}
               </li>
             );
@@ -296,6 +360,7 @@ function textoDoEvento(t: ReturnType<typeof useT>, e: Evento, fallback: string):
     case 'topico': return t('conversas.sala.evento.topico', v);
     case 'arquivou': return t('conversas.sala.evento.arquivou', v);
     case 'reabriu': return t('conversas.sala.evento.reabriu', v);
+    case 'ajustou': return t('conversas.sala.evento.ajustou', v);
     default: return fallback;
   }
 }
@@ -318,6 +383,9 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
   const [renomeando, setRenomeando] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [dica, setDica] = useState<string | null>(null);
+  // rc.55: escolher várias mensagens e levar (para uma sala, um tópico, alguém)
+  const [selecao, setSelecao] = useState<Set<string> | null>(null);
+  const [levar, setLevar] = useState(false);
   const [anexos, setAnexos] = useState<Pendente[]>([]);
   // o canal de voz (rc.41) na sala: fala com um agente da sala, escolhido aqui; manda e recebe pela própria sala
   const rec = useResource<RecursosEstado>(RECURSOS, []);
@@ -446,7 +514,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
   const corpo = (
     <div className={`sala ${painelTopico ? 'sala--topico' : ''}`}>
       <header className="foco__chat-head sala__head">
-        <span className="sala-item__icone sala__icone" aria-hidden="true"><Icon name={s.topico ? (s.topico.visibilidade === 'privado' ? 'lock' : 'chat') : 'users'} size={18} /></span>
+        <span className="sala-item__icone sala__icone" aria-hidden="true"><Icon name={s.particular ? 'lock' : s.topico ? (s.topico.visibilidade === 'privado' ? 'lock' : 'chat') : 'users'} size={18} /></span>
         <div className="foco__chat-who">
           {renomeando !== null ? (
             <form onSubmit={(e) => { e.preventDefault(); const n = renomeando.trim(); setRenomeando(null); if (n && n !== s.nome) void patch({ nome: n }); }}>
@@ -454,9 +522,9 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
                 onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRenomeando(null); } }} />
             </form>
           ) : <b>{s.nome}</b>}
-          <small>{s.topico ? `${s.topico.visibilidade === 'privado' ? t('conversas.sala.topico.privado') : t('conversas.sala.topico.compartilhado')} · ${t('conversas.sala.topico.de', { sala: s.topico.paiNome })}` : t('conversas.sala.membrosN', { n: s.membros.length })}</small>
+          <small>{s.particular ? t('conversas.particular.so') : s.topico ? `${s.topico.visibilidade === 'privado' ? t('conversas.sala.topico.privado') : t('conversas.sala.topico.compartilhado')} · ${t('conversas.sala.topico.de', { sala: s.topico.paiNome })}` : t('conversas.sala.membrosN', { n: s.membros.length })}</small>
         </div>
-        {!painelTopico && (
+        {!painelTopico && !s.particular && (
           <span className="sala-topicos">
             <button type="button" className={`btn btn--sm btn--ghost sala-topicos__botao ${(topicos.data ?? []).some((x) => x.naoLidas) ? 'is-unread' : ''}`} aria-expanded={listaTopicos} onClick={() => setListaTopicos((x) => !x)}>
               <Icon name="chat" size={14} /> <span className="sala-topicos__rotulo">{t('conversas.sala.topico.titulo')}</span>{!!topicos.data?.filter((x) => !x.arquivado).length && <span className="sala-topicos__n">{topicos.data.filter((x) => !x.arquivado).length}</span>}
@@ -472,25 +540,28 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
             )}
           </span>
         )}
-        <button type="button" className="sala__rostos" onClick={() => setMembros(true)} aria-label={t('conversas.sala.membros')} title={t('conversas.sala.membros')}>
+        {!s.particular && <button type="button" className="sala__rostos" onClick={() => setMembros(true)} aria-label={t('conversas.sala.membros')} title={t('conversas.sala.membros')}>
           {agentesNaSala.slice(0, 3).map((m) => { const a = agenteDe(m.nome); return a ? <AgentAvatar key={m.chave} agent={{ ...a, name: a.nome, look_seed: null }} size={26} /> : null; })}
           {[...pessoasNaSala].sort((a, b) => Number(!!b.agora) - Number(!!a.agora)).slice(0, 3).map((m) => <Rosto key={m.chave} nome={m.nome} size={26} agora={m.agora} />)}
           {s.membros.length > 6 && <span className="sala__mais">+{s.membros.length - 6}</span>}
-        </button>
+        </button>}
         <div className="convs__menu">
           <button type="button" className="icon-btn" onClick={() => setMenu((o) => !o)} aria-label={t('conversas.sala.menu.opcoes')} aria-expanded={menu}><Icon name="dots" size={15} /></button>
           {menu && (
             <div className="convs__menu-list" role="menu">
-              {s.admin && <button role="menuitem" onClick={() => { setMenu(false); setRenomeando(s.nome); }}><Icon name="pen" size={13} /> {t('conversas.sala.menu.renomear')}</button>}
-              <button role="menuitem" onClick={() => { setMenu(false); setMembros(true); }}><Icon name="users" size={13} /> {t('conversas.sala.membros')}</button>
-              {s.admin && <button role="menuitem" onClick={() => void patch({ arquivada: !s.arquivada })}><Icon name="folder" size={13} /> {s.topico ? (s.arquivada ? t('conversas.sala.topico.reabrir') : t('conversas.sala.topico.arquivar')) : s.arquivada ? t('conversas.sala.menu.desarquivar') : t('conversas.sala.menu.arquivar')}</button>}
-              {s.topico?.visibilidade !== 'compartilhado' && <button role="menuitem" onClick={async () => { setMenu(false); try { await api.post(`/api/salas/${salaId}/sair`); onSaiu(); } catch (e) { setErr(e); } }}><Icon name="logout" size={13} /> {t('conversas.sala.menu.sair')}</button>}
+              {s.particular && <button role="menuitem" onClick={() => { setMenu(false); setSelecao(new Set(lista.filter((m) => m.role !== 'system').slice(-20).map((m) => m.id))); }}><Icon name="users" size={13} /> {t('conversas.particular.levar')}</button>}
+              <button role="menuitem" onClick={() => { setMenu(false); setSelecao(new Set()); }}><Icon name="check" size={13} /> {t('conversas.compartilhar.selecionar')}</button>
+              {s.particular && <button role="menuitem" onClick={async () => { setMenu(false); try { await api.post(`/api/salas/${salaId}/ocultar`); onSaiu(); } catch (e) { setErr(e); } }}><Icon name="x" size={13} /> {t('conversas.particular.ocultar')}</button>}
+              {s.admin && !s.particular && <button role="menuitem" onClick={() => { setMenu(false); setRenomeando(s.nome); }}><Icon name="pen" size={13} /> {t('conversas.sala.menu.renomear')}</button>}
+              {!s.particular && <button role="menuitem" onClick={() => { setMenu(false); setMembros(true); }}><Icon name="users" size={13} /> {t('conversas.sala.membros')}</button>}
+              {s.admin && !s.particular && <button role="menuitem" onClick={() => void patch({ arquivada: !s.arquivada })}><Icon name="folder" size={13} /> {s.topico ? (s.arquivada ? t('conversas.sala.topico.reabrir') : t('conversas.sala.topico.arquivar')) : s.arquivada ? t('conversas.sala.menu.desarquivar') : t('conversas.sala.menu.arquivar')}</button>}
+              {s.topico?.visibilidade !== 'compartilhado' && !s.particular && <button role="menuitem" onClick={async () => { setMenu(false); try { await api.post(`/api/salas/${salaId}/sair`); onSaiu(); } catch (e) { setErr(e); } }}><Icon name="logout" size={13} /> {t('conversas.sala.menu.sair')}</button>}
             </div>
           )}
         </div>
         {painelTopico && onFechar && <button type="button" className="icon-btn" onClick={onFechar} aria-label={t('conversas.sala.topico.fechar')} title={t('conversas.sala.topico.fechar')}><Icon name="x" /></button>}
       </header>
-      {!!s.decisoes?.length && <Decisoes decisoes={s.decisoes} podeSoltar={!leitura && !s.arquivada} onIr={irPara} onSoltar={(mid) => void fixar(mid, false)} />}
+      {!!s.decisoes?.length && <Decisoes salaId={salaId} decisoes={s.decisoes} podeSoltar={!leitura && !s.arquivada} onIr={irPara} onSoltar={(mid) => void fixar(mid, false)} />}
       <ContextoVisuais.Provider value={visuais}>
       <div className="chat__msgs sala__msgs" aria-live="polite">
         {!lista.some((m) => m.role !== 'system') && <p className="muted center sala__vazia">{t('conversas.sala.vazia')}</p>}
@@ -508,7 +579,9 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
           const meu = m.autor.chave === s.eu;
           const mencionaMe = !meu && mencionaQuem(m.marcas, s.eu);
           return (
-            <article key={m.id} id={`smsg-${m.id}`} className={`smsg ${m.id === focoMsg ? 'smsg--foco' : ''} ${junto ? 'smsg--junto' : ''} ${meu ? 'smsg--meu' : ''} ${m.role === 'agent' ? 'smsg--agente' : ''} ${mencionaMe ? 'smsg--mencao' : ''} ${m.decidida ? 'smsg--decidida' : ''}`}>
+            <article key={m.id} id={`smsg-${m.id}`} onClick={selecao ? () => setSelecao((x) => { const n = new Set(x); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; }) : undefined}
+              aria-selected={selecao ? selecao.has(m.id) : undefined} className={`smsg ${selecao ? 'smsg--escolhendo' : ''} ${selecao?.has(m.id) ? 'smsg--escolhida' : ''} ${m.id === focoMsg ? 'smsg--foco' : ''} ${junto ? 'smsg--junto' : ''} ${meu ? 'smsg--meu' : ''} ${m.role === 'agent' ? 'smsg--agente' : ''} ${mencionaMe ? 'smsg--mencao' : ''} ${m.decidida ? 'smsg--decidida' : ''}`}>
+              {selecao && <span className="smsg__marca" aria-hidden="true"><Icon name={selecao.has(m.id) ? 'check' : 'plus'} size={13} /></span>}
               <span className="smsg__rosto">{!junto && (a ? <AgentAvatar agent={{ ...a, name: a.nome, look_seed: null }} size={32} /> : <Rosto nome={m.autor.nome ?? '?'} size={32} />)}</span>
               <div className="smsg__corpo">
                 {!junto && <div className="smsg__quem"><b>{m.autor.nome}</b>{m.role === 'agent' && <small className="smsg__tag">{t('conversas.sala.agente')}</small>}<time className="muted small">{fmtHora(new Date(m.created_at))}</time></div>}
@@ -516,6 +589,8 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
                 {m.role === 'agent' ? <Markdown text={m.content} className="msg__body" /> : (
                   <p className="msg__body">{pedacos(m.content, m.marcas).map((p, k) => (p.marca ? <span key={k} className={`mchip mchip--${p.marca.tipo} mchip--fixo`}>{p.texto}</span> : <span key={k}>{p.texto}</span>))}</p>
                 )}
+                {m.cartao && <CartaoCompartilhado c={m.cartao} messageId={m.id} onMudou={msgs.reload} />}
+                {m.ajuste && <AjusteNaSala salaId={salaId} messageId={m.id} a={m.ajuste} onMudou={msgs.reload} />}
                 {!!m.remotos?.length && <div className="smsg__anexos">{m.remotos.map((f) => (
                   <button key={f.ref} type="button" className={`fchip sala-remoto sala-remoto--${f.estado}`} disabled={f.estado !== 'remoto'} onClick={() => void baixar(f.ref)}
                     aria-label={t('conversas.sala.anexo.baixar', { nome: f.filename })} title={f.estado === 'grande' ? t('conversas.sala.anexo.grande') : f.estado === 'baixando' ? t('conversas.sala.anexo.baixando') : t('conversas.sala.anexo.baixar', { nome: f.filename })}>
@@ -525,13 +600,14 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
                   ? <AudioDaMensagem key={f.id} f={f} onTentar={tentarTranscrever} podeTranscrever={!!rec.data?.voz.transcrever} />
                   : <a key={f.id} className="fchip" href={`/api/artifacts/${f.id}/download`} target="_blank" rel="noreferrer"><Icon name="file" size={14} />{f.filename}</a>))}</div>}
                 {m.topico && <button type="button" className={`sala-topico-chip ${m.topico.arquivado ? 'is-arquivado' : ''}`} onClick={() => setTopico(m.topico!.id)}><Icon name={m.topico.privado ? 'lock' : 'chat'} size={13} />{t('conversas.sala.topico.chip', { nome: m.topico.nome, n: m.topico.respostas })}</button>}
-                <span className="smsg__acoes">
+                {!selecao && <span className="smsg__acoes">
                   {m.role === 'agent' && podeOuvir && textoFalado(m.content) && <button type="button" className={`linkish small smsg__ouvir ${tocando === m.id ? 'is-on' : ''}`} onClick={() => void ouvir(m)} title={t('conversas.recursos.ouvirDica')}>
                     <Icon name={tocando === m.id ? 'stop' : 'play'} size={12} /> {tocando === m.id ? t('conversas.recursos.parar') : t('conversas.recursos.ouvir')}</button>}
-                  {!painelTopico && !s.topico && !m.topico && !s.arquivada && <button type="button" className="linkish small" onClick={() => setNovoTopico({ origem: m })}><Icon name="chat" size={12} /> {t('conversas.sala.topico.deMensagem')}</button>}
+                  <BotaoCompartilhar alvo={{ tipo: 'mensagens', ref: salaId, ids: [m.id] }} className="linkish small" pequeno />
+                  {!painelTopico && !s.topico && !s.particular && !m.topico && !s.arquivada && <button type="button" className="linkish small" onClick={() => setNovoTopico({ origem: m })}><Icon name="chat" size={12} /> {t('conversas.sala.topico.deMensagem')}</button>}
                   {!leitura && <button type="button" className="linkish small" onClick={() => void tarefa(m)} title={t('conversas.sala.tarefa')}><Icon name="tasks" size={12} /> {t('conversas.sala.tarefa')}</button>}
                   {!leitura && !s.arquivada && <button type="button" className={`linkish small ${m.decidida ? 'is-on' : ''}`} onClick={() => void fixar(m.id, !m.decidida)}><Icon name="pin" size={12} /> {m.decidida ? t('conversas.sala.decisoes.soltar') : t('conversas.sala.decisoes.fixar')}</button>}
-                </span>
+                </span>}
               </div>
             </article>
           );
@@ -548,7 +624,13 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
       {dica && <p className="chat__hint" role="status" onAnimationEnd={() => setDica(null)}>{dica}</p>}
       <ErroDaConversa erro={err} className="sala__erro" />
       {!!anexos.length && <div className="sala__anexos">{anexos.map((f) => <span key={f.key} className={`fchip ${f.erro ? 'fchip--err' : ''} ${!f.art && !f.erro ? 'fchip--subindo' : ''}`}><Icon name="file" size={13} />{f.nome}<button type="button" className="icon-btn" onClick={() => setAnexos((l) => l.filter((x) => x.key !== f.key))} aria-label={t('conversas.sala.criar.cancelar')}><Icon name="x" size={11} /></button></span>)}</div>}
-      {s.arquivada ? <p className="muted center small sala__arquivada">{t('conversas.sala.soLeitura')}</p> : (
+      {selecao ? (
+        <div className="sala__selecao" role="toolbar" aria-label={t('conversas.compartilhar.selecionar')}>
+          <span>{t('conversas.compartilhar.selecionadas', { n: selecao.size })}</span>
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSelecao(null)}>{t('conversas.sala.criar.cancelar')}</button>
+          <button type="button" className="btn btn--sm btn--primary" disabled={!selecao.size} onClick={() => setLevar(true)}><Icon name="share" size={13} /> {t('conversas.compartilhar.botao')}</button>
+        </div>
+      ) : s.arquivada ? <p className="muted center small sala__arquivada">{t('conversas.sala.soLeitura')}</p> : (
         <div className={`sala__barra ${campoVazio && !pronto.length ? 'sala__barra--vazia' : ''}`}>
           {/* no celular (rc.43): anexar e a voz no "+", o microfone no lugar do enviar com o campo vazio */}
           {!voz && <MaisDoCampo itens={[
@@ -582,6 +664,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
         </div>
       )}
       {membros && <Membros sala={s} onClose={() => { setMembros(false); det.reload(); }} />}
+      {levar && selecao && <CompartilharDialogo alvo={{ tipo: 'mensagens', ref: salaId, ids: lista.filter((m) => selecao.has(m.id)).map((m) => m.id) }} modo="lugar" onClose={() => setLevar(false)} onFeito={() => setSelecao(null)} />}
       {novoTopico && <NovoTopico sala={s} origem={novoTopico.origem} onClose={() => setNovoTopico(null)} onCriado={(id) => { setNovoTopico(null); topicos.reload(); msgs.reload(); setTopico(id); }} />}
     </div>
   );
@@ -597,7 +680,7 @@ export function SalaPanel({ salaId, onSaiu, foco, painelTopico, onFechar, topico
 }
 
 /** O que foi decidido na sala, fixado no alto (rc.51, ponto 11): as três mais novas; o resto abre no clique. */
-export function Decisoes({ decisoes, podeSoltar, onIr, onSoltar }: { decisoes: DecisaoDaSala[]; podeSoltar: boolean; onIr: (mid: string) => void; onSoltar: (mid: string) => void }) {
+export function Decisoes({ decisoes, podeSoltar, onIr, onSoltar, salaId }: { decisoes: DecisaoDaSala[]; podeSoltar: boolean; onIr: (mid: string) => void; onSoltar: (mid: string) => void; /** rc.55: levar a decisão para outro lugar */ salaId?: string }) {
   const t = useT();
   const [todas, setTodas] = useState(false);
   const { visiveis, resto } = decisoesVisiveis(decisoes, todas);
@@ -609,6 +692,7 @@ export function Decisoes({ decisoes, podeSoltar, onIr, onSoltar }: { decisoes: D
           <li key={d.messageId}>
             <button type="button" className="sala-decisoes__texto" onClick={() => onIr(d.messageId)} title={t('conversas.sala.decisoes.ver')}>{d.texto}</button>
             <small className="muted">{[d.autor, t('conversas.sala.decisoes.por', { nome: d.por }), fmtData(d.fixadaEm, { day: '2-digit', month: '2-digit' })].filter(Boolean).join(' · ')}</small>
+            {salaId && <BotaoCompartilhar alvo={{ tipo: 'decisao', ref: d.messageId, conversa: salaId }} className="icon-btn" pequeno />}
             {podeSoltar && <button type="button" className="icon-btn" onClick={() => onSoltar(d.messageId)} aria-label={t('conversas.sala.decisoes.soltar')} title={t('conversas.sala.decisoes.soltar')}><Icon name="x" size={12} /></button>}
           </li>
         ))}
@@ -716,7 +800,7 @@ export function CessoesNasSalas() {
 /** Governança: o interruptor da cessão de conexões nas salas e quem cria salas (quem administra o workspace). */
 export function SalasGovernanca() {
   const t = useT();
-  const g = useResource<{ cessao: boolean; criar: 'admins' | 'todos' }>('/api/salas/governanca', ['salas.changed']);
+  const g = useResource<{ cessao: boolean; criar: 'admins' | 'todos'; particular?: boolean }>('/api/salas/governanca', ['salas.changed']);
   const [err, setErr] = useState<unknown>(null);
   const mudar = async (b: Record<string, unknown>) => { setErr(null); try { await api.put('/api/salas/governanca', b); g.reload(); } catch (e) { setErr(e); } };
   if (!g.data) return null;
@@ -726,6 +810,12 @@ export function SalasGovernanca() {
         <span id="sala-gov-cessao">{t('conversas.sala.gov.cessao')}</span>
         <button type="button" role="switch" aria-checked={g.data.cessao} aria-labelledby="sala-gov-cessao" className={`switch ${g.data.cessao ? 'switch--on' : ''}`} onClick={() => void mudar({ cessao: !g.data!.cessao })}>
           <span className="switch__knob" /><span className="switch__txt">{g.data.cessao ? t('conta.estado.ligado') : t('conta.estado.desligado')}</span>
+        </button>
+      </div>
+      <div className="sala-gov__linha">
+        <span id="sala-gov-particular">{t('conversas.sala.gov.particular')}</span>
+        <button type="button" role="switch" aria-checked={g.data.particular !== false} aria-labelledby="sala-gov-particular" className={`switch ${g.data.particular !== false ? 'switch--on' : ''}`} onClick={() => void mudar({ particular: g.data!.particular === false })}>
+          <span className="switch__knob" /><span className="switch__txt">{g.data.particular !== false ? t('conta.estado.ligado') : t('conta.estado.desligado')}</span>
         </button>
       </div>
       <div className="sala-gov__linha" role="radiogroup" aria-label={t('conversas.sala.gov.criar')}>
