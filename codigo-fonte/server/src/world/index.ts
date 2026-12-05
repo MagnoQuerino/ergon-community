@@ -267,6 +267,7 @@ export function createWorld(cfg: Config, env: NodeJS.ProcessEnv = process.env, f
         salas.contaDe = (userId) => links?.get(userId)?.account_id ?? null;
         salas.compartilhado = (ws) => !!sync.worldId(ws) && !!links?.ownerOfBound(ws);
         salas.donoConta = (ws) => db.get<{ d: string | null }>('SELECT dono_conta AS d FROM world_sync WHERE workspace_id = ?', ws)?.d ?? null;
+        salas.idCompartilhado = (ws) => sync.worldId(ws) ?? null;
         salas.pessoasDoWorld = async (ws, userId) => {
           const w = sync.worldId(ws); const s = links?.session(userId);
           if (!w || !s) return null;

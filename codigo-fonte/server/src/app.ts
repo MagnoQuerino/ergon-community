@@ -143,6 +143,7 @@ import { USER_COLUMNS } from './services/seed.ts';
 import { loadWorld, type CloudTasksHost } from './world-hook.ts';
 import { Salas } from './services/salas/servico.ts';
 import { registerSalasRoutes } from './services/salas/rotas.ts';
+import { Compartilhar, registerCompartilharRoutes } from './services/salas/compartilhar.ts';
 import { providerKeyOf, saveProviderKey } from './services/provider-keys.ts';
 import { exportBlueprint, guardadasPendentes, limparGuardadas, setAoMudarFerramentasDaEquipe } from './services/blueprint.ts';
 import { Packages } from './services/packages.ts';
@@ -704,6 +705,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   salas.nuvem = cfg.mode === 'cloud';
   salas.papelDaConta = (ws, conta) => { try { return db.get<{ p: string }>('SELECT papel AS p FROM canais_externo_papeis WHERE workspace_id = ? AND account_id = ?', ws, conta)?.p ?? null; } catch { return null; } };
   registrarSalas(db, (ws, userId, conv) => salas.ehMembro(ws, userId, conv));
+  // rc.55 (capilaridade): compartilhar qualquer conteúdo do órgão como cartão (salas, tópicos, particulares, agentes)
+  const compartilhar = new Compartilhar({ db, bus, salas, executor, maxMessages: cfg.maxConversationMessages, maxChars: cfg.maxInputChars });
   conexoes.salaGuarda = (run, risco, conexao, acao) => salas.guardaConexao(run, risco, conexao, acao);
   executor.onFinish((r, status, output) => { try { salas.aoTerminar(r, status, output); } catch (e) { log.warn({ err: { message: (e as Error).message } }, 'sala: fim da execução não tratado'); } });
   chatHooks.channelNote = (conv, msg) => {
@@ -990,6 +993,7 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     timers.push(setInterval(refreshAi, 60_000));
     timers.push(setInterval(() => { try { comandos.tick(); } catch { /* tenta na próxima volta */ } }, 30_000)); // repetir e checagem periódica
     timers.push(setInterval(() => { try { fluxos.verificarPrazos(); } catch { /* tenta na próxima volta */ } }, 5 * 60_000)); // lembrete e substituto dos fluxos de aprovação
+    timers.push(setInterval(() => { try { compartilhar.conferir(); } catch { /* tenta na próxima volta */ } }, 60_000)); // cartões compartilhados vivos
     // rc.51: a Ponte só escuta com alguma ponte pareada (ou quando a pessoa gera um código)
     if (!modoLimpo(db)) pontes.ligarTodos();
     timers.push(setInterval(() => { void webhooksDaPonte.entregar().catch(() => undefined); }, 3000)); // webhooks de saída das pontes
@@ -3904,6 +3908,8 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
   // Discord pelas rotas dos canais. Um plugin antigo que ainda mande evento para cá recebe 404 e não responde ninguém.
   registerCanaisRoutes(app, { canais, owner, verify: secApi.verify, bridgeMotor });
   registerSalasRoutes(app, { db, bus, salas, auth, maxChars: cfg.maxInputChars });
+  registerCompartilharRoutes(app, { comp: compartilhar, salas, auth, ehDono: owner,
+    aplicarAjuste: (ws, userId, rotina, texto) => { routines.update(ws, userId, rotina, { ajustes: { acrescentar: [texto] } }, 'ajustada pelo que foi discutido numa sala'); } });
   // blocos visuais (rc.42): a ferramenta `visual` do motor, a prévia de link e de arquivo, o PNG, o voto e o relatório
   registerVisuaisRoutes(app, { db, bus, cfg, auth, bridgeMotor, busca: cfg.visuaisBusca,
     workspaceDaSessao: async (motor, sessionId, taskId) => { const r = await executor.runForSession(sessionId, taskId); return r && motors.allows(motor, r.workspace_id) ? r.workspace_id : null; } });
@@ -4369,6 +4375,6 @@ export async function buildApp(deps: AppDeps): Promise<ErgonApp> {
     });
   }
 
-  return { app, ponte: { pontes, app: ponteApp, webhooks: webhooksDaPonte, corpos }, salas, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
+  return { app, ponte: { pontes, app: ponteApp, webhooks: webhooksDaPonte, corpos }, salas, compartilhar, navegador, computador, executor, cartoes, aprovacoes, appsProprios, rotinasMotor, comandos, reviews, teamwork, operations, results, routines, trainings, ai, integrations, conexoes, espelhoEscrita, perfis, whatsapp, initiative, bus, db, vault, hermesVault, motors, teamsApp, canais, startBackground, stopBackground };
 }
 
