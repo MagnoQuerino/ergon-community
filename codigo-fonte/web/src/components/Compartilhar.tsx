@@ -39,7 +39,7 @@ export function CartaoCompartilhado({ c, messageId, onMudou }: { c: CartaoTela; 
       {(c.sumiu || c.vivo) && <small className="ccard__vida muted">{c.sumiu ? t('conversas.compartilhado.sumiu') : t('conversas.compartilhado.atualizado', { quando: haQuantoTempo(c.at) })}</small>}
       {aberto && (
         <div className="ccard__corpo">
-          {!!c.campos.length && <dl className="ccard__campos">{c.campos.map((f) => <div key={f.k}><dt>{rotuloDoCampo(f.k, tx(t))}</dt><dd>{valorDoCampo(f.k, f.v, tx(t))}</dd></div>)}</dl>}
+          {!!c.campos.length && <dl className="ccard__campos">{c.campos.filter((f) => !(f.k === 'prioridade' && f.v === '0')).map((f) => <div key={f.k}><dt>{rotuloDoCampo(f.k, tx(t))}</dt><dd>{valorDoCampo(f.k, f.v, tx(t))}</dd></div>)}</dl>}
           {c.corpo && <Markdown text={c.corpo} className="ccard__texto" />}
           {!!c.itens?.length && <ul className="ccard__itens">{c.itens.map((i, k) => <li key={k} className={i.f ? 'is-feito' : ''}><Icon name={i.f ? 'check' : 'dots'} size={12} />{i.t}</li>)}</ul>}
           {!!c.mensagens?.length && (
@@ -61,6 +61,11 @@ export function CartaoCompartilhado({ c, messageId, onMudou }: { c: CartaoTela; 
       )}
     </div>
   );
+}
+
+/** "2 pessoas · 1 agente" (sem a parte que for zero). */
+function contagem(pessoas: number, agentes: number): string {
+  return [pessoas ? traduz('conversas.compartilhar.pessoasN', { n: pessoas }) : '', agentes ? traduz('conversas.compartilhar.agentesN', { n: agentes }) : ''].filter(Boolean).join(' · ');
 }
 
 function rotuloDoEstado(c: CartaoTela): string | null {
@@ -145,8 +150,10 @@ interface Destinos {
 }
 
 /** Para onde vai: a escolha, um comentário, quem vai ver e o conteúdo como vai aparecer. */
-export function CompartilharDialogo({ alvo, modo, onClose, onFeito }: { alvo: AlvoCartao; modo: Modo; onClose: () => void; onFeito?: () => void }) {
+export function CompartilharDialogo({ alvo: pedido0, modo, onClose, onFeito }: { alvo: AlvoCartao; modo: Modo; onClose: () => void; onFeito?: () => void }) {
   const t = useT();
+  // as mensagens saem da conversa delas (o servidor confere que você a lê)
+  const alvo: AlvoCartao = pedido0.tipo === 'mensagens' && !pedido0.conversa ? { ...pedido0, conversa: pedido0.ref } : pedido0;
   const ref = useRef<HTMLFormElement>(null);
   useSurface(ref, { onClose, modal: true, outside: true });
   const d = useResource<Destinos>('/api/compartilhar/destinos', []);
@@ -196,12 +203,12 @@ export function CompartilharDialogo({ alvo, modo, onClose, onFeito }: { alvo: Al
             {modo === 'alguem' && (dados.particular
               ? (pessoas.length ? pessoas.map((p) => opcao({ tipo: 'particular', chave: p.chave }, <><Icon name="users" size={14} /><b>{p.nome}</b></>, p.chave)) : <p className="muted small">{t('conversas.compartilhar.ninguem')}</p>)
               : <p className="muted small">{t('conversas.compartilhar.particularDesligada')}</p>)}
-            {modo === 'discussao' && (dados.salas.length ? dados.salas.map((s) => opcao({ tipo: 'topico', sala: s.id, visibilidade: 'compartilhado' }, <><Icon name="users" size={14} /><b>{s.nome}</b><small className="muted">{t('conversas.compartilhar.contagem', { pessoas: s.pessoas, agentes: s.agentes })}</small></>, s.id))
+            {modo === 'discussao' && (dados.salas.length ? dados.salas.map((s) => opcao({ tipo: 'topico', sala: s.id, visibilidade: 'compartilhado' }, <><Icon name="users" size={14} /><b>{s.nome}</b><small className="muted">{contagem(s.pessoas, s.agentes)}</small></>, s.id))
               : <p className="muted small">{t('conversas.compartilhar.semSalas')}</p>)}
             {modo === 'lugar' && <>
               {dados.salas.filter((s) => filtro(s.nome) || s.topicos.some((x) => filtro(x.nome))).map((s) => (
                 <div key={s.id} className="ccomp__grupo">
-                  {opcao({ tipo: 'sala', id: s.id }, <><Icon name="users" size={14} /><b>{s.nome}</b><small className="muted">{t('conversas.compartilhar.contagem', { pessoas: s.pessoas, agentes: s.agentes })}</small></>, s.id)}
+                  {opcao({ tipo: 'sala', id: s.id }, <><Icon name="users" size={14} /><b>{s.nome}</b><small className="muted">{contagem(s.pessoas, s.agentes)}</small></>, s.id)}
                   {s.topicos.filter((x) => filtro(x.nome) || filtro(s.nome)).map((x) => opcao({ tipo: 'sala', id: x.id }, <><Icon name={x.privado ? 'lock' : 'chat'} size={13} /><span>{x.nome}</span></>, x.id))}
                   {opcao({ tipo: 'topico', sala: s.id, visibilidade: 'compartilhado' }, <><Icon name="plus" size={13} /><span>{t('conversas.compartilhar.novoTopico')}</span></>, `${s.id}-novo`)}
                 </div>
@@ -216,7 +223,7 @@ export function CompartilharDialogo({ alvo, modo, onClose, onFeito }: { alvo: Al
         )}
         {final?.tipo === 'topico' && <label className="field"><span>{t('conversas.sala.topico.nome')}</span><input value={nomeTopico} maxLength={80} onChange={(e) => setNomeTopico(e.target.value)} /></label>}
         <label className="field"><span>{t('conversas.compartilhar.comentario')}</span><textarea rows={2} maxLength={4000} value={comentario} onChange={(e) => setComentario(e.target.value)} /></label>
-        {quem && <p className="ccomp__quem" role="status"><Icon name="eye" size={13} /> {quem.nome ? t('conversas.compartilhar.vaiVerNome', { nome: quem.nome }) : t('conversas.compartilhar.vaoVer', { pessoas: quem.pessoas, agentes: quem.agentes })}</p>}
+        {quem && <p className="ccomp__quem" role="status"><Icon name="eye" size={13} /> {quem.nome ? t('conversas.compartilhar.vaiVerNome', { nome: quem.nome }) : t('conversas.compartilhar.vaoVer', { quem: contagem(quem.pessoas, quem.agentes) || t('conversas.compartilhar.soVoce') })}</p>}
         <ErroDaConversa erro={err ?? (d.error ? new Error(d.error) : null)} />
         <footer className="sala-dialogo__acoes">
           <button type="button" className="btn btn--ghost" onClick={onClose}>{t('conversas.sala.criar.cancelar')}</button>

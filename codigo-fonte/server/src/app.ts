@@ -181,6 +181,8 @@ export interface ErgonApp {
   executor: RunExecutor;
   /** Salas (rc.42): conversa em grupo com pessoas e agentes */
   salas: Salas;
+  /** rc.55: compartilhar conteúdo em salas, particulares e conversas */
+  compartilhar: Compartilhar;
   cartoes: Cartoes;
   aprovacoes: Aprovacoes;
   /** aplicativos conectados pela pessoa (servidor MCP próprio), uma conta por conexão */

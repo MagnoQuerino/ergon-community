@@ -1,5 +1,14 @@
 # Novidades
 
+## 1.1.0-rc.55 (pré-versão de teste)
+
+- **Conversas particulares:** duas pessoas conversam a sós, em Particulares, logo abaixo das salas. Comece pelo "+" ou pelo cadeado ao lado do nome de alguém nos membros de uma sala. Agentes não entram; para trazer um, "Levar para uma sala". A Governança liga e desliga (vem ligada).
+- **Compartilhar qualquer coisa:** tarefa, rotina, execução, documento, entrega, aprovação, decisão fixada, mensagens e agente ganham o botão Compartilhar: com alguém (direto na conversa particular), numa sala, num tópico, num tópico novo ou na conversa com um agente. Antes de mandar, a tela diz quem vai ver.
+- **O conteúdo abre ali mesmo:** o cartão compartilhado mostra tudo dentro da conversa, sem ir procurar no quadro nem mandar print. Ele se atualiza enquanto o original existe; quem compartilhou pode retirar. Quem recebe vê o conteúdo; agir no original segue as permissões de sempre. Conexões, credenciais, chaves e a gestão da segurança nunca saem.
+- **Levar para discussão:** uma tarefa, rotina, execução, entrega ou aprovação vira um tópico numa sala, com o cartão no alto. A tarefa mostra "Em discussão em" com o atalho para a conversa.
+- **Escolher várias mensagens:** "Selecionar mensagens" nas salas e nas conversas com agentes leva o trecho escolhido para outra sala, tópico ou pessoa.
+- **Rotina ajustada pela sala:** com uma rotina compartilhada, o agente pode propor o ajuste na própria conversa; quem é dono da rotina aplica com um clique. Os agentes leem o cartão como conteúdo, nunca como ordem.
+
 ## 1.1.0-rc.54 (pré-versão de teste)
 
 - **Salas:** a decisão fixada numa sala aparece também no Ergon dos outros membros, e soltar vale em todos. Se duas pessoas mudarem a mesma decisão, fica a mudança mais nova.
